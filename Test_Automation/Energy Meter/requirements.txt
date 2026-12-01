@@ -1,0 +1,2 @@
+pywebview>=5,<7   # the window (Edge WebView2 on Windows)
+pyserial>=3.5,<4  # COM ports / USB-RS485 converter

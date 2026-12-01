@@ -1,0 +1,16 @@
+{
+  "_about": "BLE Command Function settings. None of these are in the command sheet (spec 2.7 / 11): confirm them with the firmware team. The characteristics are informational: frames go over the app's existing link (ble_ate/config.py).",
+  "service_uuid": "",
+  "tx_characteristic": "49535343-8841-43F4-A8D4-ECBE34729BB3",
+  "rx_characteristic": "49535343-1E4D-4BD9-BA61-23C647249616",
+  "response_timeout_ms": 2000,
+  "frame_gap_ms": 100,
+  "retries": 0,
+  "rx_settle_ms": 60,
+  "long_reply_quiet_ms": 300,
+  "ble_start_password_encoding": "raw_d5_hex",
+  "reboot_drop_grace_s": 15,
+  "reconnect_retry_s": 5,
+  "reconnect_settle_s": 2,
+  "wifi_scan_wait_ms": 2000
+}

@@ -1,0 +1,4 @@
+-r requirements.txt
+pytest>=8.3,<9
+black>=25.1,<27
+flake8>=7.2,<8

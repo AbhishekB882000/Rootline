@@ -1,0 +1,445 @@
+# Bluetooth ATE Dashboard
+
+Desktop tool for BLE validation of EV charger units: scan for nearby devices, select the
+unit under test, connect / disconnect, and verify the configured GATT characteristics.
+
+**Current scope:** discovery, connection, GATT verification, a TX/RX terminal, and a
+configurable command library with response parsing, BLE software update, and the Firmware
+Brownout automation (repeated update + version verification with a PDF report).
+
+## Requirements
+
+- Python 3.11+ (tested on 3.12)
+- A Bluetooth Low Energy adapter, turned on
+- Windows 10/11 (also runs on Linux/BlueZ and macOS via Bleak)
+
+## Setup and run
+
+```powershell
+cd Test_Automation\Bluetooth
+python -m venv .venv
+.venv\Scripts\python.exe -m pip install -r requirements.txt
+.venv\Scripts\python.exe main.py
+```
+
+Or double-click `Bluetooth.bat`, which creates the environment on first launch.
+
+## Usage
+
+1. Click **Scan**. Devices appear live with name, address and RSSI. Set the scan length with **Duration**, or stop early with **Stop**.
+2. Narrow the list with the filter box or **Named devices only**. Click a column header to sort (e.g. by RSSI).
+3. Select a device and click **Connect**, or double-click the row. Any running scan stops first.
+   You can **Cancel** while the connection is in progress.
+4. The header pill shows **Connected** only once the link is established. The app then
+   verifies the configured characteristics and subscribes to RX notifications:
+
+   | Role | UUID | Must support |
+   |------|------|--------------|
+   | TX (host → device) | `49535343-8841-43F4-A8D4-ECBE34729BB3` | write or write-without-response |
+   | RX (device → host) | `49535343-1E4D-4BD9-BA61-23C647249616` | notify or indicate |
+
+5. The **Terminal** opens on the right. The chips show **TX ready** and **RX listening**.
+   - Commands are entered as **Hex** by default, e.g. `10 AC 52 00`, with no line ending.
+     Press **Enter** (or **Send**) to write them to TX. Use **Up/Down** to recall earlier commands.
+   - Switch **Hex → Text** to send ASCII commands. A line ending (None, CR+LF, CR, LF) is
+     added only in Text mode.
+   - Change the defaults with `DEFAULT_INPUT_FORMAT` and `DEFAULT_LINE_ENDING` in `ble_ate/config.py`.
+   - Data from the device on RX appears as `RX ←` lines. Notifications that arrive close
+     together are merged into one line. Binary data is always shown as hex. Tick
+     **Hex view** to show everything as hex.
+6. Click **Disconnect** to end the session.
+
+**Auto-reconnect:** if the link drops without a manual Disconnect, the app keeps
+reconnecting to the same device. It backs off 1 → 2 → 3 → 5 s and then retries every 5 s,
+until the device is back or you press **Stop reconnecting**. While it waits, sending is
+disabled and the terminal history is kept. A command that was waiting ends as
+"Disconnected". When the link is restored, the characteristics are verified again and RX
+is re-subscribed. Configure it with `AUTO_RECONNECT` and `RECONNECT_DELAYS_S` in
+`ble_ate/config.py`.
+
+## Commands
+
+Frames are `[header: 3 bytes][function: 1 byte][payload]`. The function byte is `00` = Get
+or `01` = Set. Responses echo the header and function, and only the bytes after those four
+are parsed.
+
+- **Commands** (top right) opens the command library. Use it to add, edit and delete commands,
+  then **Save**. Each command has a name, description, header, default function,
+  cardinality and data type, plus the parsing options its type uses:
+
+  | Data type | Options | Example |
+  |-----------|---------|---------|
+  | String | format: dot-joined decimals, ASCII/UTF-8, or hex | `23 27 04 04` → `35.39.4.4` |
+  | Float | byte order, decimals, unit; 4 bytes (IEEE 754 32-bit) or 8 bytes | `43 63 72 F2` → `227.449 V` |
+  | Decimal | byte order, signed, scale, decimals, unit; 1–8 bytes | `FF 9C`, signed, ×0.1 → `-10.0` |
+  | Boolean | any non-zero byte = True | `01` → `True` |
+
+  **Payload length** (0 = any) rejects responses of the wrong size. The **Test** box parses
+  a pasted sample response before you save.
+- The library is stored in `data/commands.json`, which is versioned JSON written atomically.
+  It is seeded with Software Version and R Phase Voltage. Fields the app doesn't recognise
+  are kept, and an unreadable file is moved aside and reported rather than lost.
+- **Run a saved command:** pick it in the terminal's **Command** bar and click **Get**.
+  **Set…** is enabled only for Read & Write commands. It takes a value and encodes it with
+  the command's data-type rules, or takes a **raw hex payload**.
+- **Run a manual frame:** type it in Hex mode, e.g. `10AC5200`. If the header belongs to a
+  saved command, the reply is parsed with that command's settings. Otherwise the raw payload
+  is shown.
+- Every run shows `TX →`, the raw `RX ←` and a result line: `✓ Software Version: 35.39.4.4`,
+  or `✕` with the reason. Possible failures are timeout (3 s, `COMMAND_TIMEOUT_MS`),
+  mismatched header/function, incomplete response, parse error, send failure and
+  disconnect. A reply with the wrong header is noted but doesn't end the wait, so the right
+  reply can still arrive. One command runs at a time.
+- Set replies are shown raw ("Acknowledged; payload …"), because the protocol doesn't define
+  a format for them. A reply of `FF FF FF FF` is reported as **Device error**.
+- **Two reply forms:** chargers answer either in raw bytes (`10 AC 52 00 23 27 04 05`, seen on
+  35.39.x) or as the same value in hex text (`10AC52002320093D`, 16 bytes, seen on 35.32.x).
+  Commands and firmware updates accept both. The terminal and the packet trace show what
+  actually arrived, so on a text charger an ACK appears as `30 30 43 43 (4 B)`, not `00 CC`.
+
+### Charger Technical Sheet import
+
+**Commands → Import sheet…** reads `Charger_Technical_Sheet.xlsx` (it needs `openpyxl`, which
+is listed in `requirements.txt`). It adds commands whose header + function are new.
+Commands already in the list are never overwritten. Then click **Save**.
+
+- **Functions:** sub byte `00` Get, `01` Set, `10` Get Low, `02` Set Low. **Get** sends the
+  command's read function and **Set…** its write function.
+- **Access:** RO → Read Only, RW → Read & Write, WO → Write Only (Get disabled). A missing
+  GET or SET example in the sheet overrides the Access column, and the description says so.
+- **Types** come only from the Worked Examples, Data Types, State Codes, Alarm Bit Map and
+  CAN sheets, or from replies confirmed on the DUT. The Value Type column is filled down and
+  is ignored. Every other command imports as **raw hex** with a note saying so. Change the
+  type in the editor once it's confirmed.
+- **New types and formats:** Enum (Charger State 0x67, phases, LED…), Bitmask (Alarms 0x39:
+  first 32 bits via Get, last 32 via Get Low), RTC time/date, and dotted IP addresses.
+- `GET_DATA_PADDING` in `config.py` (default 0) appends `00` bytes to Get frames. Set it to 4
+  to send the sheet's 8-byte form `10 AC CMD 00 00 00 00 00`. The DUT answers the 4-byte form.
+
+## Software update
+
+**Software Update** (top right) opens the update window. It shows the charger's connection
+state. Click **Browse…** to choose a firmware image (`.bin`, `.hex`, `.srec`/`.s19`, or
+any file). The browser opens in `firmware/` first, then wherever you last picked a file.
+The window then shows the file name, type, size, modification time, CRC32 and SHA-256, so
+you can confirm it's the right image. The selection is also written to the activity log.
+Empty, unreadable or oversized files (over `FIRMWARE_MAX_BYTES`, 16 MB) are rejected,
+and the previous selection is kept.
+
+**Start update** sends a `.bin` image to the connected charger after you confirm. The
+procedure follows `BLE_OTA_Protocol.md`, the firmware developer's description of the
+charger's update logic:
+
+| Step | TX | Expected RX |
+|------|----|-------------|
+| ARM | `10 AC 41 01 00 00 00 00` | the same frame (echo) |
+| INIT (delete any old image) | `03 20 20` | `00 CC` |
+| FILE INFO | `0B DB 21 00 00 28 00 <size BE 4> 00 <CRC-32 BE 4>` (16 bytes) | `00 CC` |
+| SYNC | `03 23 23` | `00 CC 03 40 40` |
+| START data phase | `CC 00 00 00 00 00 00 00` | `00 00 00 00 00` |
+| DATA, 248-byte blocks | `FB <chk> 24` + 248 bytes | `00 CC` |
+| DATA, then 4-byte pieces | `07 <chk> 24` + 4 bytes | `00 CC` |
+| SYNC, START again | as above | as above |
+| VERIFY + reboot | `03 25 25` | nothing: the link drops (success), or `EE EE` (CRC mismatch) |
+
+- The charger silently drops any packet that doesn't start with `03`, `0B`, `FB`, `CC` or
+  `07`. That's why the tail goes in 4-byte pieces, and why the image is padded with `FF`
+  to a multiple of 4 bytes. Each packet must arrive in one write, so the link must allow
+  251-byte writes (MTU ≥ 254). The app checks this before starting.
+- The CRC is standard CRC-32 (zlib) of the bytes sent, the same value the window shows
+  for the file.
+- **Stop-and-wait:** each packet waits for `00 CC`. The resend timeout is 4 s
+  (`OTA_PACKET_TIMEOUT_S`; the developer recommends 3–5 s). The charger has no sequence
+  numbers, so a resend after a lost ACK is written twice, and the charger then rejects the
+  image with `EE EE`. Start the update again in that case.
+- **End:** after `03 25 25` the charger checks the CRC. If it matches, it reboots without
+  replying, and the BLE link drops, which means success. It then installs the image (about
+  20–40 s). The app reconnects automatically and reads **Software Version** (`10 AC 52`) to
+  confirm. `EE EE` means the image was rejected. No drop and no error within 15 s is
+  reported as unconfirmed.
+- `EE EE`, `EE AA` (charger timeout), a lost link before VERIFY, Disconnect and **Cancel
+  update** all stop the update. The charger discards a partial file (on its own after 60 s
+  without data) and keeps its current firmware.
+- **Speed:** one packet per connection interval. The DUT uses 60 ms, about 4 KB/s, so about
+  3 min for 700 KB. The app asks Windows for 15 ms (`OTA_FAST_LINK`), but the DUT has kept
+  60 ms so far.
+- During the update, RX goes only to the update, and terminal and command sends are paused.
+  Stages go to the activity log.
+- **Packet trace:** the window's **Packet trace (TX / RX)** panel shows every packet live.
+  Each line has the step, the data packet number, the image address it carries and the
+  attempt:
+
+  ```
+  15:25:29.412  TX     DATA #42/2950 @0x0028A8      FB 3C 24 01 02 … (251 B)
+  15:25:29.471  RX     DATA #42/2950 @0x0028A8      00 CC (2 B)
+  15:25:33.475  RETRY  DATA #43/2950 @0x0028A0      no ACK (00 CC) within 4 s - the packet or its ACK was lost …
+  15:28:10.002  FAIL   DATA #2950/2950 @0x0B06FC    … EE EE … - cause: a block was stored twice after a resend …
+  ```
+
+  RETRY and FAIL lines say *why*. Possible causes:
+
+  - a packet or its ACK was lost (and the risk of a duplicated block)
+  - a duplicated block (EE EE during data)
+  - a CRC mismatch (EE EE at VERIFY)
+  - the charger's 60 s watchdog expired (EE AA)
+  - an out-of-sequence reply
+  - the link dropped
+  - the charger never armed
+  - Windows write errors
+  - cancellation
+
+  Filters show retries and failures only, or full packet bytes. Every line, with full
+  bytes, also goes to `logs/ble_ate.log` (`ble_ate.ota.trace`; turn it off with
+  `OTA_TRACE_LOG`).
+- **Gap between data packets** is the minimum time from one packet to the next (default
+  50 ms). Each packet still waits for its ACK, so the gap only adds a wait when the ACK comes
+  back sooner than that. 0 ms adds no wait.
+- All timeouts and retry counts are `OTA_*` values in `ble_ate/config.py`.
+
+## Firmware Brownout
+
+**Firmware Brownout** (top right) runs the software update in a loop. It checks that the
+charger accepts, installs and reports the expected firmware version, for every
+firmware in a sequence, for N cycles.
+
+1. Under **Firmware sequence**, add one row per firmware. Each row needs a `.bin` file
+   (**Browse…**) and the **Expected version** the charger must then report, e.g. `35.39.4.4`.
+   A leading `V` is ignored. Use **+ Add another firmware** for more rows.
+2. Set the **Brownout cycle count**. The estimate assumes about 4 KB/s, plus about 45 s per
+   update for the reboot, reconnect and version read.
+3. Connect to the charger, then click **Start automation**.
+
+**Gap between data packets** works as in Software Update. It is listed in the report's event
+timeline. The sequence, cycle count and gap are remembered in `data/brownout.json`.
+
+**How it runs:**
+
+1. **Read the current version.** The app reads **Software Version** (`10 AC 52`). If the
+   charger already runs one of the sequence's versions, the sequence starts at the *next*
+   firmware, so the same version isn't flashed twice in a row.
+2. **Send each firmware.** Each firmware goes through the same BLE OTA procedure as
+   Software Update.
+3. **Verify it.** After the charger reboots and the app reconnects, the app reads Software
+   Version and compares it with the expected version. PASS moves on to the next firmware.
+   After the last firmware, the next cycle starts.
+4. **Retry on failure.** A failed transfer, a version mismatch, no reconnect within 5 min,
+   or no version within 3 min resends the same firmware. Each resend counts as a retry.
+5. **Record a FAIL.** After `BROWNOUT_MAX_RETRIES` (3) retries, the firmware is recorded as
+   FAIL and the run continues with the next firmware. Set `BROWNOUT_STOP_ON_FAIL` to stop
+   instead.
+6. **Recover the link.** If auto-reconnect gives up, the automation reconnects to the
+   charger itself every 5 s.
+
+**Stop automation** cancels a transfer in progress. The overall result is:
+
+- **PASS** if every verification passed.
+- **FAIL** if any firmware failed.
+- **STOPPED** if you stopped the run.
+
+**While it runs:**
+
+- The event log on the right lists every step: info, success, warning and error.
+- Every **packet retry** and **transfer failure** appears in the event log as it happens,
+  with its location (`DATA #43/2950 @0x0028A0`) and cause.
+- The **Packet trace (TX / RX)** tab shows every packet, as in Software Update.
+- Every TX and RX, with full bytes and a header line per transfer, is also written live to
+  `reports/Firmware_Brownout_Trace_<start>.log`.
+- The progress panel and the report count **packet retries** separately from firmware
+  retries.
+- Terminal commands still work between transfers.
+- Software Update's **Start** is disabled.
+
+**Report:** at the end, a PDF is saved to `reports/Firmware_Brownout_Report_<start>.pdf`.
+**Generate report…** saves one at any time. The PDF contains:
+
+- A summary and statistics: verifications, passed, failed, retries and success rate.
+- The firmware sequence, with each file's path, size and CRC32.
+- The verification history.
+- The full event timeline.
+- The final result.
+
+Closing the app during a run asks first, then stops the run and saves the report.
+All timings are `BROWNOUT_*` values in `ble_ate/config.py`.
+
+## Software No Ack and Brownout No Ack
+
+Firmware built on or after 2026-11-05 no longer sends `00 CC` after each data packet
+(`BLE_OTA_NoAck_Change.md`). **Software No Ack** and **Brownout No Ack** (top right) are for
+that firmware. **Software Update** and **Firmware Brownout** still wait for the ACK, so they
+are for older firmware. On the new firmware they stop at the first data packet.
+
+The windows work like the originals, with these differences:
+
+- **Gap between data packets** is all that sets the pace, as there are no ACKs to wait for.
+  It starts at 50 ms and can't go below 10 ms. Only lower it after several fully successful
+  updates. If `EE EE` appears, go back to the last value that always worked. A link slower than
+  the gap sets the pace instead; the log shows the average reached.
+- Data packets are never resent, because the charger would store them twice. After a
+  failure, the whole sequence restarts from ARM.
+- A pause of 500 ms follows the first data packet, while the charger allocates the file
+  (`OTA_NO_ACK_FIRST_GAP_S`).
+- Dropped packets only show up at VERIFY, as `EE EE`. In Brownout No Ack that is recorded
+  as a FAIL straight away, as in Firmware Brownout.
+- Brownout No Ack keeps its sequence, cycle count and gap in `data/brownout_no_ack.json`. Its
+  files are `reports/Firmware_Brownout_No_Ack_Report_<start>.pdf` and
+  `reports/Firmware_Brownout_No_Ack_Trace_<start>.log`. The gap is in the report's event timeline.
+
+Only one update or brownout can run at a time; the others have **Start** disabled.
+
+## BLE Command Function
+
+**BLE Command Function** (top right) shows every command of the UART/BLE command sheet as a
+button, grouped into 20 categories. It follows `BLE_Command_Function_Implementation_Spec.md`.
+The buttons come from `ble_ate/command_function/registry/ble_commands.json`, which is the spec's
+Appendix B copied verbatim (231 commands); none are hard-coded.
+
+- **Opening it sends nothing.** Without a connected charger the window is offline: you can browse
+  every command, and all sending is disabled.
+- **Buttons** read `<code> <name>`, with the access badge (RO / RW / WO / ACTION / UNDEFINED), an
+  amber **ECHO** badge for commands that are only echoed on SpinAir LC, and ⚠ when the command
+  asks for confirmation. Colours: RO neutral, RW teal, WO and ACTION orange outline, UNDEFINED grey
+  dashed.
+- **Search** filters by code, name or category. **Show other-model commands** shows the 30
+  commands that SpinAir LC firmware doesn't have, disabled. **Advanced** allows SET on commands
+  whose access the sheet doesn't define, and Send raw on other-model commands.
+- **Click a command** to open its panel with the sheet's fields (blank ones read "Not specified
+  in the command sheet") and its controls:
+
+  | Control | What it does |
+  |---|---|
+  | GET | Sends the GET and decodes the reply by data type (Section 6.4 decoders: alarm bits, gun states, CP state, versions, time, date, duty, kWh). Unknown encodings show raw hex plus "encoding not confirmed" |
+  | SET / SET + Verify | Encodes the value per `set_input`. Verify reads it back and compares (PASS / FAIL). 0x94, 0x95, 0xE3 and 0xE4 are always read back, as the charger may clamp them |
+  | SET (text) | Splits the text into frames as the sheet describes and shows them before sending |
+  | Send | Action commands; selector values come from the sheet text |
+  | Raw frame | 8 hex bytes, pre-filled from the last control used. **Send raw** sends exactly those |
+
+- **Read all** in a category header reads every active, GET-capable command in it. 0x5C, 0x68,
+  0x70 and 0xE2 are skipped, as reading them changes something or needs input.
+- **Session (0x3C BLE_START)** sends start or stop with the D5 byte you type. How the 7-digit
+  password maps to D5 is not documented, so the byte is sent as typed. Other commands are not
+  blocked.
+- **Sequences** tab: serial number + BLE name (0x4B), BLE name (0x5B), appointment charging,
+  Wi-Fi scan and join, and save / restore factory defaults.
+- **All Command Test** tab: sends every command one by one, then shows a verdict for each, to
+  check that the charger implements the command set. Connect (and start the 0x3C session if the
+  charger needs one), then **Start test**.
+
+  | Test | What is sent | Verdict |
+  |---|---|---|
+  | GET | Every GET sub-index the sheet lists (212 tests on 183 commands); text identities read all their sub-indices as one test | **PASS** = a reply for that request that decodes (an exact echo for Echo-only rows). **FAIL** = no reply, a reply for another request, or an error. **REJECTED** = `FF FF FF FF` |
+  | SET write-back (option, off by default) | GET the value, SET those same 4 bytes, GET again (69 tests). The configuration doesn't change | **PASS** when the charger accepts it and reads back the same bytes |
+  | Not sent | Actions, reboots, commands the sheet asks to confirm, text written over several frames, Echo-only SETs, GETs that change state (0x5C, 0x68, 0x70, 0xE2), other-model commands | **NOT RUN**, with the reason |
+
+  A rejection of a command whose access the sheet doesn't define (or of an other-model command,
+  when included) is **NOT SUPPORTED**, not a failure. The overall verdict is **PASS** when nothing
+  failed or was rejected. **Stop** ends the run; tests not reached are **STOPPED**. The run also
+  stops when 10 tests in a row get no reply (**Stop after**), or when the link drops. **Problems
+  only** shows the FAIL, REJECTED and NOT SUPPORTED rows. **Save report…** writes a CSV of every
+  row and a JSON with the summary (per test and per command) next to it, in `reports/`. Every frame
+  is also in the log below.
+- **Safety:** the commands the sheet flags ask for confirmation first, also when sent as a raw
+  frame. After a frame that reboots the charger or its BLE module (0x3B, 0x53, 0x5B sub 0x31, the
+  0x4B sequence), nothing else is sent until the link drops and comes back. The window retries the
+  connection if auto-reconnect has stopped. If the link hasn't dropped after 15 s, the window
+  carries on.
+- **Log:** every frame, with time, command, operation, TX, RX, decoded value and result (OK, ECHO,
+  REJECTED (FF), TIMEOUT, VERIFY PASS, VERIFY FAIL, ERROR). **Export CSV** saves it.
+  **Export configuration snapshot** reads every active read/write command and saves the values as
+  JSON.
+- **One request at a time:** the window doesn't send while a terminal command is waiting for its
+  reply, or while an update or brownout runs. The terminal also waits while the window is busy or
+  waiting for a reconnect: its **Send**, **Get** and **Set…** are disabled and the tooltip says why.
+  A frame typed meanwhile is not sent, and the terminal says why.
+- **Settings the sheet doesn't define** are in `data/ble_command_function.json`:
+
+  | Setting | Default |
+  |---|---|
+  | Reply timeout | 2000 ms |
+  | Gap between frames | 100 ms |
+  | Retries | 0 |
+  | Wait for the rest of a long reply | 300 ms |
+  | BLE_START password encoding | `raw_d5_hex` (the only mode) |
+  | Reboot wait | 15 s |
+
+  The characteristic IDs there are informational: frames use the app's existing link
+  (`ble_ate/config.py`), and the window warns if the two differ.
+- **GET frames** are always the sheet's 8-byte form `10 AC <code> <sub> 00 00 00 00`. The terminal
+  keeps its own setting (`GET_DATA_PADDING`).
+
+**Info** (top right) opens connection details, GATT verification results, the full
+service list and the activity log. Errors (adapter off, out of range, timeouts, missing
+characteristics, failed writes) appear as an inline banner or in the terminal. A rotating
+log file is written to `logs/ble_ate.log`.
+
+## Tests
+
+```powershell
+.venv\Scripts\python.exe -m unittest discover -s tests
+```
+
+The window tests run Qt offscreen; no charger or Bluetooth adapter is needed.
+
+## Project layout
+
+```
+main.py                    entry point
+ble_ate/
+  config.py                GATT UUIDs, expected properties, timeouts
+  models.py                immutable data types (DeviceInfo, ServiceInfo, CharacteristicCheck…)
+  ble_controller.py        Bleak on a dedicated asyncio thread, Qt signals out
+  gatt.py                  service snapshot + characteristic verification (pure)
+  codec.py                 text/hex conversion for the terminal (pure)
+  firmware.py              firmware image load + fingerprint (size, CRC32, SHA-256) (pure)
+  ota/
+    protocol.py            update packets, CRC-32, chunking, reply stream (pure; BLE_OTA_Protocol.md)
+    session.py             update procedure: arm → init → file info → data → verify (reboot)
+    session_no_ack.py      the same for firmware without data ACKs: paced data, no resends
+    trace.py               packet events (TX/RX/RETRY/FAIL with address) + failure causes (pure)
+  brownout/
+    model.py               sequence steps, history/events, report snapshot, version matching (pure)
+    runner.py              Firmware Brownout state machine (flash → reconnect → verify → retry)
+    runner_no_ack.py       Firmware Brownout No Ack: the same, sending with session_no_ack
+    report.py              PDF report (ReportLab)
+  commands/
+    model.py               CommandDefinition + option tables (functions, types, formats)
+    parser.py              response matching, data-type decode/encode registry (pure)
+    store.py               JSON persistence (data/commands.json)
+    runner.py              one-at-a-time execution, response matching, timeouts
+    sheet_import.py        Charger Technical Sheet (.xlsx) importer + merge
+  command_function/        BLE Command Function (BLE_Command_Function_Implementation_Spec.md);
+                           all_test.py = the All Command Test (plan, verdicts, report)
+    registry/ble_commands.json  the spec's Appendix B, verbatim (231 commands)
+    registry.py            load + validate, categories, D3 sub-index choices (pure)
+    codec.py               frames, encode/decode per data type, FF rejection, alarm bits (pure)
+    operations.py          ASCII chunking, action selectors, read-back sub-index, reboots (pure)
+    service.py             one request at a time over the existing link; log entries; reboot wait (no UI)
+    sequences.py           BLE session, appointment, Wi-Fi scan/join, factory defaults
+    settings.py            data/ble_command_function.json (timeouts, gap, retries, password encoding)
+    log.py                 CSV export, configuration snapshot
+    bridge.py              connects the service to BleController (Qt timers and signals)
+    ui/                    window, detail panel, sequences tab, log pane, command buttons
+  errors.py                exception → operator-friendly message
+  app.py                   logging, Qt bootstrap
+  ui/
+    main_window.py         main window: devices + terminal
+    terminal.py            TX/RX terminal panel
+    info_dialog.py         Info window: details, GATT verification, services, log
+    commands_dialog.py     command editor + Set value prompt
+    update_dialog.py       Software Update window: file selection, start/cancel, progress
+    brownout_dialog.py     Firmware Brownout window: sequence, cycles, progress, event log, report
+    no_ack_dialogs.py      Software No Ack and Brownout No Ack windows, built on the two above
+    packet_trace.py        live TX/RX packet trace panel (Software Update + Firmware Brownout)
+    device_model.py        device table model + filter/sort proxy
+    widgets.py             Card, Banner, status pill/chip, buttons
+    theme.py               colour tokens, palette, stylesheet
+```
+
+### Threading model
+
+Bleak runs on its own thread with its own asyncio loop (`BleController`). The UI calls
+`start_scan`, `stop_scan`, `connect_device` and `disconnect_device`, which return
+immediately. Results come back as queued Qt signals. This keeps the window responsive
+during scans and connection attempts. It also avoids the Windows COM apartment conflict
+between Qt (STA) and Bleak's WinRT backend (MTA).
+
+Change the UUIDs or timeouts in `ble_ate/config.py`.

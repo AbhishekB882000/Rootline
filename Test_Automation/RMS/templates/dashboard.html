@@ -1,0 +1,355 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Exicom RMS Logger</title>
+  <link rel="icon" href="data:,">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap">
+  <link rel="stylesheet" href="{{ url_for('static', filename='rms.css') }}">
+</head>
+<body>
+  <header id="topbar">
+    <div class="brand">
+      <div class="brand-mark">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg>
+      </div>
+      <div>
+        <div class="brand-name">Exicom RMS Logger</div>
+        <div class="brand-sub">MQTT LOGGER</div>
+      </div>
+    </div>
+    <div class="status-strip">
+      <span class="led" id="led"></span>
+      <span id="status-text">IDLE</span>
+    </div>
+    <div class="top-actions">
+      <button class="top-btn" id="btn-settings" type="button">⚙ Settings Config</button>
+      <button class="top-btn" id="btn-auto-cfg" type="button">⚙ Automation Config</button>
+      <button class="top-btn grad" id="btn-auto" type="button" disabled>▶ Run Automation</button>
+      <button class="top-btn grad" id="btn-rc" type="button" disabled>📡 Remote Commands</button>
+      <button class="top-btn grad" id="btn-aa" type="button" disabled>🔧 Admin Actions</button>
+      <button class="top-btn grad" id="btn-fbro" type="button" disabled>⚡ Firmware Brownout</button>
+      <button class="top-btn" id="btn-stop" type="button" disabled>■ Stop</button>
+    </div>
+  </header>
+  <div id="reconnect-banner" hidden></div>
+
+  <main id="main">
+    <aside id="setup-panel">
+      <section id="profile-bar">
+        <label class="mini-label" for="profile-select">CONNECTION PROFILES</label>
+        <select id="profile-select" class="finp"></select>
+        <div class="row-3">
+          <button class="pb-btn" id="profile-load" type="button">Load</button>
+          <button class="pb-btn" id="profile-save" type="button">Save</button>
+          <button class="pb-btn" id="profile-delete" type="button">Delete</button>
+        </div>
+      </section>
+      <div id="setup-hdr">
+        <h2>Connection Setup</h2>
+        <p>Configure your RMS MQTT session</p>
+      </div>
+      <form id="setup-form" autocomplete="off">
+        <div class="fg">
+          <label class="flabel" for="inp-url"><span class="sn" data-for="inp-url">1</span>RMS Host URL</label>
+          <input class="finp" id="inp-url" placeholder="e.g. charger-iot.spinrms.com">
+        </div>
+        <div class="fg">
+          <label class="flabel" for="inp-port"><span class="sn" data-for="inp-port">2</span>RMS Port</label>
+          <input class="finp" id="inp-port" type="number" min="1" max="65535" value="8883" placeholder="8883">
+        </div>
+        <div class="fg">
+          <label class="flabel" for="inp-mac"><span class="sn" data-for="inp-mac">3</span>Charger MAC Address</label>
+          <input class="finp mono" id="inp-mac" placeholder="e.g. B42F03987C79">
+          <span class="ferr" id="err-mac" hidden>12 hex characters. Colons and dashes are fine.</span>
+        </div>
+        <div class="fg">
+          <label class="flabel" for="inp-serial"><span class="sn" data-for="inp-serial">4</span>Charger Serial Number</label>
+          <input class="finp mono" id="inp-serial" placeholder="e.g. DSPINAIRNAND001">
+          <span class="ferr" id="err-serial" hidden>Letters, digits, dots, dashes and underscores only.</span>
+        </div>
+        <div class="fg">
+          <div class="flabel"><span class="sn" id="sn-cid">5</span>Client ID (auto)</div>
+          <div class="cid-box empty" id="cid-box">SERIAL|MAC</div>
+        </div>
+        <hr>
+        <div class="fg">
+          <label class="flabel" for="br-ca"><span class="sn" data-for="br-ca">6</span>CA Certificate</label>
+          <div class="br-row">
+            <input class="br-path" id="br-ca" placeholder="Click Browse →" spellcheck="false">
+            <button class="br-btn" type="button" data-browse="br-ca" data-title="Select CA Certificate" data-types="*.crt;*.pem;*.txt">Browse →</button>
+          </div>
+        </div>
+        <div class="fg">
+          <label class="flabel" for="br-cert"><span class="sn" data-for="br-cert">7</span>Client Certificate</label>
+          <div class="br-row">
+            <input class="br-path" id="br-cert" placeholder="Click Browse →" spellcheck="false">
+            <button class="br-btn" type="button" data-browse="br-cert" data-title="Select Client Certificate" data-types="*.crt;*.pem;*.txt">Browse →</button>
+          </div>
+        </div>
+        <div class="fg">
+          <label class="flabel" for="br-key"><span class="sn" data-for="br-key">8</span>Client Private Key</label>
+          <div class="br-row">
+            <input class="br-path" id="br-key" placeholder="Click Browse →" spellcheck="false">
+            <button class="br-btn" type="button" data-browse="br-key" data-title="Select Client Private Key" data-types="*.key;*.pem;*.txt">Browse →</button>
+          </div>
+        </div>
+        <hr>
+        <div class="fg">
+          <label class="flabel" for="br-log"><span class="sn" data-for="br-log">9</span>Log Output File</label>
+          <div class="br-row">
+            <input class="br-path" id="br-log" placeholder="Click Save As →" spellcheck="false">
+            <button class="br-btn" type="button" id="br-log-btn">Save As →</button>
+          </div>
+        </div>
+      </form>
+      <div id="setup-foot">
+        <button id="btn-start" type="button" disabled>▶ Start RMS Logging Session</button>
+      </div>
+    </aside>
+
+    <section id="log-panel">
+      <div id="log-tb">
+        <span class="mini-label">LIVE LOG</span>
+        <input id="search-inp" type="search" placeholder="Filter log…" aria-label="Filter log">
+        <span id="msg-count">0 msgs</span>
+        <button class="tbtn" id="btn-wrap" type="button">⊞ Wrap</button>
+        <button class="tbtn on" id="btn-scroll" type="button">⋮⋮ Auto-scroll</button>
+        <button class="tbtn" id="btn-clear" type="button">⌫ Clear</button>
+        <button class="tbtn" id="btn-save-log" type="button">💾 Save Log</button>
+        <button class="tbtn" id="btn-show-decoder" type="button" hidden>Decoder</button>
+      </div>
+      <div id="log-out" tabindex="0">
+        <div id="log-empty">
+          <svg width="44" height="44" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.9 19.1a10 10 0 0 1 0-14.2"/><path d="M7.8 16.2a6 6 0 0 1 0-8.4"/><circle cx="12" cy="12" r="2"/><path d="M16.2 7.8a6 6 0 0 1 0 8.4"/><path d="M19.1 4.9a10 10 0 0 1 0 14.2"/></svg>
+          <div class="le-title">Waiting for MQTT packets…</div>
+          <div>Start a session to begin receiving live log data</div>
+        </div>
+        <div id="log-lines"></div>
+      </div>
+    </section>
+
+    <div id="dec-resize" title="Drag to resize"></div>
+
+    <section id="dec-panel">
+      <div id="dec-tb">
+        <span class="mini-label">PACKET DECODER</span>
+        <div class="dec-tabs" role="tablist">
+          <button class="dec-tab on" data-tab="status" type="button">Status</button>
+          <button class="dec-tab" data-tab="sysinfo" type="button">SysInfo</button>
+          <button class="dec-tab" data-tab="settings" type="button">Settings</button>
+          <button class="dec-tab" data-tab="auth" type="button">Auth</button>
+          <button class="dec-tab" data-tab="alarms" type="button">Alarms</button>
+          <button class="dec-tab" data-tab="validate" type="button">Validate</button>
+        </div>
+        <button class="tbtn" id="dec-close" type="button">× Close</button>
+      </div>
+      <div class="dec-bar" id="status-bar"><button class="pb-btn" id="btn-trig-status" type="button" disabled>↺ Trigger Status</button></div>
+      <div class="dec-bar" id="sysinfo-bar" hidden><button class="pb-btn" id="btn-req-sysinfo" type="button" disabled>↺ Request SysInfo</button></div>
+      <div id="cfg-toolbar" hidden>
+        <div class="cfg-row">
+          <span id="cfg-state">VIEWING</span>
+          <span id="cfg-pending" hidden></span>
+          <button class="cfg-btn secondary" id="cfg-request" type="button" disabled>↺ Request Settings</button>
+          <button class="cfg-btn secondary" id="cfg-discard" type="button" disabled>Discard</button>
+          <button class="cfg-btn primary" id="cfg-send" type="button" disabled>Send Changes</button>
+        </div>
+        <div class="cfg-progress-steps" id="cfg-progress" hidden></div>
+      </div>
+      <div id="dec-meta">
+        <span id="dec-ptype">NO PACKET</span>
+        <span id="dec-pts"></span>
+        <span id="dec-warns" hidden></span>
+        <button class="val-badge" id="dec-valid" type="button" hidden></button>
+      </div>
+      <div id="dec-topic"></div>
+      <div id="dec-body"></div>
+    </section>
+  </main>
+
+  <footer id="footer">
+    <span>Session: <b id="fi-session">inactive</b></span>
+    <span>Packets: <b id="fi-packets">0</b></span>
+    <span id="fi-client" hidden>Device: <b id="fi-client-id"></b></span>
+    <span id="fi-fields"></span>
+    <span id="fi-upt"></span>
+  </footer>
+
+  <div id="toast-c" aria-live="polite"></div>
+
+  <div class="overlay" id="val-modal" hidden>
+    <div class="modal" style="width:min(640px,calc(100vw - 32px))">
+      <div class="modal-hdr"><h2>Packet Validation Details</h2><button class="x-btn" data-close="val-modal" type="button" aria-label="Close">✕</button></div>
+      <div class="modal-body" id="val-body"></div>
+    </div>
+  </div>
+
+  <div class="overlay" id="sc-overlay" hidden>
+    <div class="modal sc-modal">
+      <div id="sc-hdr">
+        <h2>Parameter Settings Config</h2>
+        <input id="sc-search" type="search" placeholder="Filter by key or name" aria-label="Filter parameters">
+        <label class="check"><input type="checkbox" id="sc-only-cfg"> Show only configured</label>
+        <span class="pill warn" id="sc-modified" hidden></span>
+        <button class="cfg-btn secondary" id="sc-reset" type="button">Reset All</button>
+        <button class="cfg-btn primary" id="sc-save" type="button">Save Config</button>
+        <button class="x-btn" id="sc-close" type="button" aria-label="Close">✕</button>
+      </div>
+      <div class="sc-summary" id="sc-summary"></div>
+      <p class="notice" id="sc-note"></p>
+      <div id="sc-groups"></div>
+    </div>
+  </div>
+
+  <div class="overlay" id="auto-cfg-modal" hidden>
+    <div class="modal" style="width:min(480px,calc(100vw - 32px))">
+      <div class="modal-hdr"><h2>Automation Configuration</h2><button class="x-btn" data-close="auto-cfg-modal" type="button" aria-label="Close">✕</button></div>
+      <div class="modal-body" id="acfg-form">
+        <h3 class="mini-label">Timeouts</h3>
+        <label class="acfg-row">Online timeout <span><input id="acfg-online" type="number" min="1"> s</span></label>
+        <label class="acfg-row">CTRL.CONF timeout <span><input id="acfg-ctrl" type="number" min="1"> s</span></label>
+        <label class="acfg-row">AUTH timeout <span><input id="acfg-auth" type="number" min="1"> s</span></label>
+        <label class="acfg-row">SYSINFO timeout <span><input id="acfg-sysinfo" type="number" min="1"> s</span></label>
+        <label class="acfg-row">SETTINGS timeout <span><input id="acfg-settings" type="number" min="1"> s</span></label>
+        <label class="acfg-row">STATUS timeout <span><input id="acfg-status" type="number" min="1"> s</span></label>
+        <h3 class="mini-label">Status Packet Check</h3>
+        <label class="acfg-row">Packet count <span><input id="acfg-statcnt" type="number" min="1"> packets</span></label>
+        <label class="acfg-row">Expected interval <span><input id="acfg-interval" type="number" min="1"> s</span></label>
+        <label class="acfg-row">Tolerance <span><input id="acfg-tol" type="number" min="0"> %</span></label>
+        <h3 class="mini-label">Report</h3>
+        <label class="acfg-row">Test run count <span><input id="acfg-runs" type="number" min="1"> runs</span></label>
+        <label class="acfg-stack">PDF default directory <input id="acfg-pdfdir" class="finp mono" placeholder="Leave empty to choose each time"></label>
+        <p class="ferr" id="acfg-error" hidden></p>
+      </div>
+      <div class="modal-ftr">
+        <button class="cfg-btn secondary" data-close="auto-cfg-modal" type="button">Cancel</button>
+        <button class="cfg-btn primary" id="acfg-save" type="button">Save</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="overlay" id="auto-overlay" hidden>
+    <div class="modal auto-modal">
+      <div class="modal-hdr">
+        <h2>Connection Verification Automation</h2>
+        <span class="pill" id="auto-status-pill">READY</span>
+        <span class="pill" id="auto-run-counter" hidden></span>
+        <button class="x-btn push" data-close="auto-overlay" type="button" aria-label="Close">✕</button>
+      </div>
+      <div class="auto-split">
+        <div id="auto-steps-panel"></div>
+        <div id="auto-log-panel">
+          <div class="mini-label auto-log-title">AUTOMATION LOG</div>
+          <div id="auto-log"></div>
+        </div>
+      </div>
+      <div id="auto-ftr">
+        <span id="auto-elapsed">00:00:00</span>
+        <div class="prog"><div class="prog-fill" id="auto-prog"></div></div>
+        <span id="auto-prog-label">Ready</span>
+        <button class="cfg-btn primary" id="auto-start" type="button">▶ Start</button>
+        <button class="cfg-btn secondary" id="auto-cancel" type="button" hidden>Cancel</button>
+      </div>
+      <div class="inner-dialog" id="auto-offline-dialog" hidden>
+        <div class="inner-card">
+          <h3>Charger Offline</h3>
+          <p>The charger has not come online within the timeout. Do you want to wait longer?</p>
+          <div id="auto-offline-count">60</div>
+          <div class="row-2">
+            <button class="cfg-btn secondary" id="auto-abort" type="button">Abort</button>
+            <button class="cfg-btn primary" id="auto-wait" type="button">Wait</button>
+          </div>
+        </div>
+      </div>
+      <div class="inner-dialog" id="auto-complete-dialog" hidden>
+        <div class="inner-card wide">
+          <div id="auto-complete-icon">✅</div>
+          <h3 id="auto-complete-title">Automation Complete</h3>
+          <span class="pill" id="auto-verdict"></span>
+          <div id="auto-summary"></div>
+          <label class="check" id="auto-report-pick" hidden>Report for <select id="auto-report-run"></select></label>
+          <div class="row-2">
+            <button class="cfg-btn secondary" id="auto-complete-close" type="button">Close</button>
+            <button class="cfg-btn primary" id="auto-report" type="button">Generate PDF Report</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="overlay" id="rc-overlay" hidden>
+    <div class="modal cmd-modal">
+      <div class="modal-hdr">
+        <div><h2>Remote Commands</h2><p class="meta">Send control commands to the charger via MQTT</p></div>
+        <button class="x-btn push" data-close="rc-overlay" type="button" aria-label="Close">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="cmd-cards" id="rc-cards"></div>
+        <div id="rc-params"></div>
+      </div>
+      <div class="modal-ftr"><span id="rc-status"></span><button class="cfg-btn primary" id="rc-send" type="button" disabled>Send Command</button></div>
+    </div>
+  </div>
+
+  <div class="overlay" id="aa-overlay" hidden>
+    <div class="modal cmd-modal">
+      <div class="modal-hdr">
+        <div><h2>Admin Actions</h2><p class="meta">Read settings or change the charger's configuration</p></div>
+        <button class="x-btn push" data-close="aa-overlay" type="button" aria-label="Close">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="cmd-cards aa" id="aa-cards"></div>
+        <div id="aa-params"></div>
+      </div>
+      <div class="modal-ftr"><span id="aa-status"></span><button class="cfg-btn primary" id="aa-send" type="button" disabled>Run Action</button></div>
+    </div>
+  </div>
+
+  <div class="overlay" id="fbro-overlay" hidden>
+    <div class="modal fbro-modal">
+      <div class="modal-hdr">
+        <h2>Firmware Brownout Automation</h2>
+        <button class="x-btn push" data-close="fbro-overlay" type="button" aria-label="Close">✕</button>
+      </div>
+      <div class="auto-split">
+        <div id="fbro-cfg-panel">
+          <h3 class="mini-label">Firmware Sequence</h3>
+          <div id="fbro-fw-list"></div>
+          <button class="pb-btn" id="fbro-add" type="button">+ Add Firmware URL</button>
+          <h3 class="mini-label">Cycle Configuration</h3>
+          <div class="fbro-cycle">
+            <input class="fbro-fw-inp" id="fbro-cycle-count" type="number" min="1" value="1" aria-label="Cycle count"> cycles,
+            <input class="fbro-fw-inp" id="fbro-retries" type="number" min="0" value="2" aria-label="Retries"> retries
+          </div>
+          <h3 class="mini-label">Progress</h3>
+          <div class="fbro-prog"><span>Cycle Progress</span><b id="fbro-cycle">–</b></div>
+          <div class="fbro-prog"><span>URL Progress</span><b id="fbro-url">–</b></div>
+          <div class="fbro-prog"><span>Overall Result</span><b id="fbro-result">idle</b></div>
+          <div id="fbro-status-text">Idle</div>
+          <div class="fbro-actions">
+            <button class="fbro-action" id="fbro-start" type="button">▶ Start Firmware Brownout</button>
+            <button class="cfg-btn secondary full" id="fbro-stop" type="button" hidden>■ Stop</button>
+            <button class="cfg-btn primary full" id="fbro-report" type="button" hidden>📄 Generate Report</button>
+          </div>
+        </div>
+        <div id="auto-log-panel-2">
+          <div class="mini-label auto-log-title">EVENT LOG</div>
+          <div id="fbro-log"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="{{ url_for('static', filename='js/core.js') }}"></script>
+  <script src="{{ url_for('static', filename='js/log.js') }}"></script>
+  <script src="{{ url_for('static', filename='js/decoder.js') }}"></script>
+  <script src="{{ url_for('static', filename='js/setup.js') }}"></script>
+  <script src="{{ url_for('static', filename='js/settings_config.js') }}"></script>
+  <script src="{{ url_for('static', filename='js/commands.js') }}"></script>
+  <script src="{{ url_for('static', filename='js/automation.js') }}"></script>
+  <script src="{{ url_for('static', filename='js/brownout.js') }}"></script>
+  <script src="{{ url_for('static', filename='js/main.js') }}"></script>
+</body>
+</html>

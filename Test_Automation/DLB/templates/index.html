@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>DLB Monitor</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect width='24' height='24' rx='5' fill='%2300BFA6'/%3E%3Cpath d='M13 4 7 13h4l-1 7 7-10h-4z' fill='%23fff'/%3E%3C/svg%3E">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand"><span class="brand-mark"></span>DLB Intercharger Monitor</div>
+    <div class="topbar-right">
+      <span id="link-badge" class="badge">Offline</span>
+      <span id="mode-text" class="meta"></span>
+      <a class="btn btn-secondary" href="{{ url_for('cards') }}" target="_blank" rel="noopener">Chargers only</a>
+      <button id="open-settings" class="btn btn-secondary" type="button">
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg>
+        Settings
+      </button>
+    </div>
+  </header>
+
+  <main class="content">
+    <section class="toolbar" aria-label="Controls">
+      <button id="connect" class="btn btn-primary" type="button">Connect</button>
+      <button id="watch" class="btn btn-secondary" type="button">Read log folder</button>
+      <button id="log-toggle" class="btn btn-secondary" type="button">Start logging</button>
+      <button id="log-open" class="btn btn-secondary" type="button">Open folder</button>
+      <button id="clear" class="btn btn-secondary" type="button">Clear</button>
+      <span id="log-file" class="meta"></span>
+    </section>
+
+    <section class="kpis" aria-label="Session">
+      <div class="kpi"><span>Chargers</span><strong id="kpi-chargers">0</strong></div>
+      <div class="kpi"><span>Packets</span><strong id="kpi-pkts">0</strong></div>
+      <div class="kpi"><span>Checksum errors</span><strong id="kpi-errs">0</strong></div>
+      <div class="kpi"><span>Noise addresses</span><strong id="kpi-noise">0</strong></div>
+      <div class="kpi"><span>Commands sent</span><strong id="kpi-tx">0</strong></div>
+      <div class="kpi"><span>Bytes received</span><strong id="kpi-rx">0</strong></div>
+    </section>
+
+    <section id="cards" class="charger-grid"></section>
+    <p id="cards-empty" class="empty">No charger has sent a valid packet yet. Connect a COM port, or put a Docklight log in the log folder and click Read log folder.</p>
+
+    <div class="split">
+      <section class="panel">
+        <header class="panel-head">
+          <h2>Raw monitor</h2>
+          <div class="panel-actions">
+            <label class="check"><input id="raw-pause" type="checkbox"> Pause</label>
+            <button id="raw-clear" class="btn btn-secondary btn-small" type="button">Clear view</button>
+          </div>
+        </header>
+        <div id="raw" class="raw" role="log"></div>
+      </section>
+
+      <section class="panel">
+        <header class="panel-head">
+          <h2>Commands</h2>
+          <button id="cmd-new" class="btn btn-secondary btn-small" type="button">Add command</button>
+        </header>
+        <p id="tx-note" class="note" hidden>Monitoring mode is listen-only. Switch the mode to Send/Receive in Settings to transmit.</p>
+        <table class="table">
+          <thead><tr><th>Name</th><th>Data</th><th>Every</th><th></th></tr></thead>
+          <tbody id="cmd-rows"></tbody>
+        </table>
+        <p id="cmd-empty" class="empty">No commands yet.</p>
+      </section>
+    </div>
+  </main>
+
+  <div id="scrim" class="scrim" hidden></div>
+  <aside id="settings" class="slide-panel" aria-label="Settings" hidden>
+    <header class="panel-head">
+      <h2>Settings</h2>
+      <button id="close-settings" class="btn btn-secondary btn-small" type="button">Close</button>
+    </header>
+    <form id="settings-form" class="form">
+      <p class="overline">Communication</p>
+      <label>Mode
+        <select name="mode">
+          <option value="monitoring">Monitoring (listen only)</option>
+          <option value="send_receive">Send/Receive</option>
+        </select>
+      </label>
+      <label>COM port
+        <span class="row"><select name="port" id="port-select"></select>
+        <button id="scan" class="btn btn-secondary" type="button">Scan</button></span>
+      </label>
+      <label>Baud rate
+        <select name="baud">{% for b in bauds %}<option value="{{ b }}">{{ b }}</option>{% endfor %}</select>
+      </label>
+      <div class="row">
+        <label>Data bits
+          <select name="databits"><option>5</option><option>6</option><option>7</option><option>8</option></select>
+        </label>
+        <label>Stop bits
+          <select name="stopbits">{% for s in stopbits %}<option>{{ s }}</option>{% endfor %}</select>
+        </label>
+        <label>Parity
+          <select name="parity">{% for p in parities %}<option>{{ p }}</option>{% endfor %}</select>
+        </label>
+      </div>
+      <p class="overline">Logging</p>
+      <label>Log folder <input name="log_folder" type="text"></label>
+      <label>File name <input name="log_filename" type="text"></label>
+      <label>Format
+        <select name="log_format"><option>TXT</option><option>CSV</option></select>
+      </label>
+      <label class="check"><input name="auto_connect" type="checkbox"> Connect to this port on startup</label>
+      <label class="check"><input name="auto_log" type="checkbox"> Start logging when a port connects</label>
+      <p id="loader-status" class="meta"></p>
+      <button class="btn btn-primary" type="submit">Save settings</button>
+    </form>
+  </aside>
+
+  <dialog id="cmd-dialog" class="modal">
+    <form id="cmd-form" class="form" method="dialog">
+      <h2 id="cmd-title">Add command</h2>
+      <label>Name <input name="name" type="text" required></label>
+      <label>Format
+        <select name="fmt"><option>HEX</option><option>ASCII</option></select>
+      </label>
+      <label>Data <input name="data" type="text" required placeholder="AA BB CC FF"></label>
+      <label>Interval in seconds, 0 to send once only <input name="interval" type="number" min="0" step="0.1" value="0"></label>
+      <label class="check"><input name="use_checksum" type="checkbox"> Append DLB checksum</label>
+      <div class="row end">
+        <button id="cmd-cancel" class="btn btn-secondary" type="button">Cancel</button>
+        <button id="cmd-save" class="btn btn-primary" type="button">Save</button>
+      </div>
+    </form>
+  </dialog>
+
+  <div id="toasts" class="toasts" aria-live="polite"></div>
+  {% include "_card_template.html" %}
+  <script src="{{ url_for('static', filename='js/socket.io.min.js') }}"></script>
+  <script src="{{ url_for('static', filename='js/app.js') }}"></script>
+</body>
+</html>

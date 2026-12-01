@@ -1,0 +1,8 @@
+# Load_Sim (load-test jig: BEG1K075G on CAN + automatic load from the charger over BLE).
+# Tested with python-can 4.6.1, pywebview 6.2.1, pyserial 3.5 and bleak 3.0.2 on Python 3.12 / Windows 11.
+python-can>=4.3,<5
+pywebview>=5,<7
+pyserial>=3.5,<4  # USB-CAN Analyzer (CH340) stick
+bleak>=0.22,<4    # automatic load: charger BLE link (reuses Test_Automation\Bluetooth\ble_ate)
+openpyxl>=3.1,<4  # EV Simulator: reads EV_Sim.xlsx (tested with 3.1.5)
+reportlab>=4,<5   # session PDF summaries (tested with 4.5.1)

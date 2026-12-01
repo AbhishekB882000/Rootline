@@ -1,0 +1,11 @@
+# Oscilloscope tool. The UI theme is shared with ../Bluetooth (ble_ate/ui), as in Calibration.
+PySide6>=6.6,<7      # window (same Qt binding as Bluetooth, Calibration, Serial)
+numpy>=1.26,<3       # waveforms and all measurements
+pyqtgraph>=0.13,<0.15  # live waveform viewer (Phase 4)
+pyvisa>=1.13,<2      # instrument communication (Phase 3)
+pyvisa-py>=0.7,<1    # pure-Python VISA backend when NI-VISA / Keysight IO isn't installed
+pyusb>=1.2,<2        # USB-TMC for pyvisa-py
+pyserial>=3.5,<4     # serial instruments (opt-in), as in Energy Meter
+psutil>=5.9,<8       # network interfaces for pyvisa-py LAN discovery
+zeroconf>=0.130,<1   # mDNS / LXI discovery
+reportlab>=4,<5      # PDF reports, as in the other tools

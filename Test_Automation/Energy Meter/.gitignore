@@ -1,0 +1,6 @@
+.venv/
+__pycache__/
+*.pyc
+logs/
+energy_meter_settings.json
+energy_meter_settings.tmp

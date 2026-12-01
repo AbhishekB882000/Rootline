@@ -1,0 +1,212 @@
+@import 'tailwindcss';
+
+/* Dark mode is class-driven so the user can override the OS preference. */
+@custom-variant dark (&:where(.dark, .dark *));
+
+/*
+ * Theme tokens: Exicom / Harmony Connect look (dark navy top bar, white canvas, cyan-teal accent).
+ * Components use only these semantic names (bg-surface, text-fg-muted, bg-danger-soft, ...)
+ * and never raw palette colours, so both themes stay consistent.
+ */
+:root {
+  /* Top bar is dark navy in both themes. */
+  --topbar: #0b1e29;
+  --topbar-fg: #ffffff;
+  --topbar-muted: #9fb3bf;
+  --topbar-hover: #16303e;
+
+  --bg: #ffffff;
+  --surface: #ffffff;
+  --surface-2: #f5f6f8;
+  --surface-3: #eceef1;
+  --border: #e3e6ea;
+  --border-strong: #cfd4da;
+
+  --sidebar: #ffffff;
+  --sidebar-active: #eef0f3;
+
+  --fg: #1a1f24;
+  --fg-muted: #555e68;
+  --fg-subtle: #8a929c;
+
+  --accent: #1fbfb8;
+  --accent-hover: #17a9a3;
+  /* Accent for text/numbers on white, darker for contrast. */
+  --accent-strong: #0f9e98;
+  --accent-fg: #ffffff;
+  --accent-soft: #e4f8f7;
+
+  /* KPI card gradient (light cyan to teal). */
+  --kpi-from: #d3f7f7;
+  --kpi-mid: #96eaea;
+  --kpi-to: #5ad9db;
+  --kpi-icon: #14aaa5;
+
+  /* Status / severity colours. Each has a solid tone and a soft background for badges. */
+  --danger: #e03131;
+  --danger-soft: #fdecec;
+  --major: #f07c1b;
+  --major-soft: #fff1e4;
+  --warning: #e6a700;
+  --warning-soft: #fff8e1;
+  --success: #16a34a;
+  --success-soft: #e8f7ee;
+  --info: #2563eb;
+  --info-soft: #eaf1fe;
+  --violet: #7c4dda;
+  --violet-soft: #f2edfc;
+  --neutral: #6b7280;
+  --neutral-soft: #f1f2f4;
+
+  --ring: #1fbfb866;
+
+  /* Categorical chart series (validated: CVD + contrast, light surface). */
+  --chart-1: #0f9e98;
+  --chart-2: #7c4dda;
+  --chart-grid: #eceef1;
+
+  color-scheme: light;
+}
+
+.dark {
+  --topbar: #08151d;
+  --topbar-hover: #132936;
+
+  --bg: #0f1419;
+  --surface: #151b21;
+  --surface-2: #1b2229;
+  --surface-3: #232c34;
+  --border: #26303a;
+  --border-strong: #34404b;
+
+  --sidebar: #12181d;
+  --sidebar-active: #1d262e;
+
+  --fg: #e6eaee;
+  --fg-muted: #a5afb9;
+  --fg-subtle: #737e89;
+
+  --accent: #2ccdc5;
+  --accent-hover: #45d8d1;
+  --accent-strong: #3fd6cf;
+  --accent-fg: #062320;
+  --accent-soft: #10302f;
+
+  --kpi-from: #10333a;
+  --kpi-mid: #13474d;
+  --kpi-to: #16595d;
+  --kpi-icon: #3fd6cf;
+
+  --danger: #f26b6b;
+  --danger-soft: #3a1719;
+  --major: #f59a4e;
+  --major-soft: #3a2413;
+  --warning: #f2c443;
+  --warning-soft: #362c10;
+  --success: #4cc27a;
+  --success-soft: #133020;
+  --info: #6aa3f5;
+  --info-soft: #162740;
+  --violet: #a988ec;
+  --violet-soft: #2a1f42;
+  --neutral: #9aa3b2;
+  --neutral-soft: #222833;
+
+  --ring: #2ccdc580;
+
+  /* Validated separately against the dark surface. */
+  --chart-1: #16a39d;
+  --chart-2: #9672e2;
+  --chart-grid: #232c34;
+
+  color-scheme: dark;
+}
+
+@theme inline {
+  --color-topbar: var(--topbar);
+  --color-topbar-fg: var(--topbar-fg);
+  --color-topbar-muted: var(--topbar-muted);
+  --color-topbar-hover: var(--topbar-hover);
+
+  --color-bg: var(--bg);
+  --color-surface: var(--surface);
+  --color-surface-2: var(--surface-2);
+  --color-surface-3: var(--surface-3);
+  --color-border: var(--border);
+  --color-border-strong: var(--border-strong);
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-active: var(--sidebar-active);
+
+  --color-fg: var(--fg);
+  --color-fg-muted: var(--fg-muted);
+  --color-fg-subtle: var(--fg-subtle);
+
+  --color-accent: var(--accent);
+  --color-accent-hover: var(--accent-hover);
+  --color-accent-strong: var(--accent-strong);
+  --color-accent-fg: var(--accent-fg);
+  --color-accent-soft: var(--accent-soft);
+  --color-kpi-icon: var(--kpi-icon);
+
+  --color-danger: var(--danger);
+  --color-danger-soft: var(--danger-soft);
+  --color-major: var(--major);
+  --color-major-soft: var(--major-soft);
+  --color-warning: var(--warning);
+  --color-warning-soft: var(--warning-soft);
+  --color-success: var(--success);
+  --color-success-soft: var(--success-soft);
+  --color-info: var(--info);
+  --color-info-soft: var(--info-soft);
+  --color-violet: var(--violet);
+  --color-violet-soft: var(--violet-soft);
+  --color-neutral: var(--neutral);
+  --color-neutral-soft: var(--neutral-soft);
+
+  --color-ring: var(--ring);
+}
+
+@theme {
+  --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  --font-mono: 'JetBrains Mono', 'Fira Code', 'Cascadia Code', Consolas, monospace;
+
+  /* Dense dashboard type scale, matching the Harmony Connect UI. */
+  --text-2xs: 0.625rem;
+  --text-2xs--line-height: 0.875rem;
+  --text-xs: 0.6875rem;
+  --text-xs--line-height: 1rem;
+  --text-sm: 0.8125rem;
+  --text-sm--line-height: 1.25rem;
+
+  --shadow-card: 0 1px 2px rgb(0 0 0 / 0.04);
+  --shadow-pop: 0 10px 15px rgb(0 0 0 / 0.08), 0 4px 6px rgb(0 0 0 / 0.04);
+}
+
+@utility bg-kpi {
+  background-image:
+    radial-gradient(120% 140% at 100% 0%, rgb(255 255 255 / 0.28) 0 30%, transparent 31%),
+    radial-gradient(90% 120% at 110% 100%, rgb(255 255 255 / 0.18) 0 35%, transparent 36%),
+    linear-gradient(120deg, var(--kpi-from) 0%, var(--kpi-mid) 55%, var(--kpi-to) 100%);
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+
+  body {
+    @apply bg-bg font-sans text-sm text-fg antialiased;
+    font-feature-settings: 'cv11', 'ss01';
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+  }
+
+  ::selection {
+    background: var(--accent-soft);
+  }
+}

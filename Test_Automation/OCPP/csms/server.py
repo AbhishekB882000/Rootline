@@ -1,0 +1,421 @@
+"""The WebSocket side, where charge points connect. Runs its own loop in a thread."""
+
+from __future__ import annotations
+
+import asyncio
+import base64
+import binascii
+import logging
+import re
+import threading
+import time
+
+import websockets
+from websockets.exceptions import ConnectionClosed
+from websockets.legacy.server import WebSocketServerProtocol
+
+from csms.stations import Station16, Station201
+from csms.tracing import TracedConnection
+from ocpp.charge_point import extract_charge_point_id
+
+LOGGER = logging.getLogger("csms")
+
+STATION_CLASSES = {"ocpp2.0.1": Station201, "ocpp1.6": Station16}
+VERSIONS = {"ocpp2.0.1": "2.0.1", "ocpp1.6": "1.6"}
+# A charger that offers no subprotocol is taken as OCPP 1.6, as the older in-house
+# CSMS did. Some chargers never send the header, and refusing them helps no one.
+ASSUMED_PROTOCOL = "ocpp1.6"
+DEFAULT_PORT = 9091  # the port the older in-house CSMS used, so chargers keep it
+# Pings keep the connection alive through routers, but a charger that doesn't answer
+# them is not dropped: the older CSMS never pinged, and some charger firmware ignores
+# pings. A dead link still ends when a ping can't be delivered.
+PING_INTERVAL_S = 30
+PING_TIMEOUT_S = None
+MAX_MESSAGE_SIZE = 1_048_576
+MAX_ID_LENGTH = 48  # both OCPP versions limit the charge point identity to this
+# The connection is refused above this. Between the two it stays up and is flagged.
+HARD_ID_LENGTH = 128
+_VALID_ID = re.compile(r"^[\x21-\x7e]+$")
+_REASONS = {
+    1000: "closed normally",
+    1001: "going away",
+    1002: "protocol error",
+    1006: "lost without a close (network drop or power loss)",
+    1009: "message too large",
+    1011: "no ping answer or internal error",
+}
+
+
+def _basic_user(headers) -> str | None:
+    """Only the user name is kept. A password has no place on screen or in a log."""
+    header = headers.get("Authorization", "")
+    if not header.lower().startswith("basic "):
+        return None
+    try:
+        decoded = base64.b64decode(header[6:], validate=True).decode("utf-8")
+    except (binascii.Error, ValueError):
+        return "(unreadable)"
+    return decoded.split(":", 1)[0][:64]
+
+
+def public_refusal(station_id: str | None, allowed: list[str]) -> str | None:
+    """Why a connection through the public address is refused, or None to accept it."""
+    if allowed and station_id not in allowed:
+        return (
+            f"{station_id!r} is not in the IDs allowed on the public address "
+            f"({', '.join(allowed)})"
+        )
+    return None
+
+
+_LOOPBACK = ("127.0.0.1", "::1", "::ffff:127.0.0.1")
+_UNPRINTABLE = re.compile(r"[^\x20-\x7e]")
+OPEN_TIMEOUT_S = 10  # the websockets default: time allowed for the HTTP request
+
+
+def _clip(value, limit=100) -> str:
+    """A header value from the network, made safe and short for the log."""
+    text = _UNPRINTABLE.sub(".", str(value))
+    return text if len(text) <= limit else text[:limit] + "..."
+
+
+def describe_request(headers) -> str:
+    """The parts of an HTTP request that matter for a WebSocket connection."""
+    parts = []
+    upgrade = headers.get("Upgrade")
+    if not upgrade or upgrade.lower() != "websocket":
+        parts.append(
+            "no WebSocket upgrade (a browser, a scanner or a plain HTTP call?)"
+        )
+    offered = headers.get("Sec-WebSocket-Protocol")
+    parts.append(
+        f"subprotocols {_clip(offered)}" if offered else "no subprotocol offered"
+    )
+    if headers.get("Authorization"):
+        parts.append("with an Authorization header")
+    for name in ("Host", "User-Agent"):
+        if headers.get(name):
+            parts.append(f"{name} {_clip(headers[name])}")
+    return ", ".join(parts)
+
+
+class LoggedProtocol(WebSocketServerProtocol):
+    """Puts the TCP and HTTP side of each connection in the network log.
+
+    That side is invisible in the OCPP messages: a charger that never gets as far as
+    a WebSocket leaves no trace anywhere else.
+    """
+
+    def __init__(self, csms: "CsmsServer", *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._csms = csms
+        self._opened = time.monotonic()
+        self._peer: tuple | None = None
+        self._label: tuple[str, str] | None = None
+        self._stage = "connected"  # connected -> requested -> answered, or failed
+
+    def _where_who(self) -> tuple[str, str]:
+        if self._label is None:
+            self._label = self._csms.label(self._peer)
+        return self._label
+
+    def _log(self, text: str, level: str = "info") -> None:
+        where, who = self._where_who()
+        self._csms.net(where, f"{who} {text}", level)
+
+    def connection_made(self, transport) -> None:
+        super().connection_made(transport)
+        self._peer = transport.get_extra_info("peername")
+        # Relayed ones are announced by the tunnel, and resolved when they speak.
+        if self._peer and self._peer[0] not in _LOOPBACK:
+            self._log("opened a TCP connection")
+
+    async def read_http_request(self):
+        try:
+            path, headers = await super().read_http_request()
+        except Exception as error:
+            self._stage = "failed"
+            if isinstance(error.__cause__, EOFError):
+                self._log("closed the connection without sending a request", "problem")
+            else:
+                self._log(
+                    "sent something that isn't an HTTP request. A charger set to "
+                    "wss:// does this: this CSMS only takes ws://",
+                    "problem",
+                )
+            raise
+        self._stage = "requested"
+        self._log(f"asked for {_clip(path, 200)!r}: {describe_request(headers)}")
+        return path, headers
+
+    def write_http_response(self, status, headers, body=None) -> None:
+        # Logged before the answer goes out: once the charger has its 101 it may send
+        # at once, and the CSMS must be ready for it by then.
+        self._stage = "answered"
+        if status.value == 101:
+            chosen = headers.get("Sec-WebSocket-Protocol")
+            offered = getattr(self, "request_headers", {}).get("Sec-WebSocket-Protocol")
+            if chosen:
+                self._log(f"got 101: WebSocket open with subprotocol {chosen}", "ok")
+            elif not offered:
+                self._log(
+                    "got 101: WebSocket open. No subprotocol offered, "
+                    f"so it is taken as {ASSUMED_PROTOCOL}",
+                    "ok",
+                )
+            else:
+                self._log(
+                    "got 101 but none of its subprotocols is supported, "
+                    "so the CSMS will close it",
+                    "problem",
+                )
+        else:
+            reason = ""
+            if body:
+                lines = body.decode("utf-8", "replace").strip().splitlines()
+                reason = f": {_clip(lines[0], 200)}" if lines else ""
+            self._log(f"got {status.value} {status.phrase}{reason}", "problem")
+        super().write_http_response(status, headers, body)
+
+    def connection_lost(self, exc) -> None:
+        super().connection_lost(exc)
+        if self._stage != "connected":
+            return  # already explained
+        seconds = time.monotonic() - self._opened
+        if seconds >= OPEN_TIMEOUT_S - 0.5:
+            self._log(
+                f"sent no HTTP request within {OPEN_TIMEOUT_S} s, "
+                "so the CSMS closed it",
+                "problem",
+            )
+        elif self._peer and self._peer[0] not in _LOOPBACK:
+            self._log(
+                f"closed after {seconds:.1f} s without sending a request", "problem"
+            )
+
+
+def _close_reason(error: ConnectionClosed) -> str:
+    frame = error.rcvd or error.sent
+    code = frame.code if frame else 1006
+    meaning = _REASONS.get(code, "")
+    text = frame.reason if frame and frame.reason else meaning
+    return f"code {code}, {text}" if text else f"code {code}"
+
+
+class CsmsServer:
+    def __init__(self, store, host="0.0.0.0", port=DEFAULT_PORT, tunnel=None):
+        """``tunnel``: the PublicTunnel, if any (its connections are told apart)."""
+        self.store = store
+        self.host = host
+        self.port = port
+        self.tunnel = tunnel
+        self._loop = asyncio.new_event_loop()
+        self._live: dict[str, Station16 | Station201] = {}
+        self._closing: set[asyncio.Task] = set()
+        self._stop: asyncio.Event | None = None
+        self._ready = threading.Event()
+        self._startup_error: OSError | None = None
+        self._thread = threading.Thread(target=self._run, daemon=True, name="csms")
+
+    def start(self) -> None:
+        """Returns once the port is open. Raises OSError if it can't be opened."""
+        self._thread.start()
+        self._ready.wait()
+        if self._startup_error:
+            raise self._startup_error
+
+    def stop(self) -> None:
+        if self._stop is not None and self._thread.is_alive():
+            self._loop.call_soon_threadsafe(self._stop.set)
+            self._thread.join(timeout=15)
+
+    def _run(self) -> None:
+        asyncio.set_event_loop(self._loop)
+        try:
+            self._loop.run_until_complete(self._serve())
+        finally:
+            self._loop.close()
+
+    async def _serve(self) -> None:
+        self._stop = asyncio.Event()
+        try:
+            server = await websockets.serve(
+                self._on_connect,
+                self.host,
+                self.port,
+                subprotocols=list(STATION_CLASSES),
+                max_size=MAX_MESSAGE_SIZE,
+                ping_interval=PING_INTERVAL_S,
+                ping_timeout=PING_TIMEOUT_S,
+                open_timeout=OPEN_TIMEOUT_S,
+                create_protocol=lambda *args, **kwargs: LoggedProtocol(
+                    self, *args, **kwargs
+                ),
+            )
+        except OSError as error:
+            self._startup_error = error
+            self._ready.set()
+            return
+        self.port = server.sockets[0].getsockname()[1]
+        self.net("Local", f"Listening for charge points on port {self.port}", "ok")
+        self._ready.set()
+        await self._stop.wait()
+        server.close()
+        await server.wait_closed()
+
+    def net(self, where: str, text: str, level: str = "info") -> None:
+        """A line for the network log. It must never break a connection."""
+        try:
+            self.store.net_event(where, text, level)
+        except Exception:
+            LOGGER.exception("Could not record a network event")
+
+    def label(self, peer) -> tuple[str, str]:
+        """(where, who) for the network log: ("Public", "#3") or ("Local", "ip:port")"""
+        if not peer:
+            return "Local", "Unknown peer"
+        if self.tunnel is not None and peer[0] in _LOOPBACK:
+            number = self.tunnel.connection_number(peer[1])
+            if number is not None:
+                return "Public", f"#{number}"
+        return "Local", f"{peer[0]}:{peer[1]}"
+
+    async def _on_connect(self, websocket) -> None:
+        remote = websocket.remote_address[0] if websocket.remote_address else "unknown"
+        where, who = self.label(websocket.remote_address)
+        public = where == "Public"
+        if public:
+            # The relay doesn't pass on the charger's own address.
+            remote = f"the public address ({self.tunnel.relay})"
+        path = websocket.path
+        try:
+            station_id = extract_charge_point_id(path)
+        except ValueError:  # a path urlparse can't read
+            station_id = None
+        named_by_address = False
+        if not station_id and not public and remote != "unknown":
+            # No ID in the URL (ws://<PC>:9091): the older CSMS ignored the path, so
+            # chargers set up for it still connect, named after their address.
+            station_id = f"CP-{remote.replace(':', '-')}"
+            named_by_address = True
+        protocol = self._protocol(websocket)
+
+        reason = self._refusal(websocket, station_id, protocol) or (
+            public_refusal(station_id, self.store.setting("public_ids"))
+            if public
+            else None
+        )
+        if reason:
+            self.store.refused(remote, path[:200], reason)
+            self.net(where, f"{who} refused by the CSMS: {reason}", "problem")
+            await websocket.close(1002, "Refused")
+            return
+
+        previous = self._live.get(station_id)
+        connection = TracedConnection(websocket, station_id, self.store)
+        station = STATION_CLASSES[protocol](station_id, connection, self.store)
+        self._live[station_id] = station
+        if previous is not None:
+            self.store.add_note(
+                station_id, "A new connection with this ID replaced the open one"
+            )
+            self._close_later(previous._connection)
+        self.store.connected(
+            station_id,
+            VERSIONS[protocol],
+            remote,
+            _basic_user(websocket.request_headers),
+        )
+        self.net(
+            "OCPP", f"{station_id} connected ({who}, OCPP {VERSIONS[protocol]})", "ok"
+        )
+        if named_by_address:
+            self.store.add_note(
+                station_id,
+                f"No charge point ID in the URL path {path[:100]!r}, so it is named "
+                "after its address. Add the ID to the end of the URL on the charger",
+                problem=True,
+            )
+        if not websocket.subprotocol:
+            self.store.add_note(
+                station_id,
+                f"The charger offered no subprotocol, so it is taken as "
+                f"{ASSUMED_PROTOCOL}",
+            )
+        if len(station_id) > MAX_ID_LENGTH:
+            self.store.add_note(
+                station_id,
+                f"Charge point ID is longer than the {MAX_ID_LENGTH} characters "
+                "OCPP allows",
+                problem=True,
+            )
+        await self._run_station(station_id, station)
+
+    @staticmethod
+    def _protocol(websocket) -> str | None:
+        """The agreed subprotocol, the assumed one if none was offered, else None."""
+        if websocket.subprotocol:
+            return websocket.subprotocol
+        if not websocket.request_headers.get("Sec-WebSocket-Protocol"):
+            return ASSUMED_PROTOCOL
+        return None
+
+    def _refusal(self, websocket, station_id, protocol) -> str | None:
+        if protocol is None:
+            offered = websocket.request_headers.get("Sec-WebSocket-Protocol")
+            return (
+                f"Unsupported subprotocol {offered!r} "
+                "(expected ocpp1.6 or ocpp2.0.1)"
+            )
+        if not station_id:
+            return f"No charge point ID in the URL path {websocket.path[:100]!r}"
+        if len(station_id) > HARD_ID_LENGTH or not _VALID_ID.match(station_id):
+            return (
+                f"Charge point ID must be 1-{HARD_ID_LENGTH} visible ASCII characters"
+            )
+        if "\\" in station_id:
+            return "Charge point ID has a backslash"
+        if not self.store.can_accept(station_id):
+            return "Too many charge points. Remove some from the list"
+        return None
+
+    def _close_later(self, connection) -> None:
+        task = asyncio.ensure_future(connection.close(1000, "Replaced"))
+        self._closing.add(task)
+        task.add_done_callback(self._closing.discard)
+
+    async def _run_station(self, station_id, station) -> None:
+        try:
+            await station.start()
+        except ConnectionClosed as error:
+            reason = _close_reason(error)
+        except Exception:
+            LOGGER.exception("Connection to %s failed", station_id)
+            reason = "CSMS error. See logs\\csms.log"
+        else:
+            reason = "closed"
+        self.net(
+            "OCPP",
+            f"{station_id} disconnected: {reason}",
+            "info" if reason.startswith(("code 1000", "closed")) else "problem",
+        )
+        # A replaced connection ending must not mark its replacement as gone.
+        if self._live.get(station_id) is station:
+            del self._live[station_id]
+            self.store.disconnected(station_id, reason)
+
+    def send_command(self, station_id, action, payload, validate=True) -> dict:
+        """Called from the web threads. Blocks until the charge point has answered."""
+        future = asyncio.run_coroutine_threadsafe(
+            self._send_command(station_id, action, payload, validate), self._loop
+        )
+        return future.result()
+
+    async def _send_command(self, station_id, action, payload, validate) -> dict:
+        station = self._live.get(station_id)
+        if station is None:
+            return {"outcome": "not_sent", "error": f"{station_id} is not connected"}
+        try:
+            return await station.send_command(action, payload, validate)
+        except ConnectionClosed:
+            return {"outcome": "not_sent", "error": "The connection closed"}

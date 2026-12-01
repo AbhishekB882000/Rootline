@@ -1,0 +1,5 @@
+# The Calibration tool uses the Bluetooth (ble_ate) and Energy Meter (energy_meter) packages next to it.
+PySide6>=6.6,<7   # window, and the BLE controller's Qt signals
+bleak>=0.22,<4    # BLE (Bluetooth tool's BleController)
+pyserial>=3.5,<4  # USB-RS485 converter (Energy Meter tool's transport)
+reportlab>=4,<5   # PDF report

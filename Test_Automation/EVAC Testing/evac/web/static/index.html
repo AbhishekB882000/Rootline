@@ -1,0 +1,176 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>EVAC Testing</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%2300BFA6'/%3E%3Cstop offset='1' stop-color='%234ADE80'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='16' height='16' rx='3' fill='url(%23g)'/%3E%3Cpath d='M9 2L4 9h3l-1 5 5-7H8z' fill='white'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<!-- fonts load in the background: the page never waits for them (bench PCs may be offline) -->
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" media="print" onload="this.media='all'">
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <div class="brand-mark"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg></div>
+    <div><div class="brand-name">Exicom EVAC Testing</div><div class="brand-sub">TEST AUTOMATION</div></div>
+  </div>
+  <nav class="tabs" role="tablist">
+    <button class="tab active" data-page="config">Configure</button>
+    <button class="tab" data-page="run">Live run</button>
+    <button class="tab" data-page="results">Results</button>
+  </nav>
+  <div class="top-right"><span class="status-strip"><span class="led"></span><span id="runBadge" class="pill">idle</span></span></div>
+</header>
+<div id="alerts"></div>
+
+<!-- ============================================================ CONFIGURE -->
+<main id="page-config" class="page active">
+  <section class="panel">
+    <div class="row wrap gap">
+      <label>Profile <select id="profileSelect"></select></label>
+      <button id="btnLoad" class="btn">Load</button>
+      <input id="profileName" placeholder="profile name" size="18">
+      <button id="btnSave" class="btn">Save as</button>
+      <span class="sep"></span>
+      <label>Variant <select id="variantSelect"></select></label>
+      <label>Mode <select id="modeSelect"><option value="real">Bench (real instruments)</option><option value="sim">Dry run (simulated)</option></select></label>
+      <span class="sep"></span>
+      <button id="btnStart" class="btn primary">Start run</button>
+    </div>
+    <div id="problems" class="problems"></div>
+    <div id="flags" class="muted small"></div>
+  </section>
+
+  <div class="subtabs" id="cfgTabs">
+    <button class="subtab active" data-sub="tests">Tests</button>
+    <button class="subtab" data-sub="limits">Limits</button>
+    <button class="subtab" data-sub="cfg">Charger values (cfg)</button>
+    <button class="subtab" data-sub="instruments">Instruments</button>
+    <button class="subtab" data-sub="runopts">Run settings</button>
+  </div>
+
+  <section class="panel sub active" id="sub-tests">
+    <div class="row wrap gap">
+      <div id="groupTabs" class="chips"></div>
+      <span class="sep"></span>
+      <button class="btn small" id="selAll">Tick all applicable</button>
+      <button class="btn small" id="selNone">Untick group</button>
+      <input id="testFilter" placeholder="filter id / name" size="18">
+    </div>
+    <div class="table-wrap"><table class="grid" id="testTable"><thead><tr><th></th><th>ID</th><th>Name</th><th>Level</th><th>Instruments</th><th>Status</th></tr></thead><tbody></tbody></table></div>
+  </section>
+
+  <section class="panel sub" id="sub-limits">
+    <p class="muted small">Blank = catalogue default. Values are checked against the allowed range. Null defaults are firmware values still to fill: tests that use them are NOT RUN until set.</p>
+    <div class="table-wrap"><table class="grid" id="limitTable"><thead><tr><th>Key</th><th>Default</th><th>Value</th><th>Unit</th><th>Allowed</th><th>Source</th></tr></thead><tbody></tbody></table></div>
+  </section>
+
+  <section class="panel sub" id="sub-cfg">
+    <p class="muted small">Facts about the charger under test and test settings, as JSON values ("text", 16, [1, 2], {"a": 1}). Empty = not set: tests that need the value are NOT RUN.</p>
+    <div class="table-wrap"><table class="grid" id="cfgTable"><thead><tr><th>Key</th><th>Value (JSON)</th><th>Used by</th></tr></thead><tbody></tbody></table></div>
+  </section>
+
+  <section class="panel sub" id="sub-instruments">
+    <div id="instrumentCards"></div>
+  </section>
+
+  <section class="panel sub" id="sub-runopts">
+    <div id="runOpts" class="form-grid"></div>
+  </section>
+</main>
+
+<!-- ============================================================ LIVE RUN -->
+<main id="page-run" class="page">
+  <section class="panel">
+    <div class="row wrap gap">
+      <div><div class="muted small">Current test</div><div id="curTest" class="big">-</div></div>
+      <div class="grow"><div class="muted small">Current step</div><div id="curStep" class="mono">-</div></div>
+      <div id="counts" class="counts"></div>
+      <button id="btnPause" class="btn">Pause</button>
+      <button id="btnResume" class="btn">Resume</button>
+      <button id="btnStop" class="btn danger">Stop</button>
+    </div>
+    <div class="progress"><div id="progressBar"></div></div>
+  </section>
+  <section class="panel">
+    <div class="row gap"><h3 class="grow">Live values</h3><span class="muted small" id="plotTest"></span></div>
+    <div class="plots">
+      <div class="plot"><div class="plot-title">Current per phase (A)</div><div class="legend" id="lg-i"></div><canvas id="plot-i" height="150"></canvas></div>
+      <div class="plot"><div class="plot-title">PWM duty (%)</div><canvas id="plot-duty" height="150"></canvas></div>
+      <div class="plot"><div class="plot-title">NTC temperature (°C)</div><canvas id="plot-ntc" height="150"></canvas></div>
+      <div class="plot"><div class="plot-title">Power (W)</div><canvas id="plot-p" height="150"></canvas></div>
+      <div class="plot"><div class="plot-title">Energy (kWh)</div><canvas id="plot-e" height="150"></canvas></div>
+    </div>
+  </section>
+  <section class="panes">
+    <div class="pane"><div class="pane-head">UART <input id="uartFilter" placeholder="filter (regex)" size="14"></div><pre id="paneUart"></pre></div>
+    <div class="pane"><div class="pane-head">BLE</div><pre id="paneBle"></pre></div>
+    <div class="pane"><div class="pane-head">OCPP <input id="ocppFilter" placeholder="filter" size="10"></div><pre id="paneOcpp"></pre></div>
+    <div class="pane"><div class="pane-head">CAN / load / meter</div><pre id="paneCan"></pre></div>
+    <div class="pane wide"><div class="pane-head">Steps and results</div><pre id="paneLog"></pre></div>
+  </section>
+</main>
+
+<!-- ============================================================ RESULTS -->
+<main id="page-results" class="page">
+  <section class="panel">
+    <div class="row gap"><h3 class="grow">Runs</h3><button id="btnRefreshRuns" class="btn small">Refresh</button></div>
+    <div class="table-wrap short"><table class="grid" id="runTable"><thead><tr><th>Run</th><th>Variant</th><th>Serial</th><th>Mode</th><th>Status</th><th>Verdicts</th><th></th></tr></thead><tbody></tbody></table></div>
+  </section>
+  <section class="panel" id="runDetail" hidden>
+    <div class="row wrap gap">
+      <h3 class="grow" id="runTitle"></h3>
+      <span id="reportLinks" class="links"></span>
+    </div>
+    <div class="row wrap gap">
+      <button id="btnRetestFailed" class="btn">Retest FAIL + ERROR</button>
+      <button id="btnRetestAll" class="btn">Retest all</button>
+      <button id="btnRetestSel" class="btn">Retest ticked</button>
+      <button id="btnResumeRun" class="btn" hidden>Resume interrupted run</button>
+      <select id="verdictFilter"><option value="">all verdicts</option><option>PASS</option><option>FAIL</option><option>ERROR</option><option>SKIPPED</option><option>NOT RUN</option></select>
+    </div>
+    <div class="table-wrap"><table class="grid" id="resultTable"><thead><tr><th></th><th>ID</th><th>Name</th><th>Lvl</th><th>Verdict</th><th>Attempt</th><th>Reason</th></tr></thead><tbody></tbody></table></div>
+  </section>
+</main>
+
+<!-- ============================================================ PROMPT -->
+<div id="promptModal" class="modal" hidden>
+  <div class="modal-box" role="dialog" aria-modal="true" aria-labelledby="promptText">
+    <div class="muted small" id="promptTest"></div>
+    <div id="promptText" class="prompt-text"></div>
+    <div id="promptFields"></div>
+    <div class="row gap end wrap">
+      <span class="muted small grow" id="promptTimer"></span>
+      <button class="btn" data-act="skip" title="Mark this test SKIPPED and go on with the next one">Skip</button>
+      <button class="btn danger" data-act="abort" title="End this test (ERROR); the run goes on with the next test">Abort test</button>
+      <button class="btn danger-solid" id="btnAbortRun" title="Stop the whole run: this test is cleaned up and the rest are NOT RUN">Abort run</button>
+      <button class="btn" data-act="no" hidden>No</button>
+      <button class="btn primary" data-act="done">Done</button>
+    </div>
+  </div>
+</div>
+
+<!-- ============================================================ PRE-RUN SETUP -->
+<div id="setupModal" class="modal" hidden>
+  <div class="modal-box wide" role="dialog" aria-modal="true" aria-labelledby="setupTitle">
+    <h3 id="setupTitle">Before the run: connect the instruments</h3>
+    <p class="muted small">Optional. These are the instruments the ticked tests use. Check each port and press
+      <b>Test connection</b>. Anything left unconnected falls back to its manual driver (you are prompted during the run),
+      or its tests are NOT RUN. Changes apply to this run; <b>Save as</b> keeps them in the profile.</p>
+    <div id="setupCards" class="cards"></div>
+    <p id="setupManual" class="muted small"></p>
+    <datalist id="comPorts"></datalist>
+    <div class="row gap end wrap modal-foot">
+      <label class="grow"><input type="checkbox" id="setupNoAsk"> Don't ask before every run</label>
+      <button class="btn" id="setupCancel">Cancel</button>
+      <button class="btn" id="setupSkip">Skip and start</button>
+      <button class="btn primary" id="setupStart">Start run</button>
+    </div>
+  </div>
+</div>
+<script src="/static/app.js"></script>
+</body>
+</html>

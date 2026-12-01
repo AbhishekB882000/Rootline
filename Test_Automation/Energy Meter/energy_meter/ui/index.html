@@ -1,0 +1,429 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Energy Meter</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap">
+<style>
+/* Exicom Dashboard UI Design System tokens (same as the other Rootline tools). */
+:root {
+  --color-teal:#00BFA6; --color-teal-hover:#00A892; --color-teal-light:#E6F9F5; --color-teal-ultra-light:#F0FDF9;
+  --gradient-brand:linear-gradient(135deg,#00BFA6 0%,#4ADE80 100%);
+  --color-black:#111111; --color-body:#333333; --color-secondary:#666666; --color-muted:#999999;
+  --color-border:#E5E7EB; --color-border-strong:#D1D5DB; --color-bg-alt:#F9FAFB; --color-bg-subtle:#F3F4F6; --color-bg-page:#FFFFFF;
+  --color-healthy:#059669; --color-healthy-bg:#ECFDF5; --color-warning:#D97706; --color-warning-bg:#FFFBEB;
+  --color-critical:#DC2626; --color-critical-bg:#FEF2F2; --color-info:#2563EB; --color-info-bg:#EFF6FF;
+  --font-sans:'Inter',-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;
+  --font-mono:'JetBrains Mono','Cascadia Code',Consolas,monospace;
+  --shadow-pop:0 10px 30px rgba(0,0,0,.12),0 2px 6px rgba(0,0,0,.06);
+  --radius-md:6px; --radius-lg:8px; --radius-xl:12px; --radius-full:9999px;
+}
+* { box-sizing:border-box; margin:0; padding:0; }
+body { font-family:var(--font-sans); font-size:.9375rem; line-height:1.5; color:var(--color-body); background:var(--color-bg-page); -webkit-font-smoothing:antialiased; }
+body::before { content:''; position:fixed; top:0; left:0; right:0; height:2px; background:var(--gradient-brand); z-index:9999; }
+::-webkit-scrollbar { width:6px; height:6px; } ::-webkit-scrollbar-thumb { background:var(--color-border); border-radius:var(--radius-full); }
+:focus-visible { outline:2px solid var(--color-teal); outline-offset:2px; border-radius:4px; }
+.header { height:60px; display:flex; align-items:center; gap:16px; padding:0 24px; border-bottom:1px solid var(--color-border); background:#fff; }
+.brand { display:flex; flex-direction:column; line-height:1.1; } .brand b { color:var(--color-teal); font-size:18px; font-weight:700; letter-spacing:.02em; } .brand span { color:var(--color-muted); font-size:10px; }
+.header-sep { width:1px; height:28px; background:var(--color-border); } .header-title { font-size:14px; font-weight:600; color:var(--color-black); } .spacer { flex:1; }
+main { max-width:1680px; margin:0 auto; padding:20px 24px; display:flex; flex-direction:column; gap:16px; }
+.page-title { font-size:1.5rem; font-weight:700; letter-spacing:-.025em; color:var(--color-black); }
+.page-sub { font-size:13px; color:var(--color-secondary); margin-top:2px; }
+.layout { display:grid; grid-template-columns:360px minmax(0,1fr); gap:16px; align-items:start; }
+@media (max-width:1100px) { .layout { grid-template-columns:minmax(0,1fr); } main { padding:16px; } }
+.col { display:flex; flex-direction:column; gap:16px; min-width:0; }
+.card { background:var(--color-bg-subtle); border-radius:var(--radius-xl); padding:16px 18px; min-width:0; }
+.card-head { display:flex; justify-content:space-between; align-items:center; gap:10px; padding-bottom:10px; margin-bottom:12px; border-bottom:1px solid var(--color-border-strong); position:relative; }
+.card-title { font-size:1rem; font-weight:600; color:var(--color-black); }
+.help { font-size:12px; color:var(--color-secondary); }
+.badge { display:inline-flex; align-items:center; gap:6px; padding:3px 10px; border-radius:var(--radius-full); font-size:11.5px; font-weight:600; line-height:1.3; white-space:nowrap; }
+.badge.healthy { background:var(--color-healthy-bg); color:var(--color-healthy); } .badge.warning { background:var(--color-warning-bg); color:var(--color-warning); }
+.badge.critical { background:var(--color-critical-bg); color:var(--color-critical); } .badge.info { background:var(--color-info-bg); color:var(--color-info); }
+.badge.neutral { background:#fff; color:#6B7280; } .badge.teal { background:var(--color-teal-light); color:var(--color-teal); }
+.dot { width:6px; height:6px; border-radius:50%; background:currentColor; display:inline-block; }
+.btn { display:inline-flex; align-items:center; justify-content:center; gap:6px; padding:8px 16px; border-radius:var(--radius-md); font:500 13px var(--font-sans); cursor:pointer; border:1px solid transparent; transition:all 150ms ease; }
+.btn:disabled { opacity:.45; cursor:not-allowed; }
+.btn-primary { background:var(--color-teal); color:#fff; } .btn-primary:hover:not(:disabled) { background:var(--color-teal-hover); }
+.btn-secondary { background:#fff; color:var(--color-body); border-color:var(--color-border-strong); } .btn-secondary:hover:not(:disabled) { background:var(--color-bg-alt); }
+.btn-danger { background:var(--color-critical-bg); color:var(--color-critical); border-color:#FECACA; }
+.btn-ghost { background:transparent; color:var(--color-teal); } .btn-ghost:hover:not(:disabled) { background:var(--color-teal-ultra-light); }
+.btn-sm { padding:4px 10px; font-size:12px; }
+label.field { display:flex; flex-direction:column; gap:4px; font-size:12px; font-weight:500; color:var(--color-secondary); }
+input, select { height:34px; padding:6px 10px; border:1px solid var(--color-border-strong); border-radius:var(--radius-md); font:13.5px var(--font-sans); color:var(--color-black); background:#fff; min-width:0; }
+input:focus, select:focus { outline:none; border-color:var(--color-teal); box-shadow:0 0 0 2px rgba(0,191,166,.25); }
+input:disabled, select:disabled { background:var(--color-bg-alt); color:#9CA3AF; cursor:not-allowed; }
+input[type=checkbox] { height:auto; accent-color:var(--color-teal); }
+.form2 { display:grid; grid-template-columns:1fr 1fr; gap:10px 12px; } .full { grid-column:1 / -1; }
+.portrow { display:flex; gap:8px; align-items:flex-end; } .portrow label { flex:1; }
+.actions { display:flex; gap:8px; margin-top:12px; flex-wrap:wrap; }
+.msg { margin-top:10px; padding:8px 12px; border-radius:var(--radius-lg); font-size:12.5px; display:none; }
+.msg.ok { display:block; background:var(--color-healthy-bg); color:var(--color-healthy); } .msg.err { display:block; background:var(--color-critical-bg); color:var(--color-critical); }
+.msg.warn { display:block; background:var(--color-warning-bg); color:var(--color-warning); }
+.note { margin-top:8px; font-size:11.5px; color:var(--color-secondary); }
+.note.warn { color:var(--color-warning); }
+.current { margin-top:10px; font-size:12px; color:var(--color-secondary); font-variant-numeric:tabular-nums; }
+.facts { display:grid; grid-template-columns:1fr 1fr; gap:6px 12px; }
+.facts .k { color:var(--color-muted); font-size:11.5px; } .facts .v { color:var(--color-body); font-size:12.5px; font-weight:500; font-variant-numeric:tabular-nums; word-break:break-word; }
+.facts .wide { grid-column:1 / -1; }
+.cat { margin-top:4px; } .cat + .cat { margin-top:14px; }
+.cat-title { font-size:11px; font-weight:600; text-transform:uppercase; letter-spacing:.08em; color:var(--color-muted); margin-bottom:8px; }
+.tiles { display:grid; grid-template-columns:repeat(auto-fill,minmax(170px,1fr)); gap:10px; }
+.tile { background:#fff; border-radius:var(--radius-lg); padding:10px 12px; border-left:3px solid var(--color-border-strong); min-width:0; }
+.tile.valid { border-left-color:var(--color-teal); } .tile.stale { border-left-color:var(--color-warning); } .tile.invalid { border-left-color:var(--color-critical); }
+.tile .n { font-size:12px; color:var(--color-secondary); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.tile .v { font-size:1.45rem; font-weight:700; letter-spacing:-.02em; color:var(--color-black); font-variant-numeric:tabular-nums; line-height:1.25; margin-top:2px; }
+.tile .v small { font-size:12px; font-weight:500; color:var(--color-muted); margin-left:4px; }
+.tile.stale .v, .tile.invalid .v, .tile.unsupported .v, .tile.no_data .v { color:#B0B5BD; }
+.tile .s { display:flex; justify-content:space-between; align-items:center; gap:6px; margin-top:4px; }
+.tile .s .t { font-size:11px; color:var(--color-muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.empty { font-size:13px; color:var(--color-muted); padding:12px 0; }
+.pop { display:none; position:absolute; right:0; top:38px; z-index:50; width:320px; max-height:460px; overflow:auto; background:#fff; border-radius:var(--radius-lg); box-shadow:var(--shadow-pop); padding:10px 12px; }
+.pop.open { display:block; }
+.pop .bar { display:flex; gap:6px; margin-bottom:6px; }
+.pop .grp { font-size:10.5px; font-weight:600; text-transform:uppercase; letter-spacing:.08em; color:var(--color-muted); margin:8px 0 2px; }
+.pop label { display:flex; align-items:center; gap:8px; font-size:13px; padding:3px 0; cursor:pointer; }
+.pop label.off { color:var(--color-muted); cursor:not-allowed; }
+.mon { width:100%; border-collapse:collapse; font-size:11.5px; font-family:var(--font-mono); }
+.mon th { text-align:left; font:600 10.5px var(--font-sans); text-transform:uppercase; letter-spacing:.06em; color:var(--color-muted); padding:6px 6px; border-bottom:1px solid var(--color-border-strong); position:sticky; top:0; background:var(--color-bg-subtle); }
+.mon td { padding:4px 6px; border-bottom:1px solid var(--color-border); vertical-align:top; word-break:break-all; }
+.mon tr.bad td { color:var(--color-critical); }
+.mon td:first-child, .mon td:last-child, .mon td:nth-child(2), .mon td:nth-child(3) { white-space:nowrap; word-break:normal; }
+.monwrap { max-height:300px; overflow:auto; }
+.tools { display:flex; gap:10px; align-items:center; flex-wrap:wrap; }
+.switch { display:inline-flex; align-items:center; gap:6px; font-size:12px; color:var(--color-secondary); cursor:pointer; }
+</style>
+</head>
+<body>
+<div class="header">
+  <div class="brand"><b>EXICOM</b><span>Rootline · Test Automation</span></div>
+  <div class="header-sep"></div>
+  <div class="header-title">Energy Meter</div>
+  <div class="spacer"></div>
+  <span class="badge critical" id="hdr-unverified" style="display:none" title="The register map is not verified against the manufacturer's document">UNVERIFIED MAP</span>
+  <span class="badge teal" id="hdr-sim" style="display:none">SIMULATED METER</span>
+  <span class="badge neutral" id="hdr-status"><span class="dot"></span> Disconnected</span>
+</div>
+<main>
+  <div>
+    <div class="page-title">Energy Meter</div>
+    <div class="page-sub">Modbus RTU over RS485 (USB-RS485 converter). Register maps come from config files checked against the manufacturer's documentation; unverified models can't be connected.</div>
+  </div>
+  <div class="msg" id="fatal"></div>
+  <div class="layout">
+    <div class="col">
+      <section class="card" id="meter">
+        <div class="card-head"><span class="card-title">Meter</span><button class="btn btn-ghost btn-sm" id="reload" title="Read the config files again (add a new meter without restarting)">Reload configs</button></div>
+        <div class="form2">
+          <label class="field full">Manufacturer<select id="mfr"></select></label>
+          <label class="field full">Model<select id="model"></select></label>
+        </div>
+        <label class="switch" style="margin-top:10px" title="Connect a model whose register map is not verified against the manufacturer's document, to check it against the meter's display">
+          <input type="checkbox" id="allow-unverified"> Allow unverified map (hardware check)
+        </label>
+        <div class="note" id="model-note"></div>
+      </section>
+      <section class="card" id="comm">
+        <div class="card-head"><span class="card-title">Communication</span><span class="badge neutral" id="status"><span class="dot"></span> Disconnected</span></div>
+        <div class="portrow">
+          <label class="field">COM port<select id="port"></select></label>
+          <button class="btn btn-secondary btn-sm" id="refresh" title="Look for COM ports again" style="height:34px">Refresh</button>
+        </div>
+        <div class="form2" style="margin-top:10px">
+          <label class="field">Baud rate<select id="baudrate"></select></label>
+          <label class="field">Slave ID<input id="slave_id" type="number" min="1" max="247"></label>
+          <label class="field">Data bits<select id="databits"><option>8</option><option>7</option></select></label>
+          <label class="field">Parity<select id="parity"><option value="N">None</option><option value="E">Even</option><option value="O">Odd</option></select></label>
+          <label class="field">Stop bits<select id="stopbits"><option>1</option><option>2</option></select></label>
+          <label class="field">Timeout (s)<input id="timeout" type="number" min="0.05" max="10" step="0.05"></label>
+          <label class="field full">Polling interval (ms)<input id="polling_interval_ms" type="number" min="100" max="60000" step="100"></label>
+        </div>
+        <div class="actions">
+          <button class="btn btn-primary" id="connect">Connect</button>
+          <button class="btn btn-danger" id="disconnect" disabled>Disconnect</button>
+          <button class="btn btn-ghost btn-sm" id="defaults" title="Put back the model's documented defaults">Model defaults</button>
+        </div>
+        <div class="current" id="current"></div>
+        <div class="msg" id="conn-msg"></div>
+        <div id="simbox" style="display:none; margin-top:10px">
+          <label class="field">Simulated meter fault (tests only)<select id="simfault"></select></label>
+          <div class="note">The SIM port is a simulated meter in this program, not hardware.</div>
+        </div>
+      </section>
+      <section class="card">
+        <div class="card-head"><span class="card-title">Diagnostics</span><button class="btn btn-ghost btn-sm" id="export-meas" title="Save the current measurements (standard data structure) as JSON">Export measurements</button></div>
+        <div class="facts" id="diag"></div>
+      </section>
+      <section class="card">
+        <div class="card-head"><span class="card-title">Register order check</span><button class="btn btn-secondary btn-sm" id="order-check" disabled title="Decode the meter's last replies in all four byte / word orders">Check now</button></div>
+        <div class="help">Readings that look like garbage (1e-40, 4e9…) usually mean the two registers of each value are the other way round. This decodes what the meter last sent in every order; the frequency (40–70 Hz) and voltages show which one is right. Nothing extra is sent to the meter.</div>
+        <div id="order-result"></div>
+        <div class="msg" id="order-msg"></div>
+      </section>
+    </div>
+    <div class="col">
+      <section class="card">
+        <div class="card-head">
+          <span class="card-title">Live readings</span>
+          <span class="help" id="updated"></span>
+          <div class="spacer"></div>
+          <button class="btn btn-secondary btn-sm" id="livedata" aria-expanded="false">Live Data ▾</button>
+          <div class="pop" id="pop">
+            <div class="bar"><button class="btn btn-ghost btn-sm" id="sel-all">Select all</button><button class="btn btn-ghost btn-sm" id="sel-none">Deselect all</button></div>
+            <div class="help">Only changes what is shown. Every parameter keeps being read.</div>
+            <div id="pop-list"></div>
+          </div>
+        </div>
+        <div id="readings"><div class="empty">Choose a meter and connect.</div></div>
+      </section>
+      <section class="card">
+        <div class="card-head">
+          <span class="card-title">Raw Modbus monitor</span>
+          <div class="tools">
+            <label class="switch"><input type="checkbox" id="mon-errors"> Errors only</label>
+            <label class="switch"><input type="checkbox" id="mon-pause"> Pause view</label>
+            <button class="btn btn-ghost btn-sm" id="mon-clear">Clear</button>
+            <button class="btn btn-secondary btn-sm" id="mon-export">Export CSV</button>
+            <button class="btn btn-ghost btn-sm" id="open-logs">Open log folder</button>
+          </div>
+        </div>
+        <div class="monwrap"><table class="mon"><thead><tr><th>Time</th><th>FC</th><th>Address</th><th>Qty</th><th>Request</th><th>Response</th><th>Registers</th><th>CRC</th><th>Result</th><th>ms</th></tr></thead><tbody id="mon"></tbody></table></div>
+        <div class="msg" id="mon-msg"></div>
+      </section>
+    </div>
+  </div>
+</main>
+<script>
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const api = () => window.pywebview.api;
+const COMM = ['baudrate', 'slave_id', 'databits', 'parity', 'stopbits', 'timeout', 'polling_interval_ms'];
+const STATUS = { connected: ['healthy', 'Connected'], connecting: ['info', 'Connecting…'], comm_error: ['critical', 'Communication error'],
+                 recovering: ['warning', 'Reconnecting…'], stopped: ['critical', 'Stopped'], disconnected: ['neutral', 'Disconnected'] };
+const VALIDITY = { valid: ['healthy', 'Valid'], stale: ['warning', 'Stale'], invalid: ['critical', 'Invalid'], unsupported: ['neutral', 'Unsupported'], no_data: ['neutral', 'No data'] };
+const DECIMALS = { V: 1, A: 3, kW: 3, kvar: 3, kVA: 3, kWh: 2, kvarh: 2, Hz: 2, '': 3 };
+let INIT = null, meters = {}, key = '', visible = new Set(), logSeq = 0, connected = false, monRows = [];
+
+function say(el, r) { el.className = 'msg ' + (r.ok ? 'ok' : 'err'); el.textContent = r.message || ''; if (!r.message) el.className = 'msg'; }
+function badge(el, cls, text) { el.className = 'badge ' + cls; el.innerHTML = '<span class="dot"></span> ' + esc(text); }
+function fmt(v, unit) { if (typeof v !== 'number' || !isFinite(v)) return '—'; return v.toFixed(DECIMALS[unit] ?? 3); }
+function clock(epoch) { return epoch ? new Date(epoch * 1000).toLocaleTimeString() : '—'; }
+
+window.addEventListener('pywebviewready', boot);
+async function boot() {
+  try { INIT = await api().init(); } catch (e) { const f = $('#fatal'); f.className = 'msg err'; f.textContent = 'Could not start: ' + e; return; }
+  if (INIT.serial_error) { const f = $('#fatal'); f.className = 'msg err'; f.textContent = INIT.serial_error; }
+  $('#baudrate').innerHTML = INIT.baud_rates.map(b => `<option>${b}</option>`).join('');
+  $('#simfault').innerHTML = INIT.sim_faults.map(f => `<option value="${esc(f)}">${f ? esc(f) : 'none (normal)'}</option>`).join('');
+  setMeters(INIT.meters, INIT.settings.last_model);
+  fillPorts(INIT.ports, INIT.settings.last_port);
+  wire();
+  setInterval(tick, 500);
+}
+
+function setMeters(list, want) {
+  meters = Object.fromEntries(list.map(m => [m.key, m]));
+  const mfrs = [...new Set(list.map(m => m.manufacturer))];
+  $('#mfr').innerHTML = mfrs.map(m => `<option>${esc(m)}</option>`).join('');
+  const start = meters[want] || list.find(m => m.usable) || list[0];
+  if (start) $('#mfr').value = start.manufacturer;
+  fillModels(start && start.key);
+}
+
+const allowUnverified = () => $('#allow-unverified').checked;
+const selectable = m => m.usable || (allowUnverified() && m.testable);
+
+function fillModels(want) {
+  const mfr = $('#mfr').value;
+  const list = Object.values(meters).filter(m => m.manufacturer === mfr);
+  $('#model').innerHTML = list.map(m => `<option value="${esc(m.key)}" ${selectable(m) ? '' : 'disabled'}>${esc(m.model)}${m.usable ? '' : m.errors.length ? ' — config error' : m.testable ? ' — unverified map' : ' — no register map'}</option>`).join('');
+  want = want || key;
+  const pick = list.find(m => m.key === want && selectable(m)) || list.find(m => m.usable) || list.find(selectable) || list[0];
+  if (pick) $('#model').value = pick.key;
+  selectModel();
+}
+
+async function selectModel() {
+  key = $('#model').value;
+  const m = meters[key];
+  const notes = Object.values(meters).filter(x => x.manufacturer === $('#mfr').value && !x.usable)
+    .map(x => `<b>${esc(x.model)}</b>: ${esc(x.why)}`);
+  $('#model-note').className = 'note';
+  $('#model-note').innerHTML = (m ? `<div>${esc(m.description)}</div><div style="margin-top:4px"><b>Source:</b> ${esc(m.source || '—')}</div>` : '')
+    + (notes.length ? `<div class="note warn" style="margin-top:6px">${notes.join('<br>')}</div>` : '');
+  if (!m) return;
+  const r = await api().model(key);
+  fillComm(r.comm);
+  visible = new Set(r.visibility || m.supported);
+  buildTiles(); buildPop();
+}
+
+function fillComm(c) { for (const k of COMM) $('#' + k).value = c[k]; }
+function readComm() { const o = {}; for (const k of COMM) o[k] = $('#' + k).value; return o; }
+
+function fillPorts(ports, want) {
+  const cur = want || $('#port').value;
+  $('#port').innerHTML = ports.map(p => `<option value="${esc(p.device)}">${esc(p.device)} — ${esc(p.description)}</option>`).join('');
+  if (ports.some(p => p.device === cur)) $('#port').value = cur;
+}
+
+function wire() {
+  $('#mfr').addEventListener('change', () => fillModels());
+  $('#allow-unverified').addEventListener('change', () => fillModels(key));
+  $('#model').addEventListener('change', selectModel);
+  $('#refresh').addEventListener('click', async () => fillPorts(await api().ports()));
+  $('#defaults').addEventListener('click', () => { const m = meters[key]; if (m) fillComm(m.defaults); });
+  $('#reload').addEventListener('click', async () => { const r = await api().reload_configs(); say($('#conn-msg'), r); if (r.ok) setMeters(r.meters, key); });
+  $('#connect').addEventListener('click', async () => {
+    $('#connect').disabled = true;
+    const r = await api().connect(key, $('#port').value, readComm(), allowUnverified());
+    say($('#conn-msg'), r); logSeq = 0; monRows = []; $('#mon').innerHTML = '';
+    $('#connect').disabled = false; tick();
+  });
+  $('#disconnect').addEventListener('click', async () => { say($('#conn-msg'), await api().disconnect()); tick(); });
+  $('#simfault').addEventListener('change', async () => say($('#conn-msg'), await api().sim_fault($('#simfault').value)));
+  $('#livedata').addEventListener('click', e => { e.stopPropagation(); const p = $('#pop'); p.classList.toggle('open'); $('#livedata').setAttribute('aria-expanded', p.classList.contains('open')); });
+  document.addEventListener('click', e => { if (!$('#pop').contains(e.target)) $('#pop').classList.remove('open'); });
+  $('#sel-all').addEventListener('click', () => setVisible(new Set(meters[key].supported)));
+  $('#sel-none').addEventListener('click', () => setVisible(new Set()));
+  $('#mon-clear').addEventListener('click', async () => { await api().clear_log(); monRows = []; $('#mon').innerHTML = ''; });
+  $('#mon-export').addEventListener('click', async () => say($('#mon-msg'), await api().export_log()));
+  $('#open-logs').addEventListener('click', () => api().open_logs());
+  $('#export-meas').addEventListener('click', async () => say($('#mon-msg'), await api().export_snapshot()));
+  $('#mon-errors').addEventListener('change', renderMon);
+  $('#order-check').addEventListener('click', checkOrder);
+}
+
+/* ---- register order check ---- */
+const ORDER_SHOWN = [['frequency', 'Hz'], ['voltage_r', 'V'], ['current_r', 'A'], ['active_power', 'kW']];
+async function checkOrder() {
+  const r = await api().check_register_order();
+  $('#order-msg').className = 'msg'; $('#order-result').innerHTML = '';
+  if (!r.ok) { say($('#order-msg'), r); return; }
+  const c = r.check, best = c.best;
+  const val = (cand, p) => { const s = cand.samples.find(x => x.parameter === p); if (!s) return '<td>—</td>';
+    const v = s.value == null ? 'error' : Math.abs(s.value) >= 1e6 || (s.value !== 0 && Math.abs(s.value) < 1e-3) ? s.value.toExponential(2) : s.value.toFixed(3);
+    return `<td style="color:${s.plausible ? 'var(--color-healthy)' : 'var(--color-critical)'}" title="raw ${esc(s.raw.join(' '))}">${esc(v)}</td>`; };
+  const rows = c.candidates.map(cand => `<tr${best && cand.word_order === best.word_order && cand.byte_order === best.byte_order ? ' style="font-weight:600"' : ''}>` +
+    `<td style="font-family:var(--font-sans)">${esc(cand.label.split(' (')[0])}${cand.current ? ' <span class="badge neutral">map now</span>' : ''}</td>` +
+    `<td>${cand.plausible}/${cand.informative}</td>${ORDER_SHOWN.map(([p]) => val(cand, p)).join('')}</tr>`).join('');
+  $('#order-result').innerHTML = `<div class="msg ${best ? (best.current ? 'ok' : 'warn') : 'err'}" style="display:block">${esc(c.verdict)}</div>` +
+    `<div class="monwrap" style="margin-top:8px"><table class="mon"><thead><tr><th>Order</th><th>In range</th>${ORDER_SHOWN.map(([p, u]) => `<th>${esc(p.replace('_', ' '))} ${u}</th>`).join('')}</tr></thead><tbody>${rows}</tbody></table></div>` +
+    (best && !best.current && !r.simulated ? `<div class="actions"><button class="btn btn-primary btn-sm" id="order-apply">Use this order</button></div>` : '');
+  const apply = $('#order-apply');
+  if (apply) apply.addEventListener('click', async () => {
+    if (!confirm(`Write ${best.label} into this model's JSON file and reconnect?\n\nA .bak copy of the file is kept. The map stays unverified until you compare the readings with the meter's display.`)) return;
+    apply.disabled = true;
+    const a = await api().apply_register_order(best.byte_order, best.word_order);
+    say($('#order-msg'), a);
+    if (a.meters) { meters = Object.fromEntries(a.meters.map(m => [m.key, m])); }
+    if (a.ok) { $('#order-result').innerHTML = ''; logSeq = 0; monRows = []; $('#mon').innerHTML = ''; }
+    apply.disabled = false; tick();
+  });
+}
+
+/* ---- Live Data: what is shown (never what is read) ---- */
+function buildPop() {
+  const sup = new Set(meters[key] ? meters[key].supported : []);
+  $('#pop-list').innerHTML = INIT.categories.map(c => `<div class="grp">${esc(c.title)}</div>` +
+    INIT.parameters.filter(p => p.category === c.id).map(p => sup.has(p.id)
+      ? `<label><input type="checkbox" data-p="${p.id}" ${visible.has(p.id) ? 'checked' : ''}> ${esc(p.name)}</label>`
+      : `<label class="off" title="Not provided by this meter"><input type="checkbox" disabled> ${esc(p.name)} (not provided)</label>`).join('')).join('');
+  $('#pop-list').querySelectorAll('input[data-p]').forEach(cb => cb.addEventListener('change', () => {
+    const next = new Set(visible); cb.checked ? next.add(cb.dataset.p) : next.delete(cb.dataset.p); setVisible(next);
+  }));
+}
+function setVisible(next) {
+  visible = next;
+  $('#pop-list').querySelectorAll('input[data-p]').forEach(cb => cb.checked = visible.has(cb.dataset.p));
+  applyVisible();
+  api().set_visibility(key, [...visible]);
+}
+function applyVisible() {
+  document.querySelectorAll('.tile[data-p]').forEach(t => t.style.display = visible.has(t.dataset.p) ? '' : 'none');
+  document.querySelectorAll('.cat').forEach(c => c.style.display = [...c.querySelectorAll('.tile')].some(t => t.style.display !== 'none') ? '' : 'none');
+  const none = ![...visible].length; $('#readings .empty') && ($('#readings .empty').style.display = none ? '' : 'none');
+}
+
+function buildTiles() {
+  const sup = new Set(meters[key] ? meters[key].supported : []);
+  $('#readings').innerHTML = '<div class="empty" style="display:none">No parameter selected: use Live Data to choose what to show.</div>' +
+    INIT.categories.map(c => `<div class="cat"><div class="cat-title">${esc(c.title)}</div><div class="tiles">` +
+      INIT.parameters.filter(p => p.category === c.id && sup.has(p.id)).map(p =>
+        `<div class="tile no_data" data-p="${p.id}"><div class="n" title="${esc(p.name)}">${esc(p.name)}</div>
+         <div class="v">—<small>${esc(p.unit)}</small></div><div class="s"><span class="t"></span><span class="badge neutral">No data</span></div></div>`).join('') +
+    `</div></div>`).join('');
+  applyVisible();
+}
+
+function renderReadings(snap) {
+  if (!snap || snap.model === undefined) return;
+  for (const [pid, m] of Object.entries(snap.measurements)) {
+    const t = document.querySelector(`.tile[data-p="${pid}"]`);
+    if (!t) continue;
+    t.className = 'tile ' + m.validity;
+    t.style.display = visible.has(pid) ? '' : 'none';
+    const shown = m.validity === 'valid' || m.validity === 'stale' ? fmt(m.value, m.unit) : '—';
+    const unit = m.unit_confirmed === false ? `${m.unit}?` : m.unit;
+    t.querySelector('.v').innerHTML = `${shown}<small>${esc(unit)}</small>`;
+    const [cls, txt] = VALIDITY[m.validity] || ['neutral', m.validity];
+    const b = t.querySelector('.badge'); b.className = 'badge ' + cls; b.textContent = txt;
+    let info = m.validity === 'valid' ? clock(m.timestamp) : m.validity === 'stale' ? 'last ' + clock(m.timestamp) : m.message;
+    if (m.unit_confirmed === false && (m.validity === 'valid' || m.validity === 'stale')) info = 'unit not confirmed · ' + info;
+    t.querySelector('.t').textContent = info || '';
+    t.title = `${m.name}\n${m.source || ''}\n${m.message || ''}` +
+      (m.unit_confirmed === false ? `\nThe meter's register list doesn't print this unit: ${m.unit} is assumed. Check it against the display.` : '');
+  }
+  const f = snap.freshness || {};
+  $('#updated').textContent = f.last_good_reading ? `last good reading ${clock(f.last_good_reading)}` : '';
+}
+
+/* ---- state ---- */
+async function tick() {
+  let s; try { s = await api().state(logSeq); } catch (e) { return; }
+  connected = s.connected;
+  const [cls, txt] = STATUS[s.status] || ['neutral', s.status];
+  badge($('#status'), cls, txt); badge($('#hdr-status'), cls, txt);
+  $('#hdr-sim').style.display = s.sim && connected ? '' : 'none';
+  const unverified = connected && s.snapshot && s.snapshot.communication.map_verified === false;
+  $('#hdr-unverified').style.display = unverified ? '' : 'none';
+  $('#allow-unverified').disabled = connected;
+  $('#simbox').style.display = s.sim && connected ? '' : 'none';
+  if (s.sim) $('#simfault').value = s.sim_fault || '';
+  for (const el of ['#mfr', '#model', '#port', '#refresh', '#defaults', '#reload', ...COMM.map(k => '#' + k)]) $(el).disabled = connected;
+  $('#connect').disabled = connected || !meters[key] || !selectable(meters[key]);
+  $('#disconnect').disabled = !connected;
+  $('#order-check').disabled = !connected;
+  const snap = s.snapshot, c = snap ? snap.communication : null;
+  $('#current').textContent = c ? `${c.port}${c.simulated ? ' (simulated)' : ''} · ${c.baudrate} ${c.databits}${c.parity}${c.stopbits} · slave ${c.slave_id} · timeout ${c.timeout_s} s · every ${c.polling_interval_ms} ms` : '';
+  if (snap && (snap.manufacturer + snap.model) && s.key === key) renderReadings(snap);
+  if (connected && s.message && s.status !== 'connected') { const m = $('#conn-msg'); m.className = 'msg ' + (s.status === 'recovering' || s.status === 'connecting' ? 'warn' : 'err'); m.textContent = s.message; }
+  else if (!connected && s.status === 'stopped') { const m = $('#conn-msg'); m.className = 'msg err'; m.textContent = s.message; }
+  renderDiag(s, c);
+  if (s.log && s.log.length) { logSeq = s.log[s.log.length - 1].seq; if (!$('#mon-pause').checked) { monRows = monRows.concat(s.log).slice(-400); renderMon(); } }
+}
+
+function renderDiag(s, c) {
+  const st = s.stats || {};
+  const rows = [
+    ['Status', (STATUS[s.status] || [, s.status])[1]], ['COM port', c ? c.port + (c.simulated ? ' (simulated)' : '') : '—'],
+    ['Slave ID', c ? c.slave_id : '—'], ['Baud rate', c ? `${c.baudrate} ${c.databits}${c.parity}${c.stopbits}` : '—'],
+    ['Last success', st.last_success || '—'], ['Requests', st.requests ?? '—'],
+    ['Successful', st.successes ?? '—'], ['Failed', st.failures ?? '—'],
+    ['Success', st.success_pct == null ? '—' : st.success_pct + ' %'], ['Latency last / avg', st.latency_last_ms == null ? '—' : `${st.latency_last_ms} / ${st.latency_avg_ms} ms`],
+    ['Cycle time', c && c.cycle_ms != null ? c.cycle_ms + ' ms' : '—'], ['Overruns / reconnects', c ? `${c.overruns} / ${c.reconnects}` : '—'],
+    ['Read blocks', c ? c.blocks : '—'], ['Stale after', s.snapshot ? s.snapshot.freshness.stale_after_s + ' s' : '—'],
+  ];
+  $('#diag').innerHTML = rows.map(([k, v]) => `<div><div class="k">${esc(k)}</div><div class="v">${esc(v)}</div></div>`).join('') +
+    `<div class="wide"><div class="k">Last communication error</div><div class="v">${esc(st.last_error ? (st.last_error_time + ' · ' + st.last_error) : '—')}</div></div>`;
+}
+
+function renderMon() {
+  const errorsOnly = $('#mon-errors').checked;
+  const rows = monRows.filter(r => !errorsOnly || r.result !== 'ok').slice(-200).reverse();
+  $('#mon').innerHTML = rows.map(r => `<tr class="${r.result === 'ok' ? '' : 'bad'}" title="${esc(r.message)}"><td>${esc(r.t)}</td><td>${esc(r.function)}</td><td>${esc(r.address)}</td><td>${r.count}</td>` +
+    `<td>${esc(r.request)}</td><td>${esc(r.response)}</td><td>${esc(r.registers)}</td><td>${esc(r.crc)}</td><td>${esc(r.result)}${r.result === 'ok' ? '' : ': ' + esc(r.message)}</td><td>${r.latency_ms ?? ''}</td></tr>`).join('');
+}
+</script>
+</body>
+</html>

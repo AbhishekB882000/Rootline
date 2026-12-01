@@ -1,0 +1,31 @@
+{
+  "manufacturer": "Selec",
+  "model": "MFM376",
+  "protocol": "Modbus RTU",
+  "description": "Template only: no register map yet.",
+  "verification": {
+    "status": "unverified",
+    "source": "",
+    "urls": [],
+    "date_checked": "2026-11-22",
+    "notes": "Selec's MFM376 operating instructions (OP506-V03) are listed on selec.com, but the downloaded file could not be read (truncated), so no register was transcribed. Add the registers from that manual and set status to 'verified'."
+  },
+  "default_communication": {
+    "baudrate": 9600,
+    "slave_id": 1,
+    "databits": 8,
+    "parity": "N",
+    "stopbits": 1,
+    "timeout": 1.0,
+    "polling_interval_ms": 1000
+  },
+  "limits": {
+    "supported_function_codes": [
+      4
+    ],
+    "max_registers_per_read": 20,
+    "max_gap_registers": 0,
+    "notes": "The manual gives addresses 3xxxx (input registers, read with FC 04 by Modbus convention); it does not state a function code or a per-request register limit. 20 is this tool's conservative choice; no gaps are read across."
+  },
+  "registers": []
+}

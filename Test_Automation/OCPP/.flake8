@@ -1,0 +1,9 @@
+[flake8]
+max-line-length = 88
+extend-ignore = E203
+per-file-ignores =
+    # Generated from the schemas, then formatted by black; some type names can't wrap.
+    ocpp/*/call.py: E501
+    ocpp/*/call_result.py: E501
+    ocpp/*/datatypes.py: E501
+    ocpp/experimental/v21/*.py: E501

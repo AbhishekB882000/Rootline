@@ -1,0 +1,24 @@
+{
+  "communication": {
+    "timeout_ms": 2000,
+    "idn_timeout_ms": 500,
+    "heartbeat_interval_s": 5.0,
+    "reconnect_backoff_s": [0.5, 1.0, 2.0]
+  },
+  "discovery": {
+    "visa_query": "?*::INSTR",
+    "probe_serial_ports": false,
+    "mdns_services": ["_lxi._tcp.local.", "_vxi-11._tcp.local.", "_hislip._tcp.local."]
+  },
+  "acquisition": {
+    "trigger_timeout_s": 1.0,
+    "frame_queue_size": 3,
+    "retry_delay_s": 0.5
+  },
+  "sessions": {
+    "operator": ""
+  },
+  "logging": {
+    "level": "INFO"
+  }
+}

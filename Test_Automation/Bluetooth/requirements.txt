@@ -1,0 +1,5 @@
+# Tested with PySide6 6.12.0 and bleak 3.0.2 on Python 3.12 / Windows 11.
+PySide6>=6.6,<7
+bleak>=0.22,<4
+reportlab>=4,<5  # Firmware Brownout PDF report
+openpyxl>=3.1,<4  # Commands → Import sheet… (Charger Technical Sheet .xlsx)

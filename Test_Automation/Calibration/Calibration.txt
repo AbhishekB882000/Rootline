@@ -1,0 +1,77 @@
+from PyQt6.QtWidgets import QApplication, QMainWindow, QLabel, QLineEdit, QPushButton, QVBoxLayout, QWidget
+
+class MYAPPLICATION(QMainWindow):
+    def __init__(self):
+        super().__init__()
+        self.setWindowTitle("Let's Calibrate !!")
+        self.setup_ui()
+
+    def setup_ui(self):
+
+        # Create labels
+        label_hex = QLabel("Enter Hex Value from 10ac Command:")
+        label_volt_dmm = QLabel("Enter Volt DMM:")
+        label_volt_debug = QLabel("Enter Volt Debug:")
+        self.label_result = QLabel("Result:")
+
+        # Create input fields
+        self.input_hex = QLineEdit()
+        self.input_volt_dmm = QLineEdit()
+        self.input_volt_debug = QLineEdit()
+
+        # Create buttons
+        button_calculate = QPushButton("Calculate")
+        button_clear = QPushButton("Clear")
+
+        # Create a layout
+        layout = QVBoxLayout()
+        layout.addWidget(label_hex)
+        layout.addWidget(self.input_hex)
+        layout.addWidget(label_volt_dmm)
+        layout.addWidget(self.input_volt_dmm)
+        layout.addWidget(label_volt_debug)
+        layout.addWidget(self.input_volt_debug)
+        layout.addWidget(button_calculate)
+        layout.addWidget(button_clear)
+        layout.addWidget(self.label_result)
+
+        # Create a central widget and set the layout
+        central_widget = QWidget()
+        central_widget.setLayout(layout)
+
+        # Set the central widget
+        self.setCentralWidget(central_widget)
+
+        # Connect the button's clicked signals to their respective slots
+        button_calculate.clicked.connect(self.calculate)
+        button_clear.clicked.connect(self.clear)
+
+    def clear(self):
+        # Clear the input fields
+        self.input_hex.clear()
+        self.input_volt_dmm.clear()
+        self.input_volt_debug.clear()
+
+        # Clear the result label
+        self.label_result.setText("Result:")
+
+    def calculate(self):
+        # Get the input values
+        hexadecimal = self.input_hex.text()
+        decimal = int(hexadecimal, 16)
+        volt_DMM = float(self.input_volt_dmm.text())
+        volt_debug = float(self.input_volt_debug.text())
+
+        # Perform the calculations
+        x = volt_DMM / volt_debug
+        z = int(decimal * x)
+        last = hex(z)
+
+        # Update the result label
+        self.label_result.setText(f"Result: {last}")
+
+if __name__ == "__main__":
+    app = QApplication([])
+    window = MYAPPLICATION()
+    window.show()
+    app.exec()

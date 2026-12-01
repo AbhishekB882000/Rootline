@@ -1,0 +1,17 @@
+# EVAC Testing - Python 3.11+ (developed on 3.12)
+# Core
+PyYAML>=6.0,<7
+Flask>=3.0,<4
+# Mock OCPP 1.6J CSMS (raw OCPP-J framing over websockets) and its test CA
+websockets>=12,<16
+cryptography>=42,<47
+# Instrument drivers (each one is optional at run time: a missing package makes that
+# driver fall back to its manual implementation, or the test is marked NOT RUN)
+pyserial>=3.5,<4
+pyvisa>=1.13,<2
+pyvisa-py>=0.7,<1
+python-can>=4.3,<5
+bleak>=0.22,<2
+# Reports
+reportlab>=4.0,<5
+openpyxl>=3.1,<4

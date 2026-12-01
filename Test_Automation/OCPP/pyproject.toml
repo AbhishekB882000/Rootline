@@ -1,0 +1,41 @@
+[tool.poetry]
+name = "ocpp"
+version = "1.0.0"
+description = "Python library implementing the JSON version of the Open Charge Point Protocol (OCPP)."
+license = "MIT"
+readme = "README.md"
+authors = ["Rootline"]
+packages = [{include = "ocpp"}]
+include = [
+    {path = "ocpp/v16/schemas/*.json", format = ["sdist", "wheel"]},
+    {path = "ocpp/v201/schemas/*.json", format = ["sdist", "wheel"]},
+    {path = "ocpp/experimental/v21/schemas/*.json", format = ["sdist", "wheel"]},
+]
+
+[tool.poetry.dependencies]
+python = "^3.11"
+jsonschema = "^4.23.0"
+
+[tool.poetry.group.dev.dependencies]
+pytest = "^8.3.5"
+pytest-asyncio = "^0.26.0"
+pytest-cov = "^6.1.1"
+websockets = "^13.0"
+flask = "^3.0"
+black = ">=25.1,<27.0"
+isort = "^6.0.1"
+flake8 = "^7.2.0"
+
+[build-system]
+requires = ["poetry-core>=2.0.0,<3.0.0"]
+build-backend = "poetry.core.masonry.api"
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+testpaths = ["tests"]
+
+[tool.black]
+line-length = 88
+
+[tool.isort]
+profile = "black"

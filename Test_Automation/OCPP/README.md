@@ -1,0 +1,176 @@
+# OCPP
+
+Two things live here:
+
+- **The test CSMS** (`csms/`): a central system with a screen, for testing real charge points. See [Test CSMS](#test-csms).
+- **The `ocpp` library** (`ocpp/`): the JSON variant of the Open Charge Point Protocol. It handles message framing, schema validation, routing and serialisation, and has no user interface. The full specification is in [md_files/](md_files/00-README.md).
+
+| Version | Package | Status | In the test CSMS |
+|---|---|---|---|
+| OCPP 1.6 (with the Security Extension) | `ocpp.v16` | Stable | Yes |
+| OCPP 2.0.1 | `ocpp.v201` | Stable | Yes |
+| OCPP 2.1 | `ocpp.experimental.v21` | Experimental | No |
+
+## Test CSMS
+
+Double-click `OCPP_CSMS.bat`, or use **Launch** in the portal. The first run creates `.venv`, which needs Python 3.11+ and internet. The screen opens at `http://127.0.0.1:5100`.
+
+**Connect a charger:**
+
+1. Put the charger and this PC on the same network. If the PC is on more than one (Wi-Fi and its own hotspot, say), pick the charger's network next to the URL at the top.
+2. Set the charger's central system URL to the address at the top of the screen, ending in the charger's ID: `ws://<this PC>:9091/CP001`. A longer path such as `/ocpp/CP001` also works, because the last part is taken as the ID.
+3. Allow Python through the PC's firewall when asked. That may be Windows Firewall or company security software such as Symantec. If the Network log shows no connection at all while the charger retries, this is the first thing to check.
+
+**Like the older in-house CSMS**, so a charger set up for it connects here unchanged:
+
+- **Port 9091** by default. Change it in Settings, or start with `--ws-port`.
+- **No subprotocol offered:** it's taken as OCPP 1.6. An unsupported one, such as `ocpp1.5` on its own, is still refused.
+- **No ID in the URL** (`ws://<this PC>:9091`): the charger is named after its address, such as `CP-192.168.137.152`, and flagged so the ID gets added. Over the public address an ID is still required.
+- **Unanswered pings don't drop the charger.** The CSMS pings every 30 s to keep the link alive, but some firmware ignores pings, so a charger is never disconnected for not answering.
+
+**Charger on a SIM?** A charger on a mobile network reaches the internet, not this PC's private address (`192.168.x.x`), so its connections time out (`ERROR_TIMEOUT` in the charger log). Click **Open public address** at the top of the screen:
+
+1. Enter the charge point IDs allowed to connect this way, such as `CP001`, and click **Open**.
+2. The top bar shows `ws://bore.pub:<port>/<ChargePointId>`. On the charger, enter host `bore.pub` and that port, with `ws://`, not `wss://`, and the charger's ID as the path.
+3. Click **Stop public address** when you're done.
+
+How it works: the CSMS connects out to the free public relay [bore.pub](https://github.com/ekzhang/bore), which forwards connections on that port back to it (`csms/tunnel.py`). Nothing is installed, there's no account, and no firewall change is needed. The relay passes the bytes on without reading them, and only the charger port is forwarded, never the screen. Limits:
+
+- **It's open to the internet while it's on.** Anyone who finds the port reaches the charger port, so set the allowed IDs. An ID that isn't listed is refused and shown under **Refused connections**. Chargers on your own network aren't affected by the list.
+- **Not encrypted.** Traffic is plain `ws://`, as on the local network.
+- **The charger's own IP isn't visible.** Chargers connected this way show as "the public address (bore.pub)".
+- **The port is kept.** The CSMS asks the relay for the same port again after a restart or a network drop, so the charger setting stays valid. If that port has been taken, a new one is given, and a warning at the top says to update the charger.
+- **It reopens on the next start** if it was on when the CSMS closed. Start with `--public` to open it straight away.
+- **bore.pub is a free service with no guarantee.** If it's down, the top bar shows **Reconnecting** with the reason. The CSMS keeps trying.
+- **A SIM locked to the manufacturer's servers** (a private APN) can't reach bore.pub either. If the charger still times out while the top bar shows **Open**, use Wi-Fi or Ethernet instead.
+
+**Charger not connecting?** Click **Network log** at the top left. It shows what happens before any OCPP message, newest first, and also writes it to `logs\network <date>.log`:
+
+- **Relay:** connecting to bore.pub, the port it gave, drops and retries. Once a minute with no connections it says so.
+- **Public:** each connection to the public address, numbered (`#1`, `#2`, ...), as it arrives. Then what the charger sent, the CSMS's answer, and how long it lasted and who closed it. A charger set to `wss://` shows up here as a TLS handshake.
+- **Local:** each connection to the charger port (9091) on your own network, with the same detail.
+- **OCPP:** a charge point connecting, refused (and why) or disconnecting.
+
+The log shows the request path, the subprotocols offered, Host and User-Agent, and whether an `Authorization` header was sent. It never shows the header's value or any message content.
+
+**Test public address** (shown while it's open) connects to the public address from this PC, out through bore.pub and back. If it passes but no `#` line appears while the charger is retrying, the charger's traffic isn't reaching bore.pub. Check its mobile data and APN, and the host, port and `ws://` set on it.
+
+**What it does:**
+
+| Tab | Use |
+|---|---|
+| Overview | Boot details, connector status and errors, live meter values, Remote start, Remote stop, Unlock, transactions and energy |
+| Commands | Every command the CSMS can send, from a form built from the schema or as JSON. A checkbox skips the schema check, to send a wrong message on purpose |
+| Configuration | Read everything and change values: `GetConfiguration` and `ChangeConfiguration` on 1.6, `GetBaseReport` and `SetVariables` on 2.0.1 |
+| Messages | Every frame with its timing, a filter, and **Problems only** |
+
+**Settings** choose how the CSMS answers, so you can test the charger's reaction: the boot answer (Accepted, Pending or Rejected), heartbeat interval, the status of each tag and of unlisted tags, and the DataTransfer answer.
+
+**What counts as a problem:** a message that breaks the schema or isn't valid OCPP-J, a binary frame, a message ID over 36 characters, a charger ID over 48 characters, an answer to nothing, a command with no answer in time, an answer that breaks the schema, and a stop or update for an unknown transaction. Connections it refuses, and why, are listed on the left. A `CALLERROR` the charger sends in answer to a command is shown, but isn't counted, because refusing can be correct behaviour. No flagged problems doesn't mean a charger conforms: only the checks above are made, and there's no check of message order, timing or firmware behaviour.
+
+**Evidence:** every frame goes to `logs\<charger>_<date>.log`, in UTC. Clear screen doesn't touch it. Errors in the CSMS itself go to `logs\csms.log`.
+
+**Limits:**
+
+- **`ws://` only.** There's no TLS, so no `wss://` and no Security Profile 2 or 3.
+- **Basic auth isn't checked.** Any password is accepted. The user name is shown, and the password is never stored.
+- **No security for a shared network.** The screen answers only on this PC, but the charger port (9091) is open to your network and any device that reaches it can connect as a charger. Use a test network. With the public address on, the charger port is reachable from the internet too (see above).
+- **Certificates:** `SignCertificate` is always rejected and the 15118 certificate requests fail, because there's no certificate authority behind it.
+- **Firmware and diagnostics:** it sends `UpdateFirmware` and `GetDiagnostics` with the URL you give, but doesn't host the files.
+- **Screen state isn't saved.** Connectors, transactions and messages are held in memory and start empty after a restart. Settings and the next transaction ID are kept in `csms_data\`, and the logs stay on disk.
+- **Port:** change it in Settings and restart, or start with `--ws-port`.
+
+**No charger to hand?** Run `.venv\Scripts\python.exe examples\simulated_charger.py --version 1.6` to try the screen. It only does enough to exercise the screen, so passing against it says nothing about a real charger.
+
+## Try the library
+
+Double-click `OCPP_Demo.bat`. The first run creates `.venv`, which needs Python 3.11+ and internet. It then runs a charge point against a central system on this PC and prints every frame.
+
+## Use it
+
+```python
+from datetime import datetime, timezone
+
+from ocpp.routing import after, on
+from ocpp.v16 import ChargePoint, call, call_result
+from ocpp.v16.enums import Action, RegistrationStatus
+
+
+class MyCentralSystem(ChargePoint):
+    @on(Action.boot_notification)
+    def on_boot(self, charge_point_vendor, charge_point_model, **kwargs):
+        return call_result.BootNotification(
+            current_time=datetime.now(timezone.utc).isoformat(),
+            interval=300,
+            status=RegistrationStatus.accepted,
+        )
+
+    @after(Action.boot_notification)
+    async def after_boot(self, **kwargs):
+        await self.call(call.Reset(type="Soft"))
+```
+
+Any connection with async `send(str)` and `recv()` works. Run `await cp.start()` as a task, and pass fields by keyword.
+
+**Don't `await self.call()` inside an `@on` handler.** Messages are handled one at a time, so the response could never be read and the call would time out. Use an async `@after` hook, as above.
+
+## Examples
+
+Install first with `.venv\Scripts\python.exe -m pip install -e .` (the demo's first run does this).
+
+| Run | Role |
+|---|---|
+| `examples\v16\central_system.py` / `charge_point.py` | OCPP 1.6 |
+| `examples\v201\central_system.py` / `charge_point.py` | OCPP 2.0.1 |
+| `examples\v21\central_system.py` / `charge_point.py` | OCPP 2.1 |
+
+Central systems listen on `0.0.0.0:9000` and charge points connect to `localhost:9000`. Set `CSMS_HOST` and `CSMS_PORT` to change either.
+
+## Test
+
+```powershell
+.venv\Scripts\python.exe -m pytest --cov=ocpp
+.venv\Scripts\python.exe -m flake8 ocpp tests examples scripts
+```
+
+`tests/test_schema_coverage.py` checks every message, field, key name and enum value against the schema files.
+
+## Security
+
+The library has no authentication, rate limiting or TLS; those belong to the application. The example central systems accept any client and listen on all network interfaces, so use them on a test network only. On a real server:
+
+- Set `max_size` on the WebSocket server. The examples use 1 MB.
+- Limit connections per IP and messages per charge point.
+- Check the charge point ID and credentials before starting a `ChargePoint`.
+
+## Types are generated
+
+`enums.py`, `call.py` and `call_result.py` for every version, and `datatypes.py` for 2.0.1 and 2.1, are generated from the schemas by `scripts/generate_types.py`. Don't edit them by hand. `ocpp/v16/datatypes.py` is hand-written because 1.6 schemas have no shared type definitions.
+
+The JSON schema files come unchanged from the MIT-licensed `ocpp` 2.2.0rc1 package on PyPI (The Mobility House), as `md_files/11-rebuild-instructions.md` instructs, and its licence is in [LICENSE](LICENSE). The Python code was written from `md_files`.
+
+## Differences from md_files
+
+| Topic | md_files | This build | Why |
+|---|---|---|---|
+| Validation errors in 1.6 | The mapping table always says `FormatViolation` | 1.6 sends `FormationViolation` | `07-api.md` and the 1.6 spec use that spelling |
+| Key names | `soc` → `SoC`, etc. | Whole-word rules, plus the 2.1 irregular names such as `limit_L2` and `taxRuleID` | The listed rules get 44 OCPP 2.1 names wrong |
+| `targetSoC` in Python | Would be `target_so_c` | `target_soc` | Matches the documented `soc` |
+| `priceScheduleID` (2.1) | Not covered | `price_schedule_i_d` | 2.1 also has `priceScheduleId`, so it needs its own name |
+| Decimal validation | Payload parsed as `Decimal` | A checked copy is parsed; handlers still receive floats | Validation shouldn't change the data |
+| `Firmware.signature` (1.6) | Listed as optional | The dataclass keeps it optional, but sending without it is refused | The schema requires it |
+| `_is_optional_field` | `Optional[X]` | Also accepts `X \| None` | Same meaning |
+| Failing after-hook | Not specified | Logged. The response has already gone out | A hook can't take a response back |
+| Unexpected handler error | Not specified | Sent as `InternalError` with no details | Keeps paths and internals off the wire |
+| Action name in a schema path | Not specified | Letters and digits only | Keeps wire data from choosing a file path |
+| Version | README says 2.2.0rc1, rebuild steps say 1.0.0 | 1.0.0 | This is a rebuild, not that release |
+
+`_raise_key_error` keeps its imports inside the function, unlike the rebuild note: the version packages import `charge_point`, so importing them at the top would be circular.
+
+**Schemas:** `md_files` says all are Draft-4, but many files declare draft-06. They are validated with `Draft4Validator` as specified, and the tests load every schema and validate a sample message against it.
+
+## Not included
+
+- **OCPP 2.1 message types 5 and 6.** `md_files` only covers 2, 3 and 4. `NotifyPeriodicEventStream`, the one-way 2.1 message, has a dataclass but can't be sent with `call()`, and unknown message types are logged and dropped.
+- **Vendor data is converted too.** Key conversion is recursive, as specified, so keys inside `custom_data` or an object in `DataTransfer.data` also change between camelCase and snake_case, and unusual vendor keys may not come back identical.
+- **Project scaffolding from `md_files`:** `Makefile`, Sphinx docs, GitHub workflows, `poetry.lock` and the community files (contributing guide and so on).

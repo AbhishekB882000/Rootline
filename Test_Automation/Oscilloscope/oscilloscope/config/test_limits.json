@@ -1,0 +1,52 @@
+{
+  "edition": "IEC 61851-1:2017 (Ed. 3.0)",
+  "source": "Engineering defaults commonly cited for IEC 61851-1 Annex A (docs/IEC61851_TEST_SPEC.md). NOT checked against a licensed copy of the standard. Set verified to true per limit only after that check.",
+  "limits": {
+    "cp_pwm_frequency": {"nominal": 1000.0, "min": 980.0, "max": 1020.0, "unit": "Hz", "type": "normative", "clause": "Annex A (TBV)", "verified": false},
+    "cp_pwm_period": {"nominal": 0.001, "min": 0.00098, "max": 0.00102, "unit": "s", "type": "normative", "clause": "Annex A (TBV)", "verified": false},
+    "cp_negative_level": {"nominal": -12.0, "min": -13.0, "max": -11.0, "unit": "V", "type": "normative", "clause": "Annex A (TBV)", "verified": false},
+    "cp_state_a": {"nominal": 12.0, "min": 11.0, "max": 13.0, "unit": "V", "type": "normative", "clause": "Annex A (TBV)", "verified": false},
+    "cp_state_b": {"nominal": 9.0, "min": 8.0, "max": 10.0, "unit": "V", "type": "normative", "clause": "Annex A (TBV)", "verified": false},
+    "cp_state_c": {"nominal": 6.0, "min": 5.0, "max": 7.0, "unit": "V", "type": "normative", "clause": "Annex A (TBV)", "verified": false},
+    "cp_state_d": {"nominal": 3.0, "min": 2.0, "max": 4.0, "unit": "V", "type": "normative", "clause": "Annex A (TBV)", "verified": false},
+    "cp_state_e": {"nominal": 0.0, "min": -1.0, "max": 1.0, "unit": "V", "type": "normative", "clause": "Annex A (TBV)", "verified": false},
+    "cp_state_f": {"nominal": -12.0, "min": -13.0, "max": -11.0, "unit": "V", "type": "normative", "clause": "Annex A (TBV)", "verified": false},
+    "cp_duty_accuracy": {"nominal": 0.0, "min": -0.5, "max": 0.5, "unit": "%", "type": "normative", "clause": "Annex A (TBV)", "verified": false, "note": "absolute deviation of the duty cycle from its setpoint"},
+    "cp_rise_time": {"nominal": 0.0, "min": 0.0, "max": 2e-06, "unit": "s", "type": "normative", "clause": "Annex A (TBV)", "verified": false},
+    "cp_fall_time": {"nominal": 0.0, "min": 0.0, "max": 2e-06, "unit": "s", "type": "normative", "clause": "Annex A (TBV)", "verified": false},
+    "cp_recovery_time": {"nominal": 0.0, "min": 0.0, "max": 0.1, "unit": "s", "type": "engineering", "clause": "n/a (engineering)", "verified": false, "note": "lab-chosen limit for PWM recovery after an interruption"},
+    "cp_transition_delay": {"nominal": 0.0, "min": 0.0, "max": 3.0, "unit": "s", "type": "engineering", "clause": "sequence tables (TBV)", "verified": false, "note": "CP edge to contactor-feedback edge; set from the standard's sequence tables"}
+  },
+  "current_advertisement": {
+    "clause": "Annex A (TBV)",
+    "verified": false,
+    "regions": [
+      {"from": 0.0, "to": 3.0, "include_from": true, "include_to": false, "kind": "not_allowed", "label": "D < 3 %: charging not allowed"},
+      {"from": 3.0, "to": 7.0, "include_from": true, "include_to": true, "kind": "digital", "label": "3–7 %: digital communication required"},
+      {"from": 7.0, "to": 8.0, "include_from": false, "include_to": false, "kind": "not_allowed", "label": "7–8 %: not allowed"},
+      {"from": 8.0, "to": 10.0, "include_from": true, "include_to": false, "kind": "fixed", "current_a": 6.0, "label": "8–10 %: 6 A"},
+      {"from": 10.0, "to": 85.0, "include_from": true, "include_to": true, "kind": "linear", "factor": 0.6, "subtract": 0.0, "label": "10–85 %: I = D × 0.6 A"},
+      {"from": 85.0, "to": 96.0, "include_from": false, "include_to": true, "kind": "linear", "factor": 2.5, "subtract": 64.0, "label": "85–96 %: I = (D − 64) × 2.5 A"},
+      {"from": 96.0, "to": 97.0, "include_from": false, "include_to": true, "kind": "fixed", "current_a": 80.0, "label": "96–97 %: 80 A"},
+      {"from": 97.0, "to": 100.0, "include_from": false, "include_to": false, "kind": "not_allowed", "label": "D > 97 %: not allowed"}
+    ],
+    "tolerance": [
+      {"up_to_a": 51.0, "tolerance_a": 0.5},
+      {"up_to_a": 1000.0, "tolerance_a": 1.5}
+    ]
+  },
+  "engineering": {
+    "min_periods": 5,
+    "noise_max_v": 0.2,
+    "jitter_max": 0.01,
+    "min_samples_per_edge": 5,
+    "clip_max_fraction": 0.01,
+    "interruption_k": 3.0,
+    "stability_captures": 10,
+    "stability_freq_std_hz": 2.0,
+    "stability_duty_std_pct": 0.2,
+    "stability_v_high_std_v": 0.1,
+    "transition_captures": 10,
+    "transition_interval_s": 1.0
+  }
+}

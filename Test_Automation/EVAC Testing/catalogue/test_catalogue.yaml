@@ -1,0 +1,894 @@
+# EVAC Testing – machine-readable test catalogue
+# Twin of "EVAC Charger – R&D Validation Test Specification" (sections 4 and 6).
+# The runner loads this file; the config window edits `limits` and `enabled` and saves them to a profile.
+# Step vocabulary, verdict rules and the field definitions are in spec section 6.
+# 2026-12-01: aligned with the firmware team's answers (validation.md). Changed tests carry a
+# '# Firmware D-xx' comment or a 'note:'; the list is in docs/FIRMWARE_ALIGNMENT.md.
+schema_version: 1
+spec_version: "0.2"
+
+# ---------------------------------------------------------------- variants
+# Feature flags. A test runs only if every flag in its `requires` is true for the selected variant.
+variants:
+  SPIN_AIR_HC:   {mcu: STM32H7, phases: [1, 3], i_max_a: 32, gun_a: 32, ble: true,  wifi: true,  ethernet: false, lte: true,  rfid: true,  buzzer: true,  weld_detect: false, epo: false, dlb: true,  ocpp: true,  rms: true}
+  SPIN_AIR_LC:   {mcu: STM32H7, phases: [1, 3], i_max_a: 32, gun_a: 32, ble: true,  wifi: true,  ethernet: true,  lte: true,  rfid: true,  buzzer: true,  weld_detect: true,  epo: true,  dlb: true,  ocpp: true,  rms: true}
+  SPIN_AIR_NAND: {mcu: STM32H7, phases: [1, 3], i_max_a: 32, gun_a: 32, ble: true,  wifi: true,  ethernet: true,  lte: true,  rfid: true,  buzzer: true,  weld_detect: true,  epo: false, dlb: true,  ocpp: true,  rms: true}
+  SPIN_AIR_GD:   {mcu: GD32,    phases: [1, 3], i_max_a: 32, gun_a: 32, ble: true,  wifi: true,  ethernet: true,  lte: true,  rfid: true,  buzzer: true,  weld_detect: true,  epo: false, dlb: true,  ocpp: true,  rms: true}
+  SPIN_FREE_13A: {mcu: TM4C,    phases: [1],    i_max_a: 13, gun_a: 20, ble: false, wifi: false, ethernet: false, lte: false, rfid: false, buzzer: false, weld_detect: false, epo: false, dlb: false, ocpp: false, rms: false}
+  SPIN_FREE_16A: {mcu: TM4C,    phases: [1],    i_max_a: 16, gun_a: 20, ble: false, wifi: false, ethernet: false, lte: false, rfid: false, buzzer: false, weld_detect: false, epo: false, dlb: false, ocpp: false, rms: false}
+  SPIN_FREE_32A: {mcu: TM4C,    phases: [1],    i_max_a: 32, gun_a: 32, ble: false, wifi: false, ethernet: false, lte: false, rfid: false, buzzer: false, weld_detect: false, epo: false, dlb: false, ocpp: false, rms: false}
+# Derived flags the runner computes: three_phase = 3 in phases; has_cmd_path = ble.
+
+# ---------------------------------------------------------------- limits
+# Every judged value refers to one key here. {default, unit, min/max = allowed range for the config window, src}
+# The pass band is written in the test's `judge` line, e.g. "in_tol(cp_state_a_v, cp_state_a_tol_v)".
+limits:
+  boot_time_max_s:           {default: 15,    unit: s,   min: 1,    max: 120,  src: proposed}
+  boot_error_window_s:       {default: 60,    unit: s,   min: 10,   max: 300,  src: proposed}
+  power_cycles:              {default: 20,    unit: n,   min: 1,    max: 500,  src: proposed}
+  cp_state_a_v:              {default: 12.0,  unit: V,   src: "IEC 61851-1 Tab A.4"}
+  cp_state_a_tol_v:          {default: 0.6,   unit: V,   min: 0.1,  max: 2,    src: "IEC 61851-1 Tab A.4"}
+  cp_state_b_v:              {default: 9.0,   unit: V,   src: "IEC 61851-1 Tab A.4"}
+  cp_state_c_v:              {default: 6.0,   unit: V,   src: "IEC 61851-1 Tab A.4"}
+  cp_state_d_v:              {default: 3.0,   unit: V,   src: "IEC 61851-1 Tab A.4"}
+  cp_state_bcd_tol_v:        {default: 1.0,   unit: V,   min: 0.1,  max: 2,    src: "IEC 61851-1 Tab A.4"}
+  cp_neg_v:                  {default: -12.0, unit: V,   src: "IEC 61851-1 Tab A.4"}
+  cp_neg_tol_v:              {default: 0.6,   unit: V,   min: 0.1,  max: 2,    src: "IEC 61851-1 Tab A.4"}
+  cp_freq_hz:                {default: 1000,  unit: Hz,  src: "IEC 61851-1 Tab A.5"}
+  cp_freq_tol_pct:           {default: 0.5,   unit: "%", min: 0.1,  max: 5,    src: "IEC 61851-1 Tab A.5"}
+  cp_duty_tol_abs_pct:       {default: 0.5,   unit: "%", min: 0.1,  max: 3,    src: "IEC 61851-1 Tab A.5"}
+  cp_duty_setpoints_a:       {default: [6, 10, 13, 16, 20, 25, 32], unit: A, src: proposed}
+  cp_edge_max_us:            {default: 2.0,   unit: us,  min: 0.5,  max: 20,   src: "IEC 61851-1 Tab A.5"}
+  relay_close_max_s:         {default: 3.0,   unit: s,   min: 0.1,  max: 10,   src: "IEC 61851-1 Tab A.6"}
+  relay_open_max_ms:         {default: 100,   unit: ms,  min: 10,   max: 3000, src: "IEC 61851-1 Tab A.6"}
+  gun_pp_20a_ohm:            {default: 680,   unit: ohm, src: "IEC 62196-1"}
+  gun_pp_32a_ohm:            {default: 220,   unit: ohm, src: "IEC 62196-1"}
+  gun_pp_tol_pct:            {default: 3,     unit: "%", min: 0.5,  max: 10,   src: "IEC 62196-1"}
+  pe_continuity_max_ohm:     {default: 0.1,   unit: ohm, min: 0.01, max: 1,    src: proposed}
+  cp_continuity_max_ohm:     {default: 1.0,   unit: ohm, min: 0.1,  max: 5,    src: proposed}
+  isolation_min_mohm:        {default: 10,    unit: Mohm, min: 1,   max: 1000, src: proposed}
+  rcd_dc_trip_ma:            {default: 6,     unit: mA,  src: "IEC 62955"}
+  rcd_dc_trip_max_s:         {default: 10,    unit: s,   min: 0.1,  max: 10,   src: "IEC 62955"}
+  rcd_dc_high_ma:            {default: 60,    unit: mA,  src: "IEC 62955"}
+  rcd_dc_high_max_s:         {default: 0.3,   unit: s,   min: 0.05, max: 1,    src: "IEC 62955"}
+  rcd_ac_trip_ma:            {default: 30,    unit: mA,  src: "IEC 61008"}
+  rcd_ac_trip_max_ms:        {default: 300,   unit: ms,  min: 10,   max: 1000, src: "IEC 61008"}
+  rcd_dc_notrip_ma:          {default: 3,     unit: mA,  src: "IEC 62955"}
+  rcd_ac_notrip_ma:          {default: 15,    unit: mA,  src: "IEC 61008"}
+  rcd_notrip_hold_s:         {default: 30,    unit: s,   min: 5,    max: 300,  src: proposed}
+  oc_margin_low_a:           {default: 2,     unit: A,   min: 0.5,  max: 5,    src: "IEC 61851-1 A.2.3 (proposed)"}
+  oc_margin_high_pct:        {default: 10,    unit: "%", min: 1,    max: 20,   src: "IEC 61851-1 A.2.3 (proposed)"}
+  oc_trip_max_s:             {default: 6.5,   unit: s,   min: 1,    max: 30,   src: "firmware D-09: 3 s hold + relays open 3 s later (+0.5 s polling); was 5 s (our proposal)"}
+  oc_notrip_hold_s:          {default: 60,    unit: s,   min: 10,   max: 600,  src: proposed}
+  temp_derate_c:             {default: null,  unit: C,   src: "firmware D-01, 'ntc' scheme only: LC/NAND three-phase 70, HC 80 (BLE 0x91) – set per variant"}
+  temp_derate_hold_s:        {default: 60,    unit: s,   min: 10,   max: 600,  src: "firmware D-01: NTC held at the threshold 1 min before the 16 A step"}
+  temp_hold_tol_s:           {default: 20,    unit: s,   min: 5,    max: 120,  src: proposed}
+  ntc_invalid_wait_s:        {default: 150,   unit: s,   min: 30,   max: 600,  src: "firmware D-15: NTC invalid 2 min -> 16 A fail-safe (+30 s)"}
+  ntc_failsafe_tol_a:        {default: 1.0,   unit: A,   min: 0.1,  max: 5,    src: proposed}
+  ov_threshold_v:            {default: 265,   unit: V,   src: "firmware D-06: trip above 265 V (UL_1PH_FW 267), recover below 255 V"}
+  uv_threshold_v:            {default: 90,    unit: V,   src: "firmware D-07: trip below 90 V (UL_1PH_FW 167), recover above 100 V; the meter reads < 70 V as 0"}
+  ovuv_tol_pct:              {default: 2,     unit: "%", min: 0.5,  max: 5,    src: proposed}
+  epo_open_max_ms:           {default: 100,   unit: ms,  min: 10,   max: 1000, src: proposed}
+  mtr_v_tol_pct:             {default: 1.0,   unit: "%", min: 0.2,  max: 5,    src: proposed}
+  mtr_i_tol_pct:             {default: 1.0,   unit: "%", min: 0.2,  max: 5,    src: "IEC 62053-21 Class 1"}
+  mtr_i_low_tol_pct:         {default: 1.5,   unit: "%", min: 0.2,  max: 5,    src: "IEC 62053-21 Class 1"}
+  mtr_p_tol_pct:             {default: 1.0,   unit: "%", min: 0.2,  max: 5,    src: "IEC 62053-21 Class 1"}
+  mtr_energy_tol_pct:        {default: 1.0,   unit: "%", min: 0.2,  max: 5,    src: "IEC 62053-21 Class 1"}
+  mtr_points_a:              {default: [1.6, 6, 10, 16, 32], unit: A, src: proposed}
+  mtr_energy_kwh:            {default: 1.0,   unit: kWh, min: 0.1,  max: 20,   src: proposed}
+  energy_agree_kwh:          {default: 0.01,  unit: kWh, min: 0.001, max: 0.5, src: proposed}
+  phase_balance_a:           {default: 1.0,   unit: A,   min: 0.1,  max: 5,    src: proposed}
+  session_min:               {default: 10,    unit: min, min: 1,    max: 600,  src: proposed}
+  pwm_update_max_s:          {default: 1.0,   unit: s,   min: 0.1,  max: 10,   src: proposed}
+  load_follow_max_s:         {default: 5.0,   unit: s,   src: "IEC 61851-1 A.2.3"}
+  thermal_run_min:           {default: 120,   unit: min, min: 10,   max: 1440, src: proposed}
+  dlb_sanctioned_a:          {default: 32,    unit: A,   min: 6,    max: 100,  src: "test setting"}
+  dlb_safe_current_a:        {default: 0,     unit: A,   src: "firmware D-08: DLB meter silent 10 s -> set-point 0 A (pause), no 6 A fall-back"}
+  dlb_tol_a:                 {default: 1.0,   unit: A,   min: 0.1,  max: 5,    src: proposed}
+  ble_scan_max_s:            {default: 10,    unit: s,   min: 1,    max: 60,   src: proposed}
+  ble_resp_max_s:            {default: 2,     unit: s,   min: 0.2,  max: 10,   src: proposed}
+  ble_connect_pass_ratio:    {default: 0.9,   unit: ratio, min: 0.5, max: 1,   src: proposed}
+  reconnect_cycles:          {default: 10,    unit: n,   min: 1,    max: 100,  src: proposed}
+  heartbeat_s:               {default: 30,    unit: s,   min: 10,   max: 3600, src: "test setting"}
+  heartbeat_tol_s:           {default: 2,     unit: s,   min: 0.5,  max: 10,   src: proposed}
+  meter_interval_s:          {default: 10,    unit: s,   min: 5,    max: 900,  src: "test setting"}
+  meter_interval_tol_s:      {default: 1,     unit: s,   min: 0.5,  max: 5,    src: proposed}
+  ocpp_offline_s:            {default: 300,   unit: s,   min: 30,   max: 3600, src: proposed}
+  wifi_connect_max_s:        {default: 30,    unit: s,   min: 5,    max: 120,  src: proposed}
+  eth_dhcp_max_s:            {default: 15,    unit: s,   min: 5,    max: 120,  src: proposed}
+  lte_attach_max_s:          {default: 120,   unit: s,   min: 10,   max: 600,  src: proposed}
+  rail_tol_pct:              {default: 5,     unit: "%", min: 1,    max: 10,   src: proposed}
+  eeprom_idle_window_s:      {default: 600,   unit: s,   min: 60,   max: 3600, src: "firmware D-37: no fixed count; check the idle rate"}
+  eeprom_idle_max_writes:    {default: 50,    unit: n,   min: 1,    max: 10000, src: "firmware D-37: more than a few hundred per hour idle is abnormal (proposed 50 per 10 min)"}
+  ntc_tol_c:                 {default: 2,     unit: C,   min: 0.5,  max: 5,    src: proposed}
+  ir_min_mohm:               {default: 1,     unit: Mohm, min: 0.5, max: 1000, src: "IEC 61851-1 (proposed)"}
+  hipot_v_ac:                {default: 1500,  unit: V,   min: 500,  max: 4000, src: "IEC 61851-1 cl.12.7 – to confirm"}
+  hipot_leak_max_ma:         {default: 5,     unit: mA,  min: 0.5,  max: 20,   src: proposed}
+  earth_bond_max_ohm:        {default: 0.1,   unit: ohm, min: 0.01, max: 1,    src: proposed}
+  touch_current_max_ma:      {default: 3.5,   unit: mA,  min: 0.5,  max: 10,   src: "IEC 61851-1"}
+  # Absolute safety limits used by the watchdog (not per test)
+  wd_current_abs_max_a:      {default: 36,    unit: A,   min: 6,    max: 40,   src: safety}
+  wd_temp_abs_max_c:         {default: 95,    unit: C,   min: 40,   max: 120,  src: safety}
+  wd_link_loss_s:            {default: 10,    unit: s,   min: 2,    max: 60,   src: safety}
+
+# ---------------------------------------------------------------- instruments
+# Each has a driver with at least two implementations: manual (prompt engineer) and sim (dry run).
+instruments:
+  uart:   {impl: [serial, sim]}
+  ble:    {impl: [rootline_bluetooth, sim]}
+  modbus: {impl: [pymodbus, sim]}          # charger calibration + Selec EM4M
+  load:   {impl: [rootline_load_sim, manual, sim]}
+  scope:  {impl: [visa_keysight, manual, sim]}
+  ev:     {impl: [manual, emulator_board, sim]}
+  leak:   {impl: [manual, io_board, sim]}  # RCD leakage injection
+  io:     {impl: [manual, io_board, sim]}  # PE break, aux short, NTC open/short, mains cut
+  mains:  {impl: [manual, io_board, sim]}  # power cycle / cut
+  acsrc:  {impl: [manual, sim]}            # programmable AC source (not available yet)
+  csms:   {impl: [builtin, sim]}           # mock OCPP 1.6J server
+  rms:    {impl: [rootline_rms, sim]}
+  prog:   {impl: [stm32cubeprog_cli, sim]}
+  manual: {impl: [ui]}                     # manual value entry / visual confirm
+
+# ---------------------------------------------------------------- run defaults
+defaults:
+  timeout_s: 120
+  retries_on_link_error: 2
+  cleanup: [load.off, ev.set_state(A), leak.off, io.restore, session.stop_if_active, config.restore]
+
+# ---------------------------------------------------------------- tests
+# Fields: id, name, group, level (A|S|M), requires, instruments, depends_on, pre, steps, judge, cleanup(+defaults), timeout_s, ref
+tests:
+
+# ---- PWR
+- id: PWR-01
+  name: Boot banner and versions
+  group: PWR
+  level: A
+  instruments: [uart, mains]
+  steps: [mains.cycle, "uart.capture(bootloader_ver, 'Starting Bootloader Ver: (\\S+)')", "uart.capture(fw_ver, 'CURRENT SOFTWARE VERSION: (\\S+)')", "uart.capture(compiled, 'Compiled: (.+)')", "uart.capture(wifi_fw, 'WiFi/BLE Module Firmware Version :\\s+(\\S+)')"]
+  judge: ["eq(fw_ver, cfg.expected_fw)", "eq(bootloader_ver, cfg.expected_bl)", "not_empty(wifi_fw)"]
+  timeout_s: 90
+  ref: spec 4.1
+- id: PWR-02
+  name: Module initialisation
+  group: PWR
+  level: A
+  depends_on: [PWR-01]
+  instruments: [uart]
+  steps: ["uart.collect(init_lines, '(Module Initialization|SD Card File Initialization|NAND File Initialization|Nand Falsh File Initialization)\\s*:.*', limits.boot_error_window_s)"]
+  # Firmware D-35: the line count is not fixed (Home / Home Pro, meter, certificates): match the lines
+  # that must be there. F9: on the NAND build 'Nand Falsh ... Alarm Log File Initialization Successful'
+  # is printed when the alarm-log file FAILS to open.
+  judge: ["none_match(init_lines, 'fail|error|not ok|Nand Falsh File Initialization\\s*:\\s*Alarm Log File Initialization Successful')", "matches_all(init_lines, cfg.expected_init_lines)"]
+  ref: spec 4.1; firmware D-35
+- id: PWR-03
+  name: Boot time
+  group: PWR
+  level: A
+  instruments: [uart, mains]
+  steps: [mains.cycle, "uart.time_between(t_boot, first_byte, 'Entering Task\\s+:\\s+Main_App')"]
+  judge: ["le(t_boot, limits.boot_time_max_s)"]
+  ref: spec 4.1
+- id: PWR-04
+  name: Reset cause
+  group: PWR
+  level: A
+  depends_on: [PWR-01]
+  instruments: [uart]
+  # Firmware D-36: 'BOOT: reset cause RSR=0x<hex> <words>'; match the words (the hex carries CPU bits)
+  steps: ["uart.capture(rsr, 'reset cause RSR=0x[0-9A-Fa-f]+\\s+([A-Z][A-Z ]*)')"]
+  judge: ["has_words(rsr, cfg.expected_rsr_poweron)"]
+  ref: spec 4.1; firmware D-36
+- id: PWR-05
+  name: Idle state
+  group: PWR
+  level: A
+  instruments: [uart, ev]
+  steps: [ev.set_state(A), "uart.wait_state(gun_state, cfg.idle_state_name, 30)"]
+  judge: ["eq(gun_state, cfg.idle_state_name)", "no_alarm()"]
+  ref: spec 4.1
+- id: PWR-06
+  name: Power cycle soak
+  group: PWR
+  level: S
+  instruments: [uart, mains, ble]
+  steps: ["ble.snapshot(eeprom_before)", "repeat(limits.power_cycles, [mains.cycle, run(PWR-01), run(PWR-02), run(PWR-04)])", "ble.snapshot(eeprom_after)"]
+  judge: ["all_pass(repeat)", "eq(eeprom_before, eeprom_after)"]
+  timeout_s: 3600
+  ref: spec 4.1
+- id: PWR-07
+  name: Power loss during charging
+  group: PWR
+  level: S
+  instruments: [uart, mains, ev, load, ble]
+  pre: [session.start(cfg.default_current_a)]
+  steps: [mains.cut, wait(5), mains.restore, "uart.wait('Entering Task\\s+:\\s+Main_App', 60)", "ble.read(last_session, session_log_last)"]
+  judge: ["true(last_session.closed)", "eq(charger_behaviour, cfg.power_restore_behaviour)"]
+  ref: spec 4.1
+- id: PWR-08
+  name: Relay switching counter
+  group: PWR
+  level: A
+  requires: []
+  instruments: [uart, ev, load, mains]
+  # Firmware D-38: +1 per relay close and +1 per open (2 per session). The count is printed at boot,
+  # so power-cycle first (cnt0 = now, not the last boot). F8: saved lazily, a cut can lose increments.
+  steps: [mains.cycle, "uart.capture(cnt0, 'Relay Switching Count:\\s+(\\d+)')", session.run(60), mains.cycle, "uart.capture(cnt1, 'Relay Switching Count:\\s+(\\d+)')"]
+  judge: ["eq(cnt1 - cnt0, cfg.relay_ops_per_session)"]
+  ref: spec 4.1; firmware D-38
+
+# ---- PRG
+- id: PRG-01
+  name: Flash bootloader and application
+  group: PRG
+  level: A
+  instruments: [prog]
+  steps: ["prog.erase()", "prog.write(cfg.fw_bootloader_path, cfg.addr_bootloader)", "prog.write(cfg.fw_app_path, cfg.addr_app)", "prog.verify()", "prog.reset()"]
+  judge: ["eq(prog.exit_code, 0)", "true(prog.verified)"]
+  timeout_s: 300
+  ref: spec 4.2
+- id: PRG-02
+  name: Firmware boots after flashing
+  group: PRG
+  level: A
+  depends_on: [PRG-01]
+  steps: [run(PWR-01)]
+  # Firmware D-44: the version is compiled in, not in the file name or a header
+  judge: ["eq(fw_ver, cfg.expected_fw)"]
+  ref: spec 4.2
+- id: PRG-03
+  name: Write serial number, read MAC
+  group: PRG
+  level: A
+  requires: [ble]
+  instruments: [ble]
+  # Firmware D-50: the MAC is read-only (Wi-Fi/BLE module), read with 0xE1 '<serial>|<MAC>'
+  steps: ["ble.write(serial_no, cfg.dut_serial)", "ble.read(serial_rb, serial_no)", "ble.read(mac_rb, mac)"]
+  judge: ["eq(serial_rb, cfg.dut_serial)", "not_empty(mac_rb)"]
+  ref: spec 4.2; firmware D-50
+- id: PRG-04
+  name: Write calibration constants
+  group: PRG
+  level: A
+  requires: [ble]
+  instruments: [ble]
+  steps: ["ble.write(calibration, cfg.cal_constants)", "ble.read(cal_rb, calibration)"]
+  judge: ["eq(cal_rb, cfg.cal_constants)", "in_range_each(cal_rb, cfg.cal_sanity)"]
+  ref: spec 4.2
+- id: PRG-05
+  name: Persistence after power cycle
+  group: PRG
+  level: S
+  requires: [ble]
+  depends_on: [PRG-03, PRG-04]
+  instruments: [ble, mains]
+  steps: [mains.cycle, ble.reconnect, "ble.read(serial_rb, serial_no)", "ble.read(mac_rb, mac)", "ble.read(cal_rb, calibration)"]
+  judge: ["eq(serial_rb, cfg.dut_serial)", "not_empty(mac_rb)", "eq(cal_rb, cfg.cal_constants)"]
+  ref: spec 4.2
+- id: PRG-06
+  name: Factory reset keeps identity and calibration
+  group: PRG
+  level: A
+  requires: [ble]
+  instruments: [ble]
+  # Firmware D-47/D-48: factory_reset = 0x53 value 3 (keeps serial / part numbers, server, rated
+  # current, phase, RFID list); calibration lives in the meter IC and the MAC in the module: never reset.
+  steps: ["ble.snapshot(before)", "ble.cmd(factory_reset)", ble.reconnect, "ble.snapshot(after)"]
+  judge: ["eq(after.serial_no, before.serial_no)", "eq(after.calibration, before.calibration)", "eq(after.mac, before.mac)", "eq(after.user_config, cfg.factory_defaults)"]
+  ref: spec 4.2; firmware D-47, D-48
+- id: PRG-07
+  name: EEPROM write counter
+  group: PRG
+  level: A
+  instruments: [uart]
+  # Firmware D-37: +1 per EEPROM write, printed every ~10 s; no fixed number per boot or session:
+  # check that the count does not run away while idle.
+  steps: ["uart.capture(ew0, 'EEPROM_WRITE_COUNT:\\s+(\\d+)')", "wait(limits.eeprom_idle_window_s)", "uart.capture(ew1, 'EEPROM_WRITE_COUNT:\\s+(\\d+)')"]
+  judge: ["le(ew1 - ew0, limits.eeprom_idle_max_writes)"]
+  timeout_s: 900
+  ref: spec 4.2; firmware D-37
+
+# ---- CP
+- id: CP-01
+  name: State A levels
+  group: CP
+  level: A
+  instruments: [ev, scope]
+  steps: [ev.set_state(A), wait(1), "scope.measure(v_dc, cp, mean)"]
+  judge: ["in_tol(v_dc, limits.cp_state_a_v, limits.cp_state_a_tol_v)"]
+  ref: "IEC 61851-1 Tab A.4"
+- id: CP-02
+  name: State B levels
+  group: CP
+  level: S
+  instruments: [ev, scope, uart]
+  steps: [ev.set_state(B), wait(1), "scope.measure(v_hi, cp, top)", "scope.measure(v_lo, cp, base)"]
+  judge: ["in_tol(v_hi, limits.cp_state_b_v, limits.cp_state_bcd_tol_v)", "in_tol(v_lo, limits.cp_neg_v, limits.cp_neg_tol_v)", "uart_state_is(B)"]
+  ref: "IEC 61851-1 Tab A.4"
+- id: CP-03
+  name: State C levels
+  group: CP
+  level: S
+  instruments: [ev, scope, uart]
+  steps: [ev.set_state(C), session.authorize, wait(2), "scope.measure(v_hi, cp, top)", "scope.measure(v_lo, cp, base)"]
+  judge: ["in_tol(v_hi, limits.cp_state_c_v, limits.cp_state_bcd_tol_v)", "in_tol(v_lo, limits.cp_neg_v, limits.cp_neg_tol_v)", "uart_state_is(C)"]
+  ref: "IEC 61851-1 Tab A.4"
+- id: CP-04
+  name: State D (ventilation)
+  group: CP
+  level: S
+  enabled_default: false   # optional for India
+  instruments: [ev, scope, uart, load, modbus]
+  # Firmware D-25: state D is handled exactly like C (no ventilation check), so charge first
+  pre: [session.start(cfg.default_current_a)]
+  steps: [ev.set_state(D), wait(3), "scope.measure(v_hi, cp, top)", "meter.read(i_out, current)"]
+  judge: ["in_tol(v_hi, limits.cp_state_d_v, limits.cp_state_bcd_tol_v)", "eq(cfg.state_d_behaviour, observed_behaviour)"]
+  ref: "IEC 61851-1 Tab A.4"
+- id: CP-05
+  name: PWM frequency
+  group: CP
+  level: A
+  instruments: [ev, scope]
+  steps: [ev.set_state(B), wait(1), "scope.measure(f, cp, frequency)"]
+  judge: ["in_tol_pct(f, limits.cp_freq_hz, limits.cp_freq_tol_pct)"]
+  ref: "IEC 61851-1 Tab A.5"
+- id: CP-06
+  name: Duty cycle vs current setpoint
+  group: CP
+  level: A
+  requires: [has_cmd_path]
+  instruments: [ev, scope, ble]
+  steps: [ev.set_state(B), "for_each(i, limits.cp_duty_setpoints_a, le_variant_imax, [ble.set_current(i), wait(2), 'scope.measure(duty[i], cp, duty)'])"]
+  judge: ["each_in_tol(duty, i / 0.6, limits.cp_duty_tol_abs_pct)"]
+  plot: {type: line, x: setpoint_a, y: [duty_measured_pct, duty_expected_pct]}
+  ref: "IEC 61851-1 Tab A.8"
+- id: CP-07
+  name: Rise and fall time
+  group: CP
+  level: A
+  instruments: [ev, scope]
+  steps: [ev.set_state(B), "scope.measure(t_rise, cp, rise_10_90)", "scope.measure(t_fall, cp, fall_10_90)", "scope.capture(waveform_png)"]
+  judge: ["le(t_rise, limits.cp_edge_max_us)", "le(t_fall, limits.cp_edge_max_us)"]
+  ref: "IEC 61851-1 Tab A.5"
+- id: CP-08
+  name: B to C relay close time
+  group: CP
+  level: S
+  instruments: [ev, scope, load]
+  steps: [ev.set_state(B), session.authorize, "scope.arm(trigger=cp_level_6v, ch2=output_voltage)", ev.set_state(C), "scope.delta(t_close, cp_edge, vout_present)"]
+  judge: ["le(t_close, limits.relay_close_max_s)"]
+  ref: "IEC 61851-1 Tab A.6"
+- id: CP-09
+  name: C to B relay open time
+  group: CP
+  level: S
+  instruments: [ev, scope, load]
+  pre: [session.start(cfg.default_current_a)]
+  steps: ["scope.arm(trigger=cp_level_9v, ch2=output_voltage)", ev.set_state(B), "scope.delta(t_open, cp_edge, vout_absent)"]
+  judge: ["le(t_open_ms, limits.relay_open_max_ms)"]
+  ref: "IEC 61851-1 Tab A.6"
+- id: CP-10
+  name: Unplug during charge
+  group: CP
+  level: S
+  instruments: [ev, scope, load, uart]
+  pre: [session.start(cfg.default_current_a)]
+  steps: ["scope.arm(trigger=cp_level_12v, ch2=output_voltage)", ev.set_state(A), "scope.delta(t_open, cp_edge, vout_absent)", "uart.wait_state(gun_state, cfg.idle_state_name, 10)"]
+  judge: ["le(t_open_ms, limits.relay_open_max_ms)", "true(session.ended)", "pwm_off()"]
+  ref: "IEC 61851-1 Tab A.6"
+- id: CP-11
+  name: State E (CP short to PE)
+  group: CP
+  level: S
+  instruments: [ev, scope, uart]
+  steps: [ev.set_state(E), wait(2), "uart.capture_alarm(alarm)"]
+  judge: ["not_charging()", "eq(alarm, cfg.alarm_cp_fault)"]
+  # Firmware D-11: PWM_FAULT stays until a restart
+  cleanup: [ev.set_state(A), charger.restart]
+  ref: "IEC 61851-1 Tab A.3"
+- id: CP-12
+  name: Missing diode
+  group: CP
+  level: S
+  instruments: [ev, uart]
+  # Firmware D-12: a missing diode is only seen while the PWM oscillates (after the start is authorised)
+  steps: [ev.set_state(NO_DIODE), session.authorize, wait(3), "uart.capture_alarm(alarm)"]
+  cleanup: [ev.set_state(A), charger.restart]
+  judge: ["not_charging()", "eq(alarm, cfg.alarm_diode_fault)"]
+  ref: "IEC 61851-1 A.2.2"
+- id: CP-13
+  name: Log state vs physical state
+  group: CP
+  level: A
+  kind: monitor            # runs in the background during all CP/CHG tests
+  instruments: [uart, ev]
+  judge: ["always(uart_state == ev.state)"]
+  ref: spec 4.3
+
+# ---- GUN
+- id: GUN-01
+  name: PP coding resistor
+  group: GUN
+  level: M
+  instruments: [manual]
+  steps: ["manual.enter(r_pp, ohm, 'Measure PP to PE at the gun')"]
+  judge: ["in_tol_pct(r_pp, pp_expected(variant.gun_a), limits.gun_pp_tol_pct)"]
+  ref: "IEC 62196-1"
+- id: GUN-02
+  name: PE continuity charger to gun
+  group: GUN
+  level: M
+  instruments: [manual]
+  steps: ["manual.enter(r_pe, ohm, '10 A DC 4-wire, charger PE terminal to gun PE pin')"]
+  judge: ["le(r_pe, limits.pe_continuity_max_ohm)"]
+- id: GUN-03
+  name: CP continuity and isolation
+  group: GUN
+  level: M
+  instruments: [manual]
+  steps: ["manual.enter(r_cp, ohm, 'CP pin to charger CP net')", "manual.enter(r_iso, Mohm, 'CP to PE/L/N at 500 V DC (lowest)')"]
+  judge: ["le(r_cp, limits.cp_continuity_max_ohm)", "ge(r_iso, limits.isolation_min_mohm)"]
+- id: GUN-04
+  name: L1/L2/L3/N wiring
+  group: GUN
+  level: M
+  instruments: [manual]
+  steps: ["manual.enter_table(pins, [L1, L2, L3, N], ohm)", "manual.confirm(no_swap, 'Pin mapping correct?')"]
+  judge: ["each_le(pins, limits.pe_continuity_max_ohm)", "true(no_swap)"]
+- id: GUN-05
+  name: Gun rating matches variant
+  group: GUN
+  level: A
+  depends_on: [GUN-01]
+  judge: ["eq(rating_from_pp(GUN-01.r_pp), variant.gun_a)"]
+
+# ---- PROT
+- id: PROT-01
+  name: RCD 6 mA DC trip
+  group: PROT
+  level: S
+  instruments: [leak, uart, scope]
+  pre: [session.start(cfg.default_current_a)]
+  steps: ["leak.inject(dc, limits.rcd_dc_trip_ma)", "measure_trip(t_trip, limits.rcd_dc_trip_max_s)", "uart.capture_alarm(alarm)"]
+  judge: ["le(t_trip, limits.rcd_dc_trip_max_s)", "eq(alarm, cfg.alarm_rcd)"]
+  # Firmware D-26: LC resumes after a 2 min cool-down, HC latches: restart for a clean start
+  cleanup: [leak.off, charger.restart]
+  ref: "IEC 62955"
+- id: PROT-02
+  name: RCD high DC
+  group: PROT
+  level: S
+  instruments: [leak, scope]
+  pre: [session.start(cfg.default_current_a)]
+  # Firmware D-26: LC filters the RCMU feedback for 400 ms or 2000 ms (by card serial date) before
+  # opening the relays: a trip slower than the IEC time is a firmware finding, not a tool error.
+  steps: ["leak.inject(dc, limits.rcd_dc_high_ma)", "measure_trip(t_trip, 3)"]
+  judge: ["le(t_trip, limits.rcd_dc_high_max_s)"]
+  cleanup: [leak.off, charger.restart]
+  ref: "IEC 62955"
+- id: PROT-03
+  name: RCD 30 mA AC trip
+  group: PROT
+  level: S
+  instruments: [leak, scope]
+  pre: [session.start(cfg.default_current_a)]
+  steps: ["leak.inject(ac, limits.rcd_ac_trip_ma)", "measure_trip(t_trip, 3)"]
+  judge: ["le(t_trip_ms, limits.rcd_ac_trip_max_ms)"]
+  cleanup: [leak.off, charger.restart]
+  ref: "IEC 61008"
+- id: PROT-04
+  name: RCD no-trip
+  group: PROT
+  level: S
+  instruments: [leak, uart]
+  pre: [session.start(cfg.default_current_a)]
+  steps: ["leak.inject(dc, limits.rcd_dc_notrip_ma)", "hold_no_trip(ok_dc, limits.rcd_notrip_hold_s)", leak.off, "leak.inject(ac, limits.rcd_ac_notrip_ma)", "hold_no_trip(ok_ac, limits.rcd_notrip_hold_s)"]
+  judge: ["true(ok_dc)", "true(ok_ac)"]
+- id: PROT-05
+  name: RCD self-test at power-on
+  group: PROT
+  level: S
+  instruments: [uart, mains, io]
+  steps: [mains.cycle, "uart.capture(rcmu_t, 'Active RCMU Trip Time.*?:-\\s*(\\d+)')", "io.disconnect(rcd)", mains.cycle, "uart.capture_alarm(alarm)", io.restore]
+  judge: ["not_empty(rcmu_t)", "eq(alarm, cfg.alarm_rcd_selftest)", "not_charging_while(rcd_disconnected)"]
+  # Firmware D-14: a second self-test failure keeps the alarm until restart
+  cleanup: [io.restore, charger.restart]
+- id: PROT-06
+  name: RCD recovery policy
+  group: PROT
+  level: S
+  instruments: [leak, uart, load]
+  # Firmware D-26: LC/NAND 1st trip in a session -> 2 min cool-down, then charging resumes by itself;
+  # 2nd trip in the same session -> latched until restart. HC: latched on the 1st trip.
+  pre: [session.start(cfg.default_current_a)]
+  steps: ["leak.inject(dc, limits.rcd_dc_trip_ma)", "measure_trip(t1, limits.rcd_dc_trip_max_s)", leak.off, "observe(recovery, 180, start=false)",
+          "leak.inject(dc, limits.rcd_dc_trip_ma)", "measure_trip(t2, limits.rcd_dc_trip_max_s)", leak.off, "observe(second, 180, start=false)"]
+  judge: ["eq(recovery, cfg.rcd_recovery_policy)", "eq(second, cfg.rcd_second_trip_behaviour)"]
+  cleanup: [leak.off, charger.restart]
+  timeout_s: 600
+  ref: firmware D-26
+- id: PROT-07
+  name: Overcurrent trip
+  group: PROT
+  level: A
+  requires: [has_cmd_path]
+  instruments: [load, ble, uart]
+  # Firmware D-09: limit = set-point x 1.1 (>= 16 A) / x 1.3 (6-15.9 A); held 3 s, relays open 3 s
+  # later; OUTPUT_CURRENT_HIGH latches until restart, so restart before the next set-point.
+  steps: ["for_each(i_set, [16, variant.i_max_a], [ble.set_current(i_set), session.start(i_set), 'load.set_current(oc_level(i_set))', 'measure_trip(t_trip[i_set], 30)', session.stop, load.off, charger.restart])"]
+  judge: ["each_le(t_trip, limits.oc_trip_max_s)"]
+  cleanup: [load.off, charger.restart]
+  timeout_s: 600
+  ref: "IEC 61851-1 A.2.3; firmware D-09"
+- id: PROT-08
+  name: Overcurrent no-trip
+  group: PROT
+  level: A
+  requires: [has_cmd_path]
+  instruments: [load, ble]
+  # IEC margin: 17 A on a 16 A set-point must not trip. Firmware D-09 (LC/NAND) compares whole amps
+  # against 16 x 1.1 = 17.6 A, so L1 trips at 17 A: a FAIL here is that finding.
+  steps: ["session.start(16)", "load.set_current(17)", "hold_no_trip(ok, limits.oc_notrip_hold_s)"]
+  judge: ["true(ok)"]
+  cleanup: [load.off, charger.restart]
+- id: PROT-09
+  name: Over-temperature derate
+  group: PROT
+  level: S
+  instruments: [uart, load, ble]
+  # Firmware D-01..D-05: cfg.temp_scheme 'track' (LC/NAND single-phase: allowed current from the
+  # predicted track temperature, one decision per 60 s) or 'ntc' (LC/NAND three-phase, HC: NTC at
+  # limits.temp_derate_c for 1 min -> one step to 16 A).
+  pre: [session.start(variant.i_max_a)]
+  steps: ["prompt('Apply heat gun to the NTC slowly')", "temp.track(until=derated, after=180, timeout=1500)"]
+  judge: ["derate_ok(cfg.temp_scheme)"]
+  plot: {type: line, x: time_s, y: [ntc, I_allowed, i_measured]}
+  timeout_s: 1800
+  ref: firmware D-01..D-05
+- id: PROT-10
+  name: Over-temperature cut-off (latched)
+  group: PROT
+  level: S
+  depends_on: [PROT-09]
+  instruments: [uart, load, ble]
+  # Firmware D-02: after the derate the charger stops (track: allowed < 16 A on two updates; ntc: 10 min
+  # more at the threshold) with TEMPERATURE_HIGH, latched until a restart: no recovery on cooling.
+  pre: [session.start(variant.i_max_a)]
+  steps: ["prompt('Keep heating until charging stops, then remove the heat gun')", "uart.capture_alarm(alarm, 2400)", wait(120), "observe(after_cool, 60, start=false)"]
+  judge: ["eq(alarm, cfg.alarm_temp)", "eq(after_cool, 'stopped')"]
+  cleanup: [charger.restart]
+  timeout_s: 3000
+  ref: firmware D-02
+- id: PROT-11
+  name: NTC open and short
+  group: PROT
+  level: S
+  instruments: [io, uart, load]
+  # Firmware D-15: no NTC alarm exists. LC/NAND single-phase: NTC outside -40..150 C for 2 min -> 16 A
+  # fail-safe cap ('TRACK_DERATE :  NTC invalid ...'). Three-phase and HC have no check: a FAIL there
+  # is that finding (an open NTC reads cold and is never detected).
+  pre: [session.start(variant.i_max_a)]
+  steps: [uart.mark, "io.ntc(open)", "uart.wait('TRACK_DERATE\\s*:\\s*NTC invalid', limits.ntc_invalid_wait_s)", wait(10), "meter.read(i_open, current)", io.restore,
+          uart.mark, "io.ntc(short)", "uart.wait('TRACK_DERATE\\s*:\\s*NTC invalid|Alarm SET Name\\s*:\\s*TEMPERATURE_HIGH', limits.ntc_invalid_wait_s)", wait(10), "meter.read(i_short, current)", io.restore]
+  judge: ["le(i_open, cfg.expected_min_current_hot + limits.ntc_failsafe_tol_a)", "le(i_short, cfg.expected_min_current_hot + limits.ntc_failsafe_tol_a)"]
+  cleanup: [io.restore, charger.restart]
+  timeout_s: 600
+  ref: firmware D-15
+- id: PROT-12
+  name: Relay weld detection
+  group: PROT
+  level: S
+  requires: [weld_detect]
+  instruments: [io, uart]
+  # Firmware D-16: checked ~3 s after the relays open; WELD_DETECTION_FAULT latches
+  pre: [session.start(cfg.default_current_a)]
+  steps: ["io.aux_short(on)", session.stop, "uart.capture_alarm(alarm, 15)", "session.try_start()", "io.aux_short(off)"]
+  judge: ["eq(alarm, cfg.alarm_weld)", "not_charging()"]
+  cleanup: [io.restore, charger.restart]
+  ref: firmware D-16
+- id: PROT-13
+  name: Earth fault / no earth
+  group: PROT
+  level: S
+  instruments: [io, uart]
+  # Firmware D-17: EARTH_DETECT (N-E > 90 V) latches until restart
+  steps: ["io.pe(open)", "session.try_start()", "uart.capture_alarm(alarm)", "io.pe(close)"]
+  judge: ["eq(alarm, cfg.alarm_earth)", "not_charging()"]
+  cleanup: [io.restore, charger.restart]
+  ref: firmware D-17
+- id: PROT-14
+  name: Over-voltage
+  group: PROT
+  level: M
+  instruments: [acsrc, uart]
+  enabled_default: false   # needs programmable AC source
+  steps: ["acsrc.ramp_up(until=trip)", "manual_or_auto(v_trip)", "acsrc.ramp_down(until=recover)", "manual_or_auto(v_recover)"]
+  judge: ["in_tol_pct(v_trip, limits.ov_threshold_v, limits.ovuv_tol_pct)", "lt(v_recover, v_trip)"]
+- id: PROT-15
+  name: Under-voltage
+  group: PROT
+  level: M
+  instruments: [acsrc, uart]
+  enabled_default: false
+  steps: ["acsrc.ramp_down(until=trip)", "manual_or_auto(v_trip)", "acsrc.ramp_up(until=recover)", "manual_or_auto(v_recover)"]
+  judge: ["in_tol_pct(v_trip, limits.uv_threshold_v, limits.ovuv_tol_pct)", "gt(v_recover, v_trip)"]
+- id: PROT-16
+  name: Phase loss
+  group: PROT
+  level: S
+  requires: [three_phase]
+  instruments: [io, uart, load]
+  pre: [session.start(16)]
+  # Firmware D-27 / D-20: MAINS_xPH_FAIL after 5 s, the session pauses (relays open) and continues by
+  # itself when the phase returns; it does not go on with the remaining phases.
+  steps: ["prompt('Open one phase (L2) at the supply')", wait(10), "check_stopped(paused)", "prompt('Close L2 again at the supply')", "observe(behaviour, 60, start=false)"]
+  judge: ["true(paused)", "eq(behaviour, cfg.phase_loss_behaviour)"]
+  ref: firmware D-20, D-27
+- id: PROT-17
+  name: Emergency stop (EPO)
+  group: PROT
+  level: S
+  requires: [epo, ble]
+  instruments: [scope, uart, ble]
+  # Firmware F2: EMERGENCY_DETECT (bit 14) is disabled by default, so the first judge checks the
+  # default; the test then enables it (restored at cleanup). D-28: the session stops, the alarm clears
+  # 1 s after release and a NEW start is needed: 'stopped' = no restart by itself.
+  pre: [session.start(cfg.default_current_a)]
+  steps: ["ble.read(alarm_en, alarm_enable_mask)", "ble.set_bit(alarm_enable_mask, 14)", "scope.arm(trigger=epo_input, ch2=output_voltage)", "prompt('Press EPO')", "scope.delta(t_open, epo_edge, vout_absent)", "prompt('Release EPO')", "observe(latched, 10, start=false)"]
+  judge: ["bit_set(alarm_en, 14)", "le(t_open_ms, limits.epo_open_max_ms)", "eq(latched, cfg.epo_latch_behaviour)"]
+  ref: firmware D-21, D-28, F2
+- id: PROT-18
+  name: Alarm log entries
+  group: PROT
+  level: A
+  requires: [ble]
+  kind: post               # runs after every PROT test that raised an alarm
+  instruments: [ble]
+  steps: ["ble.read(alarm_log, alarm_log_last_n)"]
+  judge: ["contains_all(alarm_log, alarms_raised_this_run)"]
+
+# ---- MTR
+- id: MTR-01
+  name: Voltage reading
+  group: MTR
+  level: A
+  requires: [has_cmd_path]
+  instruments: [ble, modbus]
+  steps: ["ble.read(v_dut, live_voltage)", "meter.read(v_ref, voltage)"]
+  judge: ["each_phase_tol_pct(v_dut, v_ref, limits.mtr_v_tol_pct)"]
+- id: MTR-02
+  name: Current reading
+  group: MTR
+  level: A
+  requires: [has_cmd_path]
+  instruments: [ble, modbus, load]
+  pre: [session.start(variant.i_max_a)]
+  steps: ["for_each(i, limits.mtr_points_a, le_variant_imax, [load.set_current(i), wait(5), 'ble.read(i_dut[i], live_current)', 'meter.read(i_ref[i], current)'])"]
+  judge: ["each_tol_pct(i_dut, i_ref, tol_by_point(limits.mtr_i_tol_pct, limits.mtr_i_low_tol_pct))"]
+  plot: {type: line, x: i_ref, y: error_pct}
+- id: MTR-03
+  name: Active power
+  group: MTR
+  level: A
+  depends_on: [MTR-02]
+  steps: ["reuse(MTR-02, [p_dut, p_ref])"]
+  judge: ["each_tol_pct(p_dut, p_ref, limits.mtr_p_tol_pct)"]
+- id: MTR-04
+  name: Energy accumulation
+  group: MTR
+  level: A
+  requires: [has_cmd_path]
+  instruments: [ble, modbus, load]
+  # Firmware D-54: 0x35 = energy of the current / last session (10 Wh steps), reset at each start
+  steps: ["meter.read(e0, energy)", "session.start(variant.i_max_a)", "run_until_energy(limits.mtr_energy_kwh)", session.stop, "meter.read(e1, energy)", "ble.read(d1, session_energy)"]
+  judge: ["tol_pct(d1, e1 - e0, limits.mtr_energy_tol_pct)"]
+  note: Indicative only while the reference is a Class 1 meter. 0x35 resolves 0.01 kWh (1 % of 1 kWh).
+- id: MTR-05
+  name: Calibration routine
+  group: MTR
+  level: A
+  requires: [has_cmd_path]
+  instruments: [ble, modbus, load]
+  steps: ["calibrate(points=cfg.cal_points)", "ble.write(calibration, new_constants)", run(MTR-01), run(MTR-02)]
+  judge: ["pass(MTR-01)", "pass(MTR-02)"]
+- id: MTR-06
+  name: Session energy consistency
+  group: MTR
+  level: A
+  requires: [ble, ocpp]
+  instruments: [uart, ble, csms]
+  # Firmware D-73: the UART prints no session energy; compare BLE 0x35 with the OCPP StopTransaction
+  steps: ["reuse(last_session, [e_ble, e_ocpp_stop])"]
+  judge: ["max_spread([e_ble, e_ocpp_stop]) <= limits.energy_agree_kwh"]
+
+# ---- CHG
+- id: CHG-01
+  name: Full session 1-phase
+  group: CHG
+  level: S
+  instruments: [ev, load, uart, modbus]
+  steps: [ev.set_state(B), session.authorize, ev.set_state(C), "load.set_current(variant.i_max_a)", "record(limits.session_min * 60, [i_ph, duty, ntc, p, e])", session.stop]
+  judge: ["no_alarm()", "le_each(i_ph, variant.i_max_a + limits.oc_margin_low_a)"]
+  plot: {type: line, x: time_s, y: [i_ph, ntc, p]}
+- id: CHG-02
+  name: Full session 3-phase
+  group: CHG
+  level: S
+  requires: [three_phase]
+  instruments: [ev, load, uart, modbus]
+  steps: ["same_as(CHG-01, phases=3)"]
+  judge: ["no_alarm()", "phase_spread(i_ph) <= limits.phase_balance_a"]
+- id: CHG-03
+  name: Current setpoint step response
+  group: CHG
+  level: A
+  requires: [has_cmd_path]
+  instruments: [ble, scope, load, modbus]
+  pre: [session.start(variant.i_max_a)]
+  steps: ["for_each(i, [variant.i_max_a, 16, 6], [ble.set_current(i), 'time_to(t_pwm[i], duty_eq(i))', 'time_to(t_load[i], current_le(i))'])"]
+  judge: ["each_le(t_pwm, limits.pwm_update_max_s)", "each_le(t_load, limits.load_follow_max_s)"]
+  plot: {type: step, x: time_s, y: [setpoint, duty_a, i_measured]}
+- id: CHG-04
+  name: Start methods
+  group: CHG
+  level: S
+  instruments: [ble, csms, ev, load]
+  steps: ["for_each(m, enabled_start_methods(variant), [session.start_by(m), 'check_charging(ok[m])', session.stop])"]
+  judge: ["all_true(ok)"]
+- id: CHG-05
+  name: Stop methods
+  group: CHG
+  level: S
+  instruments: [ble, csms, ev, load, uart]
+  steps: ["for_each(m, enabled_stop_methods(variant), [session.start(cfg.default_current_a), session.stop_by(m), 'capture_stop_reason(reason[m])'])"]
+  judge: ["each_eq(reason, expected_reason)"]
+- id: CHG-06
+  name: Long-run thermal
+  group: CHG
+  level: A
+  instruments: [ev, load, uart, modbus]
+  enabled_default: false
+  steps: ["session.start(variant.i_max_a)", "record(limits.thermal_run_min * 60, [i_ph, ntc, I_allowed])", session.stop]
+  judge: ["no_alarm()", "min(I_allowed) >= cfg.expected_min_current_hot"]
+  timeout_s: 9000
+  plot: {type: line, x: time_s, y: [ntc, I_allowed, i_ph]}
+- id: CHG-07
+  name: DLB grid limit
+  group: CHG
+  level: S
+  requires: [dlb]
+  instruments: [ble, modbus, load]
+  steps: ["ble.write(dlb_sanctioned, limits.dlb_sanctioned_a)", "session.start(variant.i_max_a)", "for_each(h, cfg.dlb_house_loads_a, [set_house_load(h), wait(10), 'meter.read(i_ch[h], current)'])"]
+  judge: ["each_tol(i_ch, max(limits.dlb_sanctioned_a - h, 0) floor 6 else pause, limits.dlb_tol_a)"]
+  plot: {type: line, x: house_load_a, y: [i_ch, expected]}
+- id: CHG-08
+  name: DLB meter loss
+  group: CHG
+  level: S
+  requires: [dlb]
+  instruments: [ble, modbus, load]
+  pre: [session.start(variant.i_max_a)]
+  # Firmware D-08: meter silent 10 s -> DLB set-point 0 A, CHARGER_ZERO_CURRENT, EVSE_SUSPENDED
+  steps: ["prompt('Disconnect EM4M RS485 from the charger')", wait(15), "meter.read(i_ch, current)"]
+  judge: ["le(i_ch, limits.dlb_safe_current_a + limits.dlb_tol_a)"]
+  cleanup: [io.restore]
+- id: CHG-09
+  name: Session log
+  group: CHG
+  level: A
+  requires: [ble]
+  kind: post
+  instruments: [ble]
+  steps: ["ble.read(session_log, session_log_last)"]
+  judge: ["matches_session(session_log, last_session)"]
+
+# ---- BLE  (expanded per command from the Bluetooth module command list)
+- id: BLE-01
+  name: Advertising and connect
+  group: BLE
+  level: A
+  requires: [ble]
+  instruments: [ble]
+  # Firmware D-39: name = <serial characters 4-15>_<last 4 hex of the BLE MAC> (cannot be set)
+  steps: ["ble.scan(t_found, cfg.ble_name)", "repeat(10, [ble.connect, 'record(ok)', ble.disconnect])"]
+  judge: ["le(t_found, limits.ble_scan_max_s)", "ratio(ok) >= limits.ble_connect_pass_ratio"]
+- id: BLE-02
+  name: Every read command
+  group: BLE
+  level: A
+  requires: [ble]
+  generate: per_command(read)
+  steps: ["ble.read(val, '{cmd}')"]
+  judge: ["le(resp_time, limits.ble_resp_max_s)", "in_range(val, '{cmd}.range')"]
+- id: BLE-03
+  name: Every write command
+  group: BLE
+  level: A
+  requires: [ble]
+  generate: per_command(write)
+  steps: ["ble.read(orig, '{cmd}')", "ble.write('{cmd}', '{cmd}.test_value')", "ble.read(rb, '{cmd}')", "ble.write('{cmd}', orig)"]
+  judge: ["eq(rb, '{cmd}.test_value')"]
+- id: BLE-04
+  name: Invalid input robustness
+  group: BLE
+  level: A
+  requires: [ble]
+  generate: per_command(write)
+  steps: ["ble.write_raw('{cmd}', fuzz_set)", "uart.watch_reboot(rebooted, 5)"]
+  judge: ["all_rejected()", "false(rebooted)"]
+- id: BLE-05
+  name: Reconnect during charging
+  group: BLE
+  level: A
+  requires: [ble]
+  instruments: [ble, load]
+  pre: [session.start(cfg.default_current_a)]
+  steps: ["repeat(limits.reconnect_cycles, [ble.disconnect, wait(2), ble.connect, 'record(ok)'])"]
+  judge: ["all_true(ok)", "true(session.still_charging)"]
+- id: BLE-06
+  name: Live values match
+  group: BLE
+  level: A
+  requires: [ble]
+  instruments: [ble, uart, modbus, load]
+  pre: [session.start(cfg.default_current_a)]
+  steps: ["poll(60, 1, [ble.live, uart.live, meter.live])"]
+  judge: ["track_tol(ble.live, meter.live, limits.mtr_i_tol_pct)", "eq_state(ble.state, uart.state)"]
+
+# ---- OCPP  (mock CSMS scripted per test)
+- {id: OCPP-01, name: Connect security profile 0, group: OCPP, level: A, requires: [ocpp], instruments: [csms, ble], steps: ["csms.start(ws, profile=0)", "ble.set_ocpp_url(csms.url)", "csms.expect(BootNotification, 120)"], judge: ["eq(boot.chargePointSerialNumber, cfg.dut_serial)", "contains_text(boot.firmwareVersion, cfg.expected_fw)", "not_empty(boot.chargePointVendor)", "not_empty(boot.chargePointModel)"], note: "firmware D-33: firmwareVersion = 'B:<module>_M:<a.b.c.d>_EM1:<x>_EM2:<x>'"}
+- {id: OCPP-02, name: Security profile 1, group: OCPP, level: A, requires: [ocpp], instruments: [csms, ble], steps: ["csms.start(ws, profile=1, password=cfg.ocpp_pw)", "ble.set_ocpp_auth(cfg.ocpp_pw)", "csms.expect(BootNotification)", "ble.set_ocpp_auth('wrong')", "csms.expect_rejected_auth()"], judge: ["connected_with_correct_pw", "refused_with_wrong_pw"]}
+- {id: OCPP-03, name: Security profile 2, group: OCPP, level: A, requires: [ocpp], instruments: [csms, ble], steps: ["csms.start(wss, profile=2, cert=test_ca)", "ble.install_ca(test_ca)", "csms.expect(BootNotification)", "csms.restart(wss, cert=untrusted)", "csms.expect_tls_fail()"], judge: ["connected_trusted", "refused_untrusted"]}
+- {id: OCPP-04, name: Boot responses, group: OCPP, level: A, requires: [ocpp], instruments: [csms], steps: ["csms.script(BootNotification, [Pending(interval=20), Rejected(interval=30), Accepted])", "csms.record_boot_times()"], judge: ["intervals_respected(20, 30, tol=3)"]}
+- {id: OCPP-05, name: Heartbeat, group: OCPP, level: A, requires: [ocpp], instruments: [csms], steps: ["csms.change_config(HeartbeatInterval, limits.heartbeat_s)", "csms.collect(Heartbeat, 5)"], judge: ["intervals_tol(limits.heartbeat_s, limits.heartbeat_tol_s)"]}
+- {id: OCPP-06, name: StatusNotification sequence, group: OCPP, level: S, requires: [ocpp], instruments: [csms, ev, load], steps: ["csms.collect(StatusNotification)", "ev.sequence([A, B, C, B, A])", "trigger_fault(CP-11)"], judge: ["sequence_eq(status, [Available, Preparing, Charging, SuspendedEV, Finishing, Available, Faulted])"], cleanup: [ev.set_state(A), charger.restart], note: "the CP-11 fault (PWM_FAULT) stays until a restart (D-11)"}
+- {id: OCPP-07, name: Authorize, group: OCPP, level: S, requires: [ocpp], instruments: [csms, ble], steps: ["for_each(t, [Accepted, Invalid, Blocked], [csms.script(Authorize, t), 'session.start_by(rfid_or_remote)', 'record(charging[t])'])"], judge: ["eq(charging, {Accepted: true, Invalid: false, Blocked: false})"]}
+- {id: OCPP-08, name: Start and Stop Transaction, group: OCPP, level: S, requires: [ocpp], instruments: [csms, ev, load, modbus], steps: ["session.run(300)", "csms.capture([StartTransaction, StopTransaction])"], judge: ["eq(stop.transactionId, start.transactionId)", "tol(stop.meterStop - start.meterStart, ref_energy_wh, 10)", "eq(stop.reason, expected_reason)"]}
+- {id: OCPP-09, name: MeterValues, group: OCPP, level: A, requires: [ocpp], instruments: [csms, load], steps: ["csms.change_config(MeterValueSampleInterval, limits.meter_interval_s)", "csms.change_config(MeterValuesSampledData, cfg.measurands)", "session.run(120)", "csms.collect(MeterValues)"], judge: ["intervals_tol(limits.meter_interval_s, limits.meter_interval_tol_s)", "measurands_eq(cfg.measurands)", "values_match_ref(limits.mtr_i_tol_pct)"]}
+- {id: OCPP-10, name: RemoteStart and RemoteStop, group: OCPP, level: A, requires: [ocpp], instruments: [csms, ev, load], steps: ["csms.send(RemoteStartTransaction, idTag=cfg.id_tag)", "check_charging(started)", "csms.send(RemoteStopTransaction, transactionId=current)", "check_stopped(stopped)", "csms.send(RemoteStartTransaction, chargingProfile=profile_10a)", "scope.measure(duty, cp, duty)"], judge: ["true(started)", "true(stopped)", "in_tol(duty, 16.7, limits.cp_duty_tol_abs_pct)"]}
+- {id: OCPP-11, name: Reset soft and hard, group: OCPP, level: A, requires: [ocpp], instruments: [csms, uart], steps: ["for_each(t, [Soft, Hard], [session.start(cfg.default_current_a), csms.send(Reset, type=t), 'csms.expect(StopTransaction)', 'csms.expect(BootNotification, 180)'])"], judge: ["stop_reason_eq({Soft: SoftReset, Hard: HardReset})", "reconnected_each"]}
+- {id: OCPP-12, name: ChangeAvailability, group: OCPP, level: A, requires: [ocpp], instruments: [csms], steps: ["csms.send(ChangeAvailability, Inoperative)", "csms.expect(StatusNotification, Unavailable)", "csms.send(ChangeAvailability, Operative)", "session.start(cfg.default_current_a)", "csms.send(ChangeAvailability, Inoperative)", "expect_status(Scheduled)", "csms.send(ChangeAvailability, Operative)"], judge: ["all_expected_received"]}
+- {id: OCPP-13, name: Get and ChangeConfiguration, group: OCPP, level: A, requires: [ocpp], instruments: [csms, mains], generate: per_config_key, steps: ["csms.send(GetConfiguration)", "csms.send(ChangeConfiguration, '{key}', '{key}.test_value')", "mains.cycle", "csms.send(GetConfiguration, '{key}')"], judge: ["status_eq('{key}.expected_status')", "persisted_if_accepted"]}
+- {id: OCPP-14, name: UnlockConnector, group: OCPP, level: A, requires: [ocpp], instruments: [csms], steps: ["csms.send(UnlockConnector, 1)"], judge: ["in_set(status, [NotSupported, Unlocked])"]}
+- {id: OCPP-15, name: TriggerMessage, group: OCPP, level: A, requires: [ocpp], instruments: [csms], steps: ["for_each(m, [BootNotification, Heartbeat, MeterValues, StatusNotification, DiagnosticsStatusNotification, FirmwareStatusNotification], [csms.send(TriggerMessage, m), 'csms.expect(m, 30)'])"], judge: ["all_received"]}
+- {id: OCPP-16, name: DataTransfer, group: OCPP, level: A, requires: [ocpp], instruments: [csms], steps: ["csms.send(DataTransfer, vendorId=cfg.vendor_id, messageId=cfg.datatransfer_message_id, data=cfg.datatransfer_data)", "csms.send(DataTransfer, vendorId=unknown)"], judge: ["eq(status_known, cfg.datatransfer_expected)", "eq(status_unknown, UnknownVendorId)"], note: "firmware D-29: the vendorId is not checked and any other messageId is Rejected; OCPP 1.6 requires UnknownVendorId for an unknown vendor, so a FAIL on the 2nd judge is that finding"}
+- {id: OCPP-17, name: Local auth list, group: OCPP, level: A, requires: [ocpp], instruments: [csms], steps: ["csms.send(SendLocalList, Full, v=1)", "csms.send(SendLocalList, Differential, v=2)", "csms.send(GetLocalListVersion)", "csms.go_offline()", "session.start_by(rfid_listed)", "csms.go_online()"], judge: ["eq(version, 2)", "true(offline_start_ok)"]}
+- {id: OCPP-18, name: Reservation, group: OCPP, level: A, requires: [ocpp], instruments: [csms], steps: ["csms.send(ReserveNow, idTag=A, expiry=+120s)", "expect_status(Reserved)", "session.start_by(idTag=B)", "session.start_by(idTag=A)", "csms.send(CancelReservation)", "wait_expiry"], judge: ["B_refused", "A_allowed", "cancel_accepted", "available_after_expiry"]}
+- {id: OCPP-19, name: Smart charging, group: OCPP, level: A, requires: [ocpp], instruments: [csms, scope, load], steps: ["csms.send(SetChargingProfile, TxDefaultProfile, 16A)", "csms.send(SetChargingProfile, ChargePointMaxProfile, 10A)", "session.start(variant.i_max_a)", "scope.measure(duty, cp, duty)", "csms.send(SetChargingProfile, TxProfile, schedule_steps)", "track_duty(schedule)", "csms.send(GetCompositeSchedule, 3600)", "csms.send(ClearChargingProfile)"], judge: ["duty_follows_min_limit(limits.pwm_update_max_s)", "composite_correct", "cleared_restores_default"]}
+- {id: OCPP-20, name: Offline behaviour, group: OCPP, level: A, requires: [ocpp], instruments: [csms, load], steps: ["session.start(cfg.default_current_a)", "csms.go_offline(limits.ocpp_offline_s)", session.stop, "csms.go_online()", "csms.collect([MeterValues, StopTransaction], 120)"], judge: ["charging_continued_offline", "queued_messages_in_order", "stop_received"]}
+- {id: OCPP-21, name: Reconnect, group: OCPP, level: A, requires: [ocpp], instruments: [csms], steps: ["repeat(limits.reconnect_cycles, [csms.drop_socket, 'csms.wait_reconnect(t[i], 120)'])"], judge: ["all_reconnected", "backoff_non_decreasing(t)"]}
+- {id: OCPP-22, name: Firmware update, group: OCPP, level: A, requires: [ocpp], instruments: [csms, uart], steps: ["csms.send(UpdateFirmware, url=cfg.fw_good_url)", "csms.collect(FirmwareStatusNotification, 900)", "csms.expect(BootNotification)", "csms.send(UpdateFirmware, url=cfg.fw_short_url)", "csms.collect(FirmwareStatusNotification, 900)"], judge: ["sequence_eq(good, [Downloading, Downloaded, Installing, Installed])", "contains_text(boot.firmwareVersion, cfg.fw_good_version)", "in_set(corrupt_last, [DownloadFailed, InstallationFailed])", "fw_unchanged_after_corrupt"], timeout_s: 2400, note: "firmware D-86: only ftp://user:password@host[:port]/path. F3: a same-size corrupt image is NOT refused over FTP and would be flashed, so the refusal check uses a truncated image (fw_short_url), which is refused (Incomplete_file_deleted). F4: Installed is sent before the reboot."}
+- {id: OCPP-23, name: GetDiagnostics, group: OCPP, level: A, requires: [ocpp], instruments: [csms], steps: ["csms.send(GetDiagnostics, location=csms.upload_url)", "csms.collect(DiagnosticsStatusNotification, 600)"], judge: ["sequence_eq(status, [Uploading, Uploaded])", "file_received"], timeout_s: 900}
+- {id: OCPP-24, name: Malformed frames, group: OCPP, level: A, requires: [ocpp], instruments: [csms, uart], steps: ["csms.send_raw(fuzz_frames)", "uart.watch_reboot(rebooted, 10)"], judge: ["callerror_for_each", "false(rebooted)"]}
+
+# ---- NET
+- {id: NET-01, name: Wi-Fi, group: NET, level: A, requires: [wifi, ble], instruments: [ble, uart], steps: ["ble.set_wifi(cfg.ssid, cfg.wifi_pw)", "time_to(t_conn, wifi_connected)", "ble.set_wifi(cfg.ssid, wrong)", "expect_fail", "ble.set_wifi(cfg.ssid, cfg.wifi_pw)", "prompt('Switch the AP off for 30 s, then on')", "time_to(t_reconn, wifi_connected)"], judge: ["le(t_conn, limits.wifi_connect_max_s)", "wrong_pw_failed", "le(t_reconn, limits.wifi_connect_max_s)"]}
+- {id: NET-02, name: Ethernet, group: NET, level: S, requires: [ethernet], instruments: [ble, uart], steps: ["ble.set_eth(dhcp)", "time_to(t_ip, eth_ip)", "prompt('Pull the cable for 10 s, then reconnect')", "time_to(t_rec, eth_ip)", "ble.set_eth(static, cfg.static_ip)"], judge: ["le(t_ip, limits.eth_dhcp_max_s)", "le(t_rec, limits.eth_dhcp_max_s)", "static_ip_applied"]}
+- {id: NET-03, name: 4G modem, group: NET, level: A, requires: [lte], instruments: [uart], steps: ["uart.wait('\\+CPIN: READY', 60)", "uart.capture(iccid, '\\+QCCID:\\s*(\\d+)')", "time_to(t_reg, lte_registered)"], judge: ["not_empty(iccid)", "le(t_reg, limits.lte_attach_max_s)"]}
+- {id: NET-04, name: Interface failover, group: NET, level: S, requires: [ble], instruments: [ble, csms, uart], steps: ["for_each(ifc, active_priority_list(variant), [prompt('Disable {ifc}'), 'csms.wait_reconnect(t[ifc], 180)'])"], judge: ["order_eq(cfg.interface_priority)", "all_reconnected"], note: "firmware D-31: Ethernet > Wi-Fi > GSM; the bearer in use is read from 'NetworkArbiter: active bearer <old> -> <new>'"}
+- {id: NET-05, name: RMS connect, group: NET, level: A, requires: [rms], instruments: [rms, ble], steps: ["ble.cmd(rms_enable)", "rms.wait_connected(120)", "rms.wait_telemetry(60)"], judge: ["connected", "telemetry_received"]}
+- {id: NET-06, name: FOTA over BLE, group: NET, level: A, requires: [ble], instruments: [ble, uart], steps: ["ble.fota(cfg.fw_good)", "uart.capture(fw_ver_after, 'CURRENT SOFTWARE VERSION: (\\S+)')", "ble.fota(cfg.fw_good, bad_crc=true)", "ble.fota(cfg.fw_good, drop_link_at=50pct)"], judge: ["eq(fw_ver_after, cfg.fw_good_version)", "corrupt_refused", "recovered_after_drop"], timeout_s: 2400, note: "firmware D-83: the BLE path checks the CRC-32 sent in the header (EE EE on a mismatch); the refusal is tested with a wrong header CRC. A dropped link aborts the transfer (10 s / 60 s) and the old firmware keeps running; recovered = a fresh update then completes."}
+- {id: NET-07, name: FOTA over RMS, group: NET, level: A, requires: [rms], instruments: [rms, uart], steps: ["rms.fota(cfg.fw_good_url)", "rms.fota(cfg.fw_short_url)"], judge: ["good_installed", "corrupt_refused"], timeout_s: 2400, note: "firmware D-84: ctrl.req type 5 with an ftp:// URL; only size is checked (F3), so the refusal uses a truncated image"}
+- {id: NET-08, name: Power loss during FOTA, group: NET, level: S, requires: [ble], instruments: [ble, mains, uart], steps: ["ble.fota(cfg.fw_good, background=true)", "wait_progress(50)", "mains.cut", wait(5), mains.restore, "uart.wait('Entering Task\\s+:\\s+Main_App', 120)"], judge: ["boots_valid_fw"]}
+
+# ---- HMI
+- {id: HMI-01, name: RFID read, group: HMI, level: S, requires: [rfid, ble], instruments: [uart, ble, csms], steps: ["prompt('Tap the VALID card')", "ble.read(uid_v, rfid_last_uid)", "prompt('Tap the INVALID card')", "ble.read(uid_i, rfid_last_uid)"], judge: ["eq(uid_v, cfg.rfid_valid_uid)", "valid_started", "invalid_refused"], note: "firmware D-72: no UART line carries the UID; BLE 0x5F returns the last scanned UID"}
+- {id: HMI-02, name: RFID hold-off, group: HMI, level: S, requires: [rfid], instruments: [uart], steps: ["prompt('Tap the valid card twice quickly')", "uart.collect(tag_lines, 'RFID :.*', 15)"], judge: ["single_start", "contains(tag_lines, 'TAG_HOLD')"], note: "firmware D-90: about 10 s (10 reader polls)"}
+- {id: HMI-03, name: LED per state, group: HMI, level: S, instruments: [manual, ev], steps: ["for_each(s, cfg.led_states, ['drive_state(s)', 'manual.confirm(ok[s], cfg.led_table[s])'])"], judge: ["all_true(ok)"]}
+- {id: HMI-04, name: Buzzer, group: HMI, level: S, requires: [buzzer], instruments: [manual], steps: ["for_each(e, [card_tap, fault, start, stop], ['trigger(e)', 'manual.confirm(ok[e], cfg.buzzer_table[e])'])"], judge: ["all_true(ok)"]}
+
+# ---- HV  (manual entry until testers are available)
+- {id: HV-01, name: Insulation resistance, group: HV, level: M, instruments: [manual], steps: ["manual.enter(r_ins, Mohm, '500 V DC, L/N shorted to PE')"], judge: ["ge(r_ins, limits.ir_min_mohm)"]}
+- {id: HV-02, name: Dielectric withstand, group: HV, level: M, instruments: [manual], steps: ["manual.confirm(spd_off, 'SPD disconnected?')", "manual.enter(leak, mA, 'Hipot at limits.hipot_v_ac V AC for 1 s, L/N to PE')", "manual.confirm(no_bd, 'No breakdown?')"], judge: ["true(spd_off)", "true(no_bd)", "le(leak, limits.hipot_leak_max_ma)"]}
+- {id: HV-03, name: Earth bond, group: HV, level: M, instruments: [manual], steps: ["manual.enter(r_bond, ohm, '10 A, enclosure and gun PE to mains PE')"], judge: ["le(r_bond, limits.earth_bond_max_ohm)"]}
+- {id: HV-04, name: Touch current, group: HV, level: M, instruments: [manual], enabled_default: false, steps: ["manual.enter(i_touch, mA, 'Running, PE open, lab setup')"], judge: ["le(i_touch, limits.touch_current_max_ma)"]}
+
+# ---- PCB  (PCBA stage)
+- {id: PCB-01, name: Power rails, group: PCB, level: M, instruments: [manual], steps: ["manual.enter_table(rails, cfg.rail_list, V)"], judge: ["each_in_tol_pct(rails, cfg.rail_nominal, limits.rail_tol_pct)"]}
+- {id: PCB-02, name: Flash and boot, group: PCB, level: A, steps: [run(PRG-01), run(PWR-01), run(PWR-02)], judge: ["pass_all"]}
+- {id: PCB-03, name: CP generator, group: PCB, level: A, steps: [run(CP-01), run(CP-05), run(CP-06)], judge: ["pass_all"]}
+- {id: PCB-04, name: NTC channel, group: PCB, level: S, requires: [ble], instruments: [ble, manual], steps: ["manual.enter(t_ref, C, 'Reference thermometer at the NTC')", "ble.read(ntc, ntc)"], judge: ["in_tol(ntc, t_ref, limits.ntc_tol_c)"], note: "BLE 0x47: the TRACK_TEMP line with ntc= is printed by single-phase LC/NAND only"}
+- {id: PCB-05, name: Relay drive, group: PCB, level: M, requires: [ble], instruments: [ble, manual], steps: ["prompt('The relay test switches the gun output ON with no EV: keep the gun in its holster or on the load box, with a voltmeter on L-N at the gun, then press Done')", "ble.cmd(relay_on)", wait(2), "manual.confirm(on_ok, 'Is mains voltage present at the gun output (L-N)?')", "ble.cmd(relay_off)", wait(2), "manual.confirm(off_ok, 'Is the gun output dead now?')", "ble.cmd(relay_normal)"], judge: ["true(on_ok)", "true(off_ok)"], cleanup: ["ble.cmd(relay_normal)"], note: "firmware D-52/D-62: no aux-contact read exists; 0x80 D3 = 1 on / 0 off / 9 back to normal (always sent after)"}
+- {id: PCB-06, name: RCD input, group: PCB, level: S, instruments: [io, uart, load], pre: [session.start(cfg.default_current_a)], steps: ["io.rcd_line(high)", "uart.capture_alarm(alarm)", "io.rcd_line(low)"], judge: ["eq(alarm, cfg.alarm_rcd)"], cleanup: [io.restore, charger.restart], note: "firmware D-26: LC/NAND only look at the RCMU feedback while CHARGING"}
+- {id: PCB-07, name: Comms modules detected, group: PCB, level: A, instruments: [uart], steps: ["uart.capture(wlmac, '\\+QWLMAC:(\\S+)')", "uart.capture(bleaddr, '\\+QBLEADDR:(\\S+)')", "uart.find(modem, 'MODEM PRESENT')", "uart.find(phy, 'Initializing DP83825')", "uart.find(rfid, 'Initializing RFID USART')", "uart.find(em, 'Initializing EM1 USART')"], judge: ["present_if_required(variant)"]}
+- {id: PCB-08, name: Metering IC, group: PCB, level: S, requires: [has_cmd_path], instruments: [ble], steps: ["ble.read(v, live_voltage)", "ble.read(i0, live_current)"], judge: ["in_tol_pct(v, 230, 10)", "le(i0, cfg.no_load_offset_a)"]}

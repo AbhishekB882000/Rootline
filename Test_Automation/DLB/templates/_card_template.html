@@ -1,0 +1,34 @@
+<template id="charger-card">
+  <article class="charger">
+    <header class="charger-head">
+      <div>
+        <p class="overline">Charger</p>
+        <h3 data-f="addr"></h3>
+      </div>
+      <span class="badge" data-f="gun_name"></span>
+    </header>
+    <div class="power">
+      <div><strong data-f="actual_pwr"></strong><span>kW actual</span></div>
+      <div><strong data-f="chg_pwr"></strong><span>kW allocated</span></div>
+    </div>
+    <div class="bar" title="Actual power as a share of allocated power"><span data-f="bar"></span></div>
+    <dl class="fields">
+      <div><dt>WLC mode</dt><dd data-f="prio_name"></dd></div>
+      <div><dt>Network ID</dt><dd data-f="net_id"></dd></div>
+      <div><dt>Max grid</dt><dd><span data-f="grid_max"></span> kW</dd></div>
+      <div title="Bytes 20-21: raw CT/EM current, sent by the master only"><dt>Grid I, raw (master)</dt><dd data-f="grid_current"></dd></div>
+      <div><dt>Last current</dt><dd><span data-f="prev_curr"></span> A</dd></div>
+      <div title="Byte 22: solar direction, sent by the master only"><dt>Solar (master)</dt><dd data-f="solar"></dd></div>
+      <div><dt>Active chargers</dt><dd data-f="active_cnt"></dd></div>
+      <div><dt>Comm chargers</dt><dd data-f="comm_cnt"></dd></div>
+      <div><dt>Active priority</dt><dd data-f="prio_active"></dd></div>
+      <div><dt>Change offset</dt><dd><span data-f="pwr_off"></span> kW</dd></div>
+      <div><dt>Safe offset</dt><dd><span data-f="safe_off"></span> kW</dd></div>
+      <div><dt>Config / prio changed</dt><dd><span data-f="cfg_chg"></span> / <span data-f="prio_chg"></span></dd></div>
+    </dl>
+    <footer class="charger-foot">
+      <span><span data-f="valid"></span>/<span data-f="pkt_count"></span> valid, <span data-f="errs"></span> errors</span>
+      <time data-f="ts"></time>
+    </footer>
+  </article>
+</template>

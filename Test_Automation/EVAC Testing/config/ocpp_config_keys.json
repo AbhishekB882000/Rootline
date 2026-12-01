@@ -1,0 +1,25 @@
+{
+  "_comment": "OCPP-13 runs once per key: ChangeConfiguration(key, test_value), power cycle, GetConfiguration(key). expected_status: what OCPP 1.6 requires (read-only keys must be Rejected). Values are test settings, not limits.",
+  "keys": [
+    {"key": "HeartbeatInterval", "test_value": "45", "expected_status": "Accepted"},
+    {"key": "MeterValueSampleInterval", "test_value": "20", "expected_status": "Accepted"},
+    {"key": "MeterValuesSampledData", "test_value": "Energy.Active.Import.Register,Current.Import", "expected_status": "Accepted"},
+    {"key": "ClockAlignedDataInterval", "test_value": "900", "expected_status": "Accepted"},
+    {"key": "ConnectionTimeOut", "test_value": "90", "expected_status": "Accepted"},
+    {"key": "ResetRetries", "test_value": "2", "expected_status": "Accepted"},
+    {"key": "TransactionMessageAttempts", "test_value": "4", "expected_status": "Accepted"},
+    {"key": "TransactionMessageRetryInterval", "test_value": "30", "expected_status": "Accepted"},
+    {"key": "LocalAuthorizeOffline", "test_value": "false", "expected_status": "Accepted"},
+    {"key": "LocalPreAuthorize", "test_value": "true", "expected_status": "Accepted"},
+    {"key": "AuthorizeRemoteTxRequests", "test_value": "true", "expected_status": "Accepted"},
+    {"key": "StopTransactionOnInvalidId", "test_value": "false", "expected_status": "Accepted"},
+    {"key": "StopTransactionOnEVSideDisconnect", "test_value": "false", "expected_status": "Accepted"},
+    {"key": "UnlockConnectorOnEVSideDisconnect", "test_value": "false", "expected_status": "Accepted"},
+    {"key": "WebSocketPingInterval", "test_value": "120", "expected_status": "Accepted"},
+    {"key": "LocalAuthListEnabled", "test_value": "false", "expected_status": "Accepted"},
+    {"key": "NumberOfConnectors", "test_value": "2", "expected_status": "Rejected"},
+    {"key": "SupportedFeatureProfiles", "test_value": "Core", "expected_status": "Rejected"},
+    {"key": "GetConfigurationMaxKeys", "test_value": "10", "expected_status": "Rejected"},
+    {"key": "LocalAuthListMaxLength", "test_value": "5", "expected_status": "Rejected"}
+  ]
+}

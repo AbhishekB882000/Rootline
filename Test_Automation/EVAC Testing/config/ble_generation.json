@@ -1,0 +1,17 @@
+{
+  "_comment": "Which commands of the Bluetooth module's list become generated tests. read -> BLE-02 (one test per GET command), write -> BLE-03 and BLE-04 (one per SET command). 'exclude' never generates a row; 'disabled_by_default' generates it unticked. test_values overrides the value BLE-03 writes.",
+  "read": {
+    "access": ["RO", "RW"],
+    "ui_state": ["active"],
+    "exclude": [],
+    "disabled_by_default": []
+  },
+  "write": {
+    "access": ["RW"],
+    "ui_state": ["active"],
+    "set_input": ["float32", "uint32", "uint8_d7"],
+    "exclude": ["0x32", "0x49", "0x50", "0x52", "0xD5", "0x8A"],
+    "disabled_by_default": [],
+    "test_values": {"0x1D": 16, "0x4F": 16, "0x86": 16}
+  }
+}

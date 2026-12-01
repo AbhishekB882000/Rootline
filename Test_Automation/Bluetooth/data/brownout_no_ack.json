@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "cycles": 1,
+  "firmware": [
+    {
+      "path": "",
+      "version": ""
+    },
+    {
+      "path": "",
+      "version": ""
+    }
+  ],
+  "gap_ms": 50
+}

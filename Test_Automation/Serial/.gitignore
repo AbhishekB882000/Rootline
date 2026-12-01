@@ -1,0 +1,6 @@
+.venv/
+logs/
+captures/
+data/serial_settings.json
+__pycache__/
+*.pyc

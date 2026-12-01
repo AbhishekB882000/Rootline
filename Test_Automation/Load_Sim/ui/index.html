@@ -1,0 +1,1041 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Load_Sim</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap">
+<style>
+/* Exicom Dashboard UI Design System v2.0 tokens. */
+:root {
+  --color-teal:#00BFA6; --color-teal-hover:#00A892; --color-teal-light:#E6F9F5; --color-teal-ultra-light:#F0FDF9;
+  --gradient-brand:linear-gradient(135deg,#00BFA6 0%,#4ADE80 100%);
+  --color-black:#111111; --color-body:#333333; --color-secondary:#666666; --color-muted:#999999;
+  --color-border:#E5E7EB; --color-border-strong:#D1D5DB; --color-bg-alt:#F9FAFB; --color-bg-subtle:#F3F4F6; --color-bg-page:#FFFFFF;
+  --color-healthy:#059669; --color-healthy-bg:#ECFDF5; --color-warning:#D97706; --color-warning-bg:#FFFBEB;
+  --color-critical:#DC2626; --color-critical-bg:#FEF2F2; --color-info:#2563EB; --color-info-bg:#EFF6FF;
+  --font-sans:'Inter',-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;
+  --font-mono:'JetBrains Mono','Fira Code','Cascadia Code',Consolas,monospace;
+  --shadow-card:0 1px 3px rgba(0,0,0,.04),0 1px 2px rgba(0,0,0,.02);
+  --radius-md:6px; --radius-lg:8px; --radius-xl:12px; --radius-full:9999px;
+}
+* { box-sizing:border-box; margin:0; padding:0; }
+body { font-family:var(--font-sans); font-size:.9375rem; line-height:1.6; color:var(--color-body);
+       background:var(--color-bg-page); -webkit-font-smoothing:antialiased; }
+body::before { content:''; position:fixed; top:0; left:0; right:0; height:2px; background:var(--gradient-brand); z-index:9999; }
+::-webkit-scrollbar { width:6px; height:6px; }
+::-webkit-scrollbar-thumb { background:var(--color-border); border-radius:var(--radius-full); }
+:focus-visible { outline:2px solid var(--color-teal); outline-offset:2px; border-radius:4px; }
+@media (prefers-reduced-motion: reduce) { *,*::before,*::after { transition-duration:.01ms !important; animation-duration:.01ms !important; } }
+
+.header { height:64px; display:flex; align-items:center; gap:16px; padding:0 24px; border-bottom:1px solid var(--color-border); background:#fff; }
+.brand { display:flex; flex-direction:column; line-height:1.1; }
+.brand b { color:var(--color-teal); font-size:18px; font-weight:700; letter-spacing:.02em; }
+.brand span { color:var(--color-muted); font-size:10px; }
+.header-sep { width:1px; height:28px; background:var(--color-border); }
+.header-title { font-size:14px; font-weight:600; color:var(--color-black); }
+.header-spacer { flex:1; }
+main { max-width:1600px; margin:0 auto; padding:24px; display:flex; flex-direction:column; gap:24px; }
+.breadcrumbs { font-size:13px; color:var(--color-muted); margin-bottom:8px; }
+.breadcrumbs b { color:var(--color-body); font-weight:500; }
+.page-title { font-size:1.75rem; font-weight:700; letter-spacing:-.025em; color:var(--color-black); line-height:1.2; }
+.page-sub { font-size:13px; color:var(--color-secondary); margin-top:4px; max-width:860px; }
+
+/* Solid blocks: filled panels, no outlines. */
+.card { background:var(--color-bg-subtle); border:0; border-radius:var(--radius-xl); padding:20px 24px; min-width:0; }
+.card-head { display:flex; justify-content:space-between; align-items:center; gap:12px;
+             padding-bottom:14px; margin-bottom:16px; border-bottom:1px solid var(--color-border-strong); }
+.card-title { font-size:1.0625rem; font-weight:600; color:var(--color-black); }
+.kv { font-size:12px; color:var(--color-muted); font-variant-numeric:tabular-nums; }
+.help { font-size:12px; color:var(--color-secondary); }
+
+.badge { display:inline-flex; align-items:center; gap:6px; padding:4px 12px; border-radius:var(--radius-full);
+         font-size:12px; font-weight:500; line-height:1; white-space:nowrap; }
+.badge.healthy { background:var(--color-healthy-bg); color:var(--color-healthy); }
+.badge.warning { background:var(--color-warning-bg); color:var(--color-warning); }
+.badge.critical { background:var(--color-critical-bg); color:var(--color-critical); }
+.badge.info { background:var(--color-info-bg); color:var(--color-info); }
+.badge.neutral { background:#fff; color:#6B7280; }
+.badge.teal { background:var(--color-teal-light); color:var(--color-teal); }
+.dot { width:6px; height:6px; border-radius:var(--radius-full); background:currentColor; display:inline-block; }
+
+.btn { display:inline-flex; align-items:center; gap:8px; padding:9px 18px; border-radius:var(--radius-md);
+       font:500 13px var(--font-sans); cursor:pointer; border:1px solid transparent; transition:all 150ms ease; }
+.btn:disabled { opacity:.45; cursor:not-allowed; }
+.btn-primary { background:var(--color-teal); color:#fff; }
+.btn-primary:hover:not(:disabled) { background:var(--color-teal-hover); }
+.btn-secondary { background:#fff; color:var(--color-body); border-color:var(--color-border-strong); }
+.btn-secondary:hover:not(:disabled) { background:var(--color-bg-alt); border-color:#9CA3AF; }
+.btn-ghost { background:transparent; color:var(--color-teal); }
+.btn-ghost:hover:not(:disabled) { background:var(--color-teal-ultra-light); }
+.btn-danger { background:var(--color-critical-bg); color:var(--color-critical); border-color:#FECACA; }
+.btn-danger:hover:not(:disabled) { background:#FEE2E2; }
+.btn-sm { padding:5px 12px; font-size:12px; }
+.canhold { margin-top:10px; padding:10px 12px; border:1px solid #FCD34D; border-radius:var(--radius-md);
+           background:var(--color-warning-bg); font-size:12px; }
+.canhold b { color:var(--color-warning); }
+.canhold .row { display:flex; gap:8px; flex-wrap:wrap; margin-top:8px; }
+
+label.field { display:flex; flex-direction:column; gap:6px; font-size:13px; font-weight:500; color:var(--color-body); }
+input, select { height:38px; padding:8px 12px; border:1px solid var(--color-border-strong); border-radius:var(--radius-md);
+                font:14px var(--font-sans); color:var(--color-black); background:#fff; }
+input:hover, select:hover { border-color:#9CA3AF; }
+input:focus, select:focus { outline:none; border-color:var(--color-teal); box-shadow:0 0 0 2px rgba(0,191,166,.25); }
+input:disabled, select:disabled { background:var(--color-bg-alt); color:#9CA3AF; cursor:not-allowed; }
+input[type=radio] { height:auto; }
+
+.switch { display:inline-flex; align-items:center; gap:8px; cursor:pointer; font-size:13px; color:var(--color-secondary); }
+.switch input { display:none; }
+.switch .track { width:36px; height:20px; border-radius:var(--radius-full); background:var(--color-border-strong); position:relative; transition:background 200ms ease; }
+.switch .track::after { content:''; position:absolute; top:2px; left:2px; width:16px; height:16px; border-radius:50%; background:#fff; box-shadow:var(--shadow-card); transition:transform 200ms ease; }
+.switch input:checked + .track { background:var(--color-teal); }
+.switch input:checked + .track::after { transform:translateX(16px); }
+
+.section-head { display:flex; justify-content:space-between; align-items:center; gap:12px; margin-bottom:12px; }
+.overline { font-size:11px; font-weight:600; text-transform:uppercase; letter-spacing:.08em; color:var(--color-muted); }
+.bus-name { font-size:1.25rem; font-weight:600; letter-spacing:-.015em; color:var(--color-black); }
+.cols { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1.25fr); gap:16px; align-items:start; }
+.col { display:flex; flex-direction:column; gap:16px; min-width:0; }
+.grid2 { display:grid; grid-template-columns:minmax(0,1.1fr) minmax(0,1fr); gap:24px; }
+@media (max-width:1180px) { main { padding:16px; } .cols, .grid2 { grid-template-columns:minmax(0,1fr); } .card { padding:16px 18px; } }
+.row { display:flex; flex-wrap:wrap; gap:12px; align-items:flex-end; }
+.row input, .row select { width:112px; }
+.msg { margin-top:12px; padding:10px 14px; border-radius:var(--radius-lg); font-size:13px; display:none; }
+.msg.ok { display:block; background:var(--color-healthy-bg); color:var(--color-healthy); }
+.msg.err { display:block; background:var(--color-critical-bg); color:var(--color-critical); }
+.owned { display:none; margin-bottom:12px; padding:8px 12px; border-radius:var(--radius-lg); background:var(--color-teal-light);
+         color:var(--color-teal); font-size:12px; font-weight:600; }
+.meters { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:12px; }
+.meter { border-radius:var(--radius-xl); padding:14px 16px; background:var(--color-teal); }
+.meter .overline { color:rgba(255,255,255,.8); }
+.meter .v { font-size:1.75rem; font-weight:700; letter-spacing:-.025em; color:#fff;
+            font-variant-numeric:tabular-nums; margin-top:4px; line-height:1.2; }
+.meter .s { font-size:12px; color:rgba(255,255,255,.85); margin-top:2px; font-variant-numeric:tabular-nums; min-height:18px; }
+.facts { display:grid; grid-template-columns:repeat(auto-fill,minmax(150px,1fr)); gap:10px 16px; margin-top:16px; }
+.facts .k { color:var(--color-muted); font-size:12px; }
+.facts .v { color:var(--color-body); font-size:13px; font-weight:500; font-variant-numeric:tabular-nums; }
+.facts .v.lim { color:var(--color-warning); }
+.flags { display:flex; flex-wrap:wrap; gap:6px; margin-top:16px; min-height:24px; }
+.flags .none { font-size:13px; color:var(--color-muted); }
+.form3 { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:10px 12px; }
+.form3 input, .form3 select { width:100%; }
+.choice { display:flex; gap:18px; align-items:center; font-size:13px; margin:2px 0 14px; }
+.choice label { display:inline-flex; gap:6px; align-items:center; cursor:pointer; }
+.progress { height:8px; border-radius:var(--radius-full); background:#fff; overflow:hidden; margin:10px 0 4px; }
+.progress i { display:block; height:100%; background:var(--color-teal); width:0; transition:width 400ms ease-out; }
+.ttable { width:100%; border-collapse:collapse; font-size:12px; margin-top:12px; font-variant-numeric:tabular-nums; }
+.ttable th { text-align:left; font-weight:600; color:var(--color-muted); padding:4px 6px; border-bottom:1px solid var(--color-border-strong); }
+.ttable td { padding:4px 6px; border-bottom:1px solid var(--color-border); }
+.log-tools { display:flex; align-items:center; gap:14px; }
+.console { background:#fff; border:0; border-radius:var(--radius-lg);
+           font:12px/1.65 var(--font-mono); height:360px; overflow-y:auto; padding:8px 0; }
+.lg { display:grid; grid-template-columns:86px 24px 72px 168px minmax(0,1fr); gap:8px; padding:1px 14px; white-space:nowrap; }
+@media (max-width:1280px) { .lg { grid-template-columns:86px 24px 72px minmax(0,1fr); } .lg .dat { display:none; } }
+.lg:hover { background:var(--color-teal-ultra-light); }
+.lg .t { color:var(--color-muted); }
+.lg .id { color:var(--color-secondary); }
+.lg .dat { color:var(--color-muted); }
+.lg .txt { overflow:hidden; text-overflow:ellipsis; color:var(--color-body); }
+.lg .TX { color:var(--color-healthy); font-weight:600; }
+.lg .RX { color:var(--color-info); font-weight:600; }
+.lg.sys { grid-template-columns:86px minmax(0,1fr); }
+.lg.sys .txt { color:var(--color-teal); white-space:normal; }
+.lg.err .txt { color:var(--color-critical); }
+.lg.poll { opacity:.5; }
+.banner { display:none; padding:12px 16px; border-radius:var(--radius-lg); border-left:3px solid var(--color-critical);
+          background:var(--color-critical-bg); color:var(--color-critical); font-size:13px; font-weight:500; }
+</style>
+</head>
+<body>
+<header class="header">
+  <div class="brand"><b>EXICOM</b><span>Engineering</span></div>
+  <div class="header-sep"></div>
+  <div class="header-title">Load_Sim</div>
+  <div class="header-spacer"></div>
+  <span class="kv" id="hdr-logs" title="The bus log and the raw serial bytes are saved here"></span>
+  <button class="btn btn-ghost btn-sm" id="hdr-open-logs" type="button">Open log folder</button>
+  <span class="badge neutral" id="hdr-total"><i class="dot"></i> Load 0.00 kW</span>
+</header>
+
+<main>
+  <div>
+    <div class="breadcrumbs">Hardware in loop / <b>Load_Sim</b></div>
+    <h1 class="page-title">Load_Sim</h1>
+    <div class="page-sub">Load-test jig: one Infy BEG1K075G bidirectional 22 kW module on CAN bus 1 (125 kbit/s), always in load (grid-inverter) mode. Control it by hand, run the AC charger test, or let the automatic load follow the charger's rated current over BLE.</div>
+  </div>
+  <div class="banner" id="no-can">python-can is not installed for this Python. Run: py -m pip install python-can</div>
+
+  <!-- ── the module ──────────────────────────────────────────────────── -->
+  <section id="bus" aria-label="Load_Sim on CAN bus 1">
+    <div class="section-head">
+      <div><div class="overline">CAN bus 1 &middot; 125 kbit/s</div><div class="bus-name">Load_Sim</div></div>
+      <span class="badge neutral" data-el="badge"><i class="dot"></i> Not connected</span>
+    </div>
+    <div class="cols">
+      <div class="col">
+        <div class="card">
+          <div class="card-head"><div class="card-title">Connection</div><span class="kv" data-el="counts"></span></div>
+          <div class="row">
+            <label class="field"><span>Interface</span>
+              <select data-el="iface" style="width:auto"><option>ixxat</option><option>pcan</option><option>kvaser</option><option>vector</option><option value="usbcan">usbcan (USB-CAN Analyzer, channel = COM port)</option><option>virtual</option></select></label>
+            <label class="field"><span>Channel</span><input type="text" data-el="chan"></label>
+            <label class="field"><span>Module addr (hex)</span><input type="text" data-el="addr" maxlength="2"></label>
+          </div>
+          <div class="row" style="margin-top:12px">
+            <button class="btn btn-primary" data-act="connect" type="button">Connect</button>
+            <button class="btn btn-secondary" data-act="disconnect" type="button" disabled>Disconnect</button>
+            <button class="btn btn-ghost" data-act="blink" type="button" disabled title="Blink the green LED of the module on this bus">Identify</button>
+          </div>
+          <div class="help" style="margin-top:10px" data-el="seen"></div>
+          <div class="msg" data-el="msg-link"></div>
+        </div>
+
+        <div class="card">
+          <div class="owned" data-el="owned"></div>
+          <div class="card-head"><div class="card-title">Manual control</div><span class="badge neutral">Load mode</span></div>
+          <div class="row">
+            <label class="field"><span>Sink current (A)</span><input type="number" data-el="amps" value="10" min="0" step="0.1"></label>
+            <label class="field"><span>Cut-off voltage (V)</span><input type="number" data-el="volts" value="200" min="0" step="0.1"></label>
+            <button class="btn btn-secondary" data-act="apply" type="button" disabled>Apply</button>
+          </div>
+          <div class="row" style="margin-top:12px">
+            <label class="switch" title="Also send the sink current to system register 10 02 (the NPI grid-on script sets the current there)"><input type="checkbox" data-el="opt-sys"><span class="track"></span>Send 10 02 system current</label>
+            <label class="switch" title="Send 11 26 = A2 (automatic switching mode) right after load mode, as the NPI grid-on script does"><input type="checkbox" data-el="opt-auto"><span class="track"></span>Send 11 26 auto switching</label>
+          </div>
+          <div class="row" style="margin-top:12px">
+            <button class="btn btn-primary" data-act="on" type="button" disabled>Power ON</button>
+            <button class="btn btn-danger" data-act="off" type="button" disabled>Power OFF</button>
+          </div>
+          <div class="help" style="margin-top:10px">Load (grid-inverter) mode: the module sinks up to this current and stops sinking if the DC port falls below the cut-off.</div>
+          <div class="msg" data-el="msg-ctl"></div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-head"><div class="card-title">Live</div><span class="badge neutral" data-el="mode">&mdash;</span></div>
+        <div class="meters">
+          <div class="meter"><div class="overline">DC voltage</div><div class="v" data-v="dc_v">&mdash;</div><div class="s" data-el="sp-v"></div></div>
+          <div class="meter"><div class="overline">DC current</div><div class="v" data-v="dc_a">&mdash;</div><div class="s" data-el="sp-a"></div></div>
+          <div class="meter"><div class="overline">DC power</div><div class="v" data-v="dc_w">&mdash;</div><div class="s"></div></div>
+          <div class="meter"><div class="overline">AC active power</div><div class="v" data-v="ac_w">&mdash;</div><div class="s"></div></div>
+        </div>
+        <div class="facts">
+          <div><div class="k">DC port voltage</div><div class="v" data-v="port_v">&mdash;</div></div>
+          <div><div class="k">Current limit (confirmed)</div><div class="v" data-v="limit_set">&mdash;</div></div>
+          <div><div class="k">System current 10 02 (broadcast, confirmed)</div><div class="v" data-v="sys_limit_sent">&mdash;</div></div>
+          <div><div class="k">Auto switching 11 26 (confirmed)</div><div class="v" data-el="auto-sw">&mdash;</div></div>
+          <div><div class="k">ON / OFF (confirmed)</div><div class="v" data-el="onoff">&mdash;</div></div>
+          <div><div class="k">Module reg 11 08 (meaning unclear)</div><div class="v" data-v="i_limit">&mdash;</div></div>
+          <div><div class="k">Cut-off voltage</div><div class="v" data-v="cutoff_v">&mdash;</div></div>
+          <div><div class="k">AC line V (AB / BC / CA)</div><div class="v" data-el="ac-v">&mdash;</div></div>
+          <div><div class="k">AC frequency</div><div class="v" data-v="ac_hz">&mdash;</div></div>
+          <div><div class="k">Temperature</div><div class="v" data-v="temp_c">&mdash;</div></div>
+          <div><div class="k">Module range</div><div class="v" data-el="range">&mdash;</div></div>
+          <div><div class="k">Firmware DC / PFC</div><div class="v" data-el="fw">&mdash;</div></div>
+        </div>
+        <div class="flags" data-el="flags"></div>
+        <div class="help" data-el="err" style="margin-top:8px;color:var(--color-critical)"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ── automatic load (charger BLE) ───────────────────────────────── -->
+  <section class="card" id="auto" aria-label="Automatic load">
+    <div class="card-head"><div class="card-title">Automatic load &middot; follows the charger's rated current (BLE)</div><span class="badge neutral" data-a="badge">Idle</span></div>
+    <div class="grid2">
+      <div>
+        <div class="row">
+          <label class="field" style="flex:1"><span>Charger (BLE)</span>
+            <input type="text" data-a="device" list="ble-devices" style="width:100%" placeholder="Scan, or type the charger's BLE address"></label>
+          <datalist id="ble-devices"></datalist>
+          <button class="btn btn-secondary" data-aact="scan" type="button">Scan</button>
+          <button class="btn btn-secondary" data-aact="ble" type="button">Connect BLE</button>
+        </div>
+        <div class="help" data-a="ble" style="margin-top:6px"></div>
+        <div class="choice" style="margin-top:14px"><span class="help">Charger configuration:</span>
+          <label><input type="radio" name="phases" value="single"> Single-phase</label>
+          <label><input type="radio" name="phases" value="three"> Three-phase</label></div>
+        <div class="row" style="margin-bottom:12px">
+          <label class="field" style="flex:1"><span>Rated current from</span>
+            <select data-a="rated_cmd" style="width:100%"></select></label>
+        </div>
+        <div class="form3">
+          <label class="field"><span>Polling interval (ms)</span><input type="number" step="50" data-f="interval_ms"></label>
+          <label class="field"><span>Power factor</span><input type="number" step="0.01" data-f="power_factor"></label>
+          <label class="field"><span>Efficiency (%)</span><input type="number" step="0.5" data-f="efficiency_pct"></label>
+          <label class="field"><span>Auxiliary power (W)</span><input type="number" step="10" data-f="aux_power_w"></label>
+          <label class="field"><span>Current limit (A)</span><input type="number" step="0.5" data-f="current_limit_a"></label>
+          <label class="field"><span>Cut-off voltage (V)</span><input type="number" step="1" data-f="cutoff_v"></label>
+          <label class="field" title="Stop (module OFF) if the AC current stays above the rated current, or the module's DC current above its set-point, by more than this for 3 cycles"><span>Over-current trip (%)</span><input type="number" step="1" data-f="trip_pct"></label>
+        </div>
+        <div class="row" style="margin-top:14px">
+          <button class="btn btn-primary" data-aact="start" type="button">Start automatic load</button>
+          <button class="btn btn-danger" data-aact="stop" type="button" disabled>Stop</button>
+        </div>
+        <div class="help" style="margin-top:10px">Every interval: read the rated current (the command chosen above; 10 AC 86 00 = the dynamic rated current, which falls as the charger heats up), AC voltage (10 AC 0A 00; three-phase also 0B, 0C) and measured AC current (10 AC 14 00; three-phase also A7, A9) from the charger, take the module's DC voltage, set the DC current that makes the same power, and wait for the module to confirm it. The load follows the rated current only; nothing cuts it back. The module switches ON after the first confirmed current. It stops (module OFF) if the AC current stays above rated, or the DC current above its set-point, by more than the trip margin for 3 cycles, and on any missing, stale or invalid value (rated current outside 1-80 A included), a BLE command unanswered after 2 retries, a module alarm or an unconfirmed current. Set the cut-off a little below the DC source voltage.</div>
+        <div class="msg" data-a="msg"></div>
+      </div>
+      <div>
+        <div class="facts" style="margin-top:0">
+          <div><div class="k">Configuration</div><div class="v" data-o="config">&mdash;</div></div>
+          <div><div class="k">Rated current</div><div class="v" data-o="rated">&mdash;</div></div>
+          <div><div class="k">R-phase voltage</div><div class="v" data-o="v_r">&mdash;</div></div>
+          <div><div class="k">Y-phase voltage</div><div class="v" data-o="v_y">&mdash;</div></div>
+          <div><div class="k">B-phase voltage</div><div class="v" data-o="v_b">&mdash;</div></div>
+          <div><div class="k">Phase imbalance</div><div class="v" data-o="imb">&mdash;</div></div>
+          <div><div class="k">Measured AC current (R / Y / B)</div><div class="v" data-o="ac_i">&mdash;</div></div>
+          <div><div class="k">DC voltage (module)</div><div class="v" data-o="dc_v">&mdash;</div></div>
+          <div><div class="k">AC power</div><div class="v" data-o="ac_p">&mdash;</div></div>
+          <div><div class="k">DC power</div><div class="v" data-o="dc_p">&mdash;</div></div>
+          <div><div class="k">Calculated DC current</div><div class="v" data-o="dc_i">&mdash;</div></div>
+          <div><div class="k">Set-point (module confirmed)</div><div class="v" data-o="setp">&mdash;</div></div>
+          <div><div class="k">Measured DC current</div><div class="v" data-o="meas">&mdash;</div></div>
+          <div><div class="k">Cycle / period</div><div class="v" data-o="cycle">&mdash;</div></div>
+          <div><div class="k">Cycles · overruns · BLE retries</div><div class="v" data-o="count">&mdash;</div></div>
+        </div>
+        <div class="help" data-a="status" style="margin-top:12px"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ── EV simulator ───────────────────────────────────────────────── -->
+  <section class="card" id="ev" aria-label="EV Simulator">
+    <div class="card-head"><div class="card-title">EV Simulator &middot; draws current like a real EV over a full charge</div><span class="badge neutral" data-e="badge">Idle</span></div>
+    <div class="grid2">
+      <div>
+        <div class="row">
+          <label class="field" style="flex:1"><span>Vehicle data (EV_Sim.xlsx). Empty = the file next to Load_Sim</span>
+            <input type="text" data-e="xlsx" style="width:100%" placeholder="EV_Sim.xlsx"></label>
+          <button class="btn btn-secondary" data-eact="reload" type="button">Reload</button>
+        </div>
+        <div class="help" data-e="catmsg" style="margin-top:6px"></div>
+        <div class="row" style="margin-top:12px">
+          <label class="field" style="width:200px"><span>Search</span><input type="search" data-e="search" style="width:100%" placeholder="brand, model, kW…"></label>
+          <label class="field" style="flex:1"><span>Vehicle</span><select data-e="vehicle" style="width:100%"></select></label>
+        </div>
+        <div class="facts" style="margin-top:10px">
+          <div><div class="k">Battery usable</div><div class="v" data-e="v_batt">&mdash;</div></div>
+          <div><div class="k">Onboard charger</div><div class="v" data-e="v_obc">&mdash;</div></div>
+          <div><div class="k">Vehicle max current</div><div class="v" data-e="v_max">&mdash;</div></div>
+          <div><div class="k">Est. full charge (1&times;)</div><div class="v" data-e="v_est">&mdash;</div></div>
+          <div><div class="k">Data quality</div><div class="v" data-e="v_dq">&mdash;</div></div>
+        </div>
+        <div class="help" data-e="v_notes" style="margin-top:6px"></div>
+        <div class="row" style="margin-top:12px;align-items:center">
+          <span class="help" data-e="charger">Charger configuration: set it in Automatic load above.</span>
+          <button class="btn btn-ghost btn-sm" data-eact="detect" type="button" title="Read 10AC56 (phase configuration) from the charger and select it above">Read from charger (10AC56)</button>
+        </div>
+        <div class="form3" style="margin-top:12px">
+          <label class="field"><span>Start SOC (%)</span><input type="number" min="0" max="99" step="1" data-g="start_soc"></label>
+          <label class="field"><span>Time factor</span><select data-g="time_factor"><option value="1">1×</option><option value="10">10×</option><option value="60">60×</option><option value="600">600×</option></select></label>
+          <label class="field" title="Measured: the charger's measured AC current (reacts if the charger limits or cuts). Commanded: what the EV asks for."><span>SOC from current</span><select data-g="soc_source"><option value="measured">Measured</option><option value="commanded">Commanded</option></select></label>
+          <label class="field"><span>Ramp-up</span><select data-g="rampup_mode"><option value="time">Time-based (real s)</option><option value="soc">SOC-based</option></select></label>
+          <label class="field"><span>Ramp-up time (s)</span><input type="number" min="1" step="1" data-g="rampup_time_s"></label>
+          <label class="field"><span>Ramp-up ends at SOC (%)</span><input type="number" step="0.5" data-g="rampup_end_soc"></label>
+          <label class="field"><span>Ramp-down from SOC (%)</span><input type="number" step="0.5" data-g="rampdown_start_soc"></label>
+          <label class="field"><span>Taper from SOC (%)</span><input type="number" step="0.5" data-g="taper_start_soc"></label>
+          <label class="field"><span>Taper end (× I_target)</span><input type="number" step="0.01" data-g="taper_end_fraction"></label>
+          <label class="field"><span>Charge efficiency</span><input type="number" step="0.01" data-g="efficiency"></label>
+          <label class="field" title="Bulk-phase accuracy: measured within this % of commanded, or the A below, whichever is larger"><span>Accuracy tol. (%)</span><input type="number" step="0.5" data-g="accuracy_pct"></label>
+          <label class="field"><span>… or at least (A)</span><input type="number" step="0.1" data-g="accuracy_min_a"></label>
+          <label class="field" title="Ramp-up may reach 95 % of I_target this much later than expected"><span>Ramp-up margin (s)</span><input type="number" step="0.5" data-g="rampup_margin_s"></label>
+        </div>
+        <div class="row" style="margin-top:12px">
+          <label class="switch" title="Off: linear ramp-down from 99 % to 0 A at 100 %. On: linear taper from 95 % down to the end fraction at 100 %."><input type="checkbox" data-g="taper"><span class="track"></span>Realistic taper</label>
+          <label class="switch" title="Read the IEC 61851 state 10AC67 every tick and log it"><input type="checkbox" data-g="read_state"><span class="track"></span>Read charger state (10AC67)</label>
+          <label class="switch" title="Pause (ramp to 0 A, hold) while 10AC67 is 1 AVAILABLE, 5 FAULT, 6 FINISHING, 7 EVSE_SUSPENDED, 10 BOOTING, 11 CHARGER_UNAVAILABLE or 12 RESERVE; charge in 2 GUN_CONNECTED, 3 PREPARING, 4 CHARGING, 9 EV_SUSPENDED."><input type="checkbox" data-g="follow_state"><span class="track"></span>Follow charger state</label>
+        </div>
+        <div class="row" style="margin-top:14px">
+          <button class="btn btn-primary" data-eact="start" type="button">Start EV simulator</button>
+          <button class="btn btn-secondary" data-eact="pause" type="button" disabled>Pause</button>
+          <button class="btn btn-danger" data-eact="stop" type="button" disabled>Stop</button>
+          <button class="btn btn-ghost" data-eact="folder" type="button">Open data folder</button>
+        </div>
+        <div class="help" style="margin-top:10px">Uses the Automatic load settings above (charger BLE, configuration, rated current command, interval, PF, efficiency, limits, cut-off, trip). I_target = min(charger rated current, vehicle limit, load hardware maximum); no command ever exceeds it. Ramp-up, bulk, then ramp-down from 99 % (or taper from 95 %), then the session ends. A raised offer is followed within 5 s; an offer below 6 A pauses the EV until it is offered again. Pause and Stop ramp to 0 A over 2 s; Power OFF and any fault switch the module off at once. The load module has one current set-point: it cannot draw on L1 only; a single-phase OBC is simulated with the R phase.</div>
+        <div class="msg" data-e="msg"></div>
+      </div>
+      <div>
+        <div class="meters">
+          <div class="meter"><div class="overline">Battery</div><div class="v" data-e="soc">&mdash;</div><div class="s" data-e="phase"></div></div>
+          <div class="meter"><div class="overline">Commanded</div><div class="v" data-e="cmd">&mdash;</div><div class="s" data-e="target"></div></div>
+          <div class="meter"><div class="overline">Measured</div><div class="v" data-e="meas">&mdash;</div><div class="s" data-e="meas_ph"></div></div>
+          <div class="meter"><div class="overline">Power</div><div class="v" data-e="kw">&mdash;</div><div class="s" data-e="kwh"></div></div>
+        </div>
+        <div class="facts">
+          <div><div class="k">Limiting factor</div><div class="v" data-e="limiting">&mdash;</div></div>
+          <div><div class="k">Charger offer</div><div class="v" data-e="offer">&mdash;</div></div>
+          <div><div class="k">Charger state (10AC67)</div><div class="v" data-e="cstate">&mdash;</div></div>
+          <div><div class="k">Elapsed (real)</div><div class="v" data-e="elapsed">&mdash;</div></div>
+          <div><div class="k">Simulated time</div><div class="v" data-e="simt">&mdash;</div></div>
+          <div><div class="k">Remaining (sim / real)</div><div class="v" data-e="remain">&mdash;</div></div>
+          <div><div class="k">Time factor · SOC source</div><div class="v" data-e="factor">&mdash;</div></div>
+          <div><div class="k">Load hardware max (AC)</div><div class="v" data-e="hw">&mdash;</div></div>
+        </div>
+        <svg data-e="plot" viewBox="0 0 600 220" style="width:100%;height:220px;margin-top:14px;background:#fff;border-radius:8px" role="img" aria-label="Current against SOC"></svg>
+        <div class="help" style="margin-top:4px"><span style="color:var(--color-teal);font-weight:600">━ commanded</span> &nbsp; <span style="color:var(--color-info);font-weight:600">━ measured</span> &nbsp; (A per phase against SOC %)</div>
+        <div class="help" data-e="status" style="margin-top:10px"></div>
+        <div data-e="verdict" style="margin-top:10px"></div>
+        <div class="help" data-e="events" style="margin-top:8px"></div>
+        <div class="help" data-e="csv" style="margin-top:6px;word-break:break-all"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ── AC charger test ────────────────────────────────────────────── -->
+  <section class="card" id="test" aria-label="AC charger test">
+    <div class="card-head"><div class="card-title">AC charger test sequence (load mode)</div><span class="badge neutral" data-t="badge">Idle</span></div>
+    <div class="grid2">
+      <div>
+        <div class="form3">
+          <label class="field"><span>Cut-off voltage min (V)</span><input type="number" step="0.1" data-k="v_min"></label>
+          <label class="field"><span>max (V)</span><input type="number" step="0.1" data-k="v_max"></label>
+          <label class="field"><span>step (V, 0 = hold)</span><input type="number" step="0.1" data-k="v_step"></label>
+          <label class="field"><span>Sink current min (A)</span><input type="number" step="0.1" data-k="i_min"></label>
+          <label class="field"><span>max (A)</span><input type="number" step="0.1" data-k="i_max"></label>
+          <label class="field"><span>step (A, 0 = hold)</span><input type="number" step="0.1" data-k="i_step"></label>
+          <label class="field"><span>Values</span><select data-k="pattern"><option value="step">In steps (min → max)</option><option value="random">Random in the range</option></select></label>
+          <label class="field"><span>Random points per loop</span><input type="number" min="1" data-k="random_points"></label>
+          <label class="field"><span>Loops</span><input type="number" min="1" data-k="loops"></label>
+          <label class="field"><span>Hold each point (s)</span><input type="number" min="1" step="1" data-k="dwell_s"></label>
+          <label class="field"><span>Log every (s)</span><input type="number" min="0.2" step="0.1" data-k="sample_s"></label>
+        </div>
+        <div class="row" style="margin-top:14px">
+          <button class="btn btn-primary" data-tact="start" type="button">Start test</button>
+          <button class="btn btn-danger" data-tact="stop" type="button" disabled>Stop test</button>
+          <button class="btn btn-ghost" data-tact="folder" type="button">Open data folder</button>
+        </div>
+        <div class="help" style="margin-top:10px">A DC source feeds the module's DC side; the module turns it into AC on the bus that feeds the charger's AC input (keep the grid connected). Each point sets the cut-off voltage (a little below the DC source's voltage) and the sink current. The module must be OFF to start; it is switched OFF at the end, on Stop or on any alarm.</div>
+        <div class="msg" data-t="msg"></div>
+      </div>
+      <div>
+        <div class="facts" style="margin-top:0">
+          <div><div class="k">Loop</div><div class="v" data-t="loop">&mdash;</div></div>
+          <div><div class="k">Point</div><div class="v" data-t="point">&mdash;</div></div>
+          <div><div class="k">Set now</div><div class="v" data-t="set">&mdash;</div></div>
+          <div><div class="k">Elapsed</div><div class="v" data-t="elapsed">&mdash;</div></div>
+          <div><div class="k">Samples logged</div><div class="v" data-t="samples">&mdash;</div></div>
+          <div><div class="k">Progress</div><div class="v" data-t="pct">&mdash;</div></div>
+        </div>
+        <div class="progress"><i data-t="bar"></i></div>
+        <div class="help" data-t="status"></div>
+        <div class="help" data-t="csv" style="word-break:break-all"></div>
+        <table class="ttable"><thead><tr><th>Time</th><th>Loop</th><th>Pt</th><th>Set V</th><th>Set A</th><th>Meas V</th><th>Meas A</th><th>Power</th><th>Info</th></tr></thead>
+          <tbody data-t="rows"></tbody></table>
+      </div>
+    </div>
+  </section>
+
+  <!-- ── data & logs ────────────────────────────────────────────────── -->
+  <section class="card" id="rec" aria-label="Data and logs">
+    <div class="card-head"><div class="card-title">Data &amp; logs</div><span class="badge neutral" data-r="badge">Not recording</span></div>
+    <div class="grid2">
+      <div>
+        <div class="row">
+          <label class="field" style="flex:1"><span>Log folder (bus logs; tests/ and data/ go inside it). Empty = Load_Sim\logs</span>
+            <input type="text" data-r="dir" style="width:100%" placeholder="e.g. D:\Load_Logs"></label>
+        </div>
+        <div class="row" style="margin-top:10px">
+          <button class="btn btn-secondary" data-ract="dir" type="button">Apply folder</button>
+          <button class="btn btn-ghost" data-ract="open" type="button">Open log folder</button>
+        </div>
+        <div class="help" data-r="dirnow" style="margin-top:8px;word-break:break-all"></div>
+      </div>
+      <div>
+        <div class="row">
+          <label class="field"><span>Record every (s)</span><input type="number" min="0.1" step="0.1" data-r="iv" style="width:110px"></label>
+          <button class="btn btn-primary" data-ract="start" type="button">Start recording</button>
+          <button class="btn btn-danger" data-ract="stop" type="button" disabled>Stop recording</button>
+          <button class="btn btn-ghost" data-ract="data" type="button">Open data folder</button>
+        </div>
+        <div class="help" style="margin-top:8px">Saves every live value (the module, the AC test point and the automatic load) to CSV. No test needed.</div>
+        <div class="help" data-r="status" style="margin-top:6px;word-break:break-all"></div>
+      </div>
+    </div>
+    <div class="msg" data-r="msg"></div>
+  </section>
+
+  <!-- ── the bus log ────────────────────────────────────────────────── -->
+  <section class="card" id="log" aria-label="Load_Sim log">
+    <div class="card-head"><div class="card-title">Load_Sim log</div>
+      <div class="log-tools">
+        <label class="switch" title="Show the keep-alive reads too (10 a second)"><input type="checkbox" data-l="polls"><span class="track"></span>Polling</label>
+        <label class="switch" title="The USB-CAN Analyzer's raw serial bytes, before decoding (usbcan only)"><input type="checkbox" data-l="raw"><span class="track"></span>Raw serial</label>
+        <label class="switch"><input type="checkbox" data-l="follow" checked><span class="track"></span>Follow</label>
+        <button class="btn btn-ghost btn-sm" data-l="clear" type="button">Clear</button>
+      </div>
+    </div>
+    <div class="console" data-l="box" role="log" aria-live="off"></div>
+  </section>
+</main>
+
+<script>
+(() => {
+const $ = (s, r = document) => r.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const ready = new Promise(res => {
+  if (window.pywebview && window.pywebview.api) res();
+  else window.addEventListener('pywebviewready', () => res());
+});
+const api = () => window.pywebview.api;
+const MAX_ROWS = 500;
+const fmt = (x, d, u) => (typeof x === 'number' && isFinite(x)) ? x.toFixed(d) + (u ? ' ' + u : '') : '—';
+const kw = x => (typeof x === 'number' && isFinite(x)) ? (x / 1000).toFixed(2) + ' kW' : '—';
+const dur = s => !s ? '—' : s >= 3600 ? `${Math.floor(s / 3600)} h ${Math.round(s % 3600 / 60)} min` : `${Math.round(s / 60)} min`;
+const say = (el, r) => { el.className = r.message ? 'msg ' + (r.ok ? 'ok' : 'err') : 'msg'; el.textContent = r.message || ''; };
+const UNITS = { dc_v: [1, 'V'], dc_a: [2, 'A'], port_v: [1, 'V'], i_limit: [3, 'A'], limit_set: [2, 'A'], sys_limit_sent: [2, 'A'],
+                cutoff_v: [1, 'V'], ac_hz: [2, 'Hz'], temp_c: [1, '°C'] };
+let ST = null;      // the last state from Python
+
+/* ── the module ────────────────────────────────────────────────────── */
+const bus = { busy: false, q: k => $('#bus').querySelector(`[data-el="${k}"]`), act: k => $('#bus').querySelector(`[data-act="${k}"]`) };
+
+async function busCall(fn, args, msgId) {
+  bus.busy = true; paintBus();
+  try { say(bus.q(msgId), await api()[fn](...args)); } catch (e) { say(bus.q(msgId), { ok: false, message: String(e) }); }
+  bus.busy = false; paintBus();
+}
+
+function buildBus(saved) {
+  const b = saved.bus;
+  bus.q('iface').value = b.interface; bus.q('chan').value = b.channel; bus.q('addr').value = b.addr;
+  bus.q('opt-sys').checked = b.sys_current !== false;
+  bus.q('opt-auto').checked = b.auto_switch !== false;
+  const opts = () => busCall('smr_options', [bus.q('opt-sys').checked, bus.q('opt-auto').checked], 'msg-ctl');
+  bus.q('opt-sys').addEventListener('change', opts);
+  bus.q('opt-auto').addEventListener('change', opts);
+  bus.act('connect').addEventListener('click', () => busCall('connect', [bus.q('iface').value, bus.q('chan').value, bus.q('addr').value], 'msg-link'));
+  bus.act('disconnect').addEventListener('click', () => busCall('disconnect', [], 'msg-link'));
+  bus.act('blink').addEventListener('click', () => busCall('blink', [], 'msg-link'));
+  bus.act('apply').addEventListener('click', () => busCall('apply', [bus.q('volts').value, bus.q('amps').value], 'msg-ctl'));
+  bus.act('on').addEventListener('click', () => busCall('power', [true], 'msg-ctl'));
+  bus.act('off').addEventListener('click', () => busCall('power', [false], 'msg-ctl'));
+}
+
+function paintBus() {
+  const s = ST && ST.bus; if (!s) return;
+  const c = s.connected, on = s.commanded_on, v = s.values || {}, own = s.owner;
+  const badge = bus.q('badge');
+  badge.className = 'badge ' + (!c ? 'neutral' : s.no_ack ? 'critical' : !s.answering ? 'warning' : on ? 'teal' : 'healthy');
+  badge.innerHTML = '<i class="dot"></i> ' + (!c ? 'Not connected'
+    : s.no_ack ? 'No ACK on the bus: check socket/channel, H/L, 120 ohm, power' + (s.bus_state ? ' (' + esc(s.bus_state) + ')' : '')
+    : !s.answering ? 'No reply from module ' + esc(s.addr) : (on ? 'Running' : 'Connected · off') + (own ? ' · ' + own : ''));
+  bus.q('counts').textContent = c ? `${s.interface} ch ${s.channel} · TX ${s.tx} · RX ${s.rx}` : '';
+  bus.q('seen').textContent = !c ? 'The module needs its own CAN channel, terminated with 120 ohm at both ends.'
+    : s.seen_addrs.length ? 'Modules answering on this bus: ' + s.seen_addrs.join(', ') : 'Waiting for a module to answer…';
+  for (const k of ['iface', 'chan', 'addr']) bus.q(k).disabled = c || bus.busy;
+  bus.act('connect').disabled = c || bus.busy;
+  bus.act('disconnect').disabled = !c || bus.busy;
+  bus.act('blink').disabled = !c || bus.busy;
+  bus.q('owned').style.display = own ? 'block' : 'none';
+  bus.q('owned').textContent = own ? `Driven by ${own}. Stop it to control the module by hand; Power OFF still works and stops it.` : '';
+  bus.act('apply').disabled = !c || bus.busy || !!own;
+  bus.act('on').disabled = !c || bus.busy || on || !!own || !s.answering || !s.commanded_mode;
+  bus.act('off').disabled = !c || bus.busy;
+  const lim = s.limits || {};
+  bus.q('amps').max = lim.max_a; bus.q('volts').max = lim.max_v;
+  for (const [k, [d, u]] of Object.entries(UNITS)) {
+    const el = $('#bus').querySelector(`[data-v="${k}"]`);
+    if (el) el.textContent = c ? fmt(v[k], d, u) : '—';
+  }
+  $('#bus [data-v="dc_w"]').textContent = c ? kw(v.dc_w) : '—';
+  $('#bus [data-v="ac_w"]').textContent = c ? kw(v.ac_w) : '—';
+  bus.q('ac-v').textContent = c && v.ac_ab_v !== undefined ? [v.ac_ab_v, v.ac_bc_v, v.ac_ca_v].map(x => fmt(x, 0)).join(' / ') + ' V' : '—';
+  bus.q('range').textContent = c && v.max_v !== undefined ? `${fmt(v.min_v, 0)}–${fmt(v.max_v, 0)} V · ${fmt(v.max_a, 0)} A · ${kw(v.rated_w)}` : '—';
+  bus.q('fw').textContent = c && v.dc_sw ? `${v.dc_sw} / ${v.pfc_sw || '—'}` : '—';
+  bus.q('auto-sw').textContent = c && v.auto_switch_set ? (v.auto_switch_set === 'A2' ? 'ON (A2)' : '0x' + v.auto_switch_set) : '—';
+  bus.q('onoff').textContent = c && v.onoff_set ? v.onoff_set : '—';
+  const sp = s.setpoints || {};
+  bus.q('sp-v').textContent = sp.cutoff !== undefined ? `cut-off ${sp.cutoff} V` : '';
+  bus.q('sp-a').textContent = sp.current !== undefined ? `limit ${sp.current} A` : '';
+  const mode = bus.q('mode');
+  mode.className = 'badge ' + (s.mode_reported ? 'info' : 'neutral');
+  mode.textContent = s.mode_reported || '—';
+  const flags = s.flags || [];
+  bus.q('flags').innerHTML = !c ? '' : flags.length
+    ? flags.map(f => `<span class="badge ${f.sev === 'critical' ? 'critical' : f.sev === 'warning' ? 'warning' : 'neutral'}"><i class="dot"></i> ${esc(f.label)}</span>`).join('')
+    : '<span class="none">No alarms</span>';
+  bus.q('err').textContent = c ? (s.error || '') : '';
+  const h = $('#hdr-total');
+  h.className = 'badge ' + (c && on ? 'teal' : 'neutral');
+  h.innerHTML = `<i class="dot"></i> Load ${c && typeof v.dc_w === 'number' ? (Math.abs(v.dc_w) / 1000).toFixed(2) : '0.00'} kW`;
+}
+
+/* ── automatic load ────────────────────────────────────────────────── */
+const AUTO_KEYS = ['interval_ms', 'power_factor', 'efficiency_pct', 'aux_power_w', 'current_limit_a', 'cutoff_v', 'trip_pct'];
+const PHASES = { single: 'Single-phase', three: 'Three-phase' };
+const auto = { busy: false, q: k => $('#auto').querySelector(`[data-a="${k}"]`), f: k => $('#auto').querySelector(`[data-f="${k}"]`),
+               act: k => $('#auto').querySelector(`[data-aact="${k}"]`), o: k => $('#auto').querySelector(`[data-o="${k}"]`) };
+const phases = () => { const r = document.querySelector('input[name="phases"]:checked'); return r ? r.value : ''; };
+
+async function autoCall(fn, args) {
+  auto.busy = true; paintAuto();
+  try { say(auto.q('msg'), await api()[fn](...args)); } catch (e) { say(auto.q('msg'), { ok: false, message: String(e) }); }
+  auto.busy = false; paintAuto();
+}
+
+function buildAuto(cfg) {
+  const a = cfg.saved.auto, lim = cfg.auto_limits;
+  for (const k of AUTO_KEYS) {
+    const el = auto.f(k);
+    el.value = a[k]; el.min = lim[k][0]; el.max = lim[k][1];
+  }
+  auto.q('device').value = a.ble_address || '';
+  auto.act('scan').addEventListener('click', async () => {
+    auto.busy = true; auto.act('scan').textContent = 'Scanning…'; paintAuto();
+    try {
+      const r = await api().ble_scan();
+      $('#ble-devices').innerHTML = (r.devices || []).map(d =>
+        `<option value="${esc((d.name || '(no name)') + '  ·  ' + d.address + '  ·  ' + d.rssi + ' dBm')}"></option>`).join('');
+      say(auto.q('msg'), r);
+    } catch (e) { say(auto.q('msg'), { ok: false, message: String(e) }); }
+    auto.busy = false; auto.act('scan').textContent = 'Scan'; paintAuto();
+  });
+  auto.act('ble').addEventListener('click', () => {
+    const b = ST && ST.ble;
+    if (b && b.state === 'connected') autoCall('ble_disconnect', []);
+    else autoCall('ble_connect', [auto.q('device').value]);
+  });
+  auto.q('rated_cmd').innerHTML = Object.entries(cfg.rated_commands || {})
+    .map(([k, label]) => `<option value="${esc(k)}">${esc(label)}</option>`).join('');
+  auto.q('rated_cmd').value = a.rated_cmd || '10AC86';
+  if (auto.q('rated_cmd').selectedIndex < 0) auto.q('rated_cmd').selectedIndex = 0;  // a saved choice no longer offered
+  auto.act('start').addEventListener('click', () => {
+    const o = { phases: phases(), rated_cmd: auto.q('rated_cmd').value };
+    for (const k of AUTO_KEYS) o[k] = auto.f(k).value;
+    autoCall('auto_start', [o]);
+  });
+  auto.act('stop').addEventListener('click', () => autoCall('auto_stop', []));
+  if (cfg.ble_error) say(auto.q('msg'), { ok: false, message: cfg.ble_error });
+  buildHold('auto', auto.q('msg'));
+}
+
+const ASTATE = { starting: ['info', 'Starting'], running: ['teal', 'Running'], can_lost: ['warning', 'CAN lost · held'], stopped: ['neutral', 'Stopped'], aborted: ['critical', 'Stopped by a fault'] };
+
+function paintAuto() {
+  if (!ST) return;
+  const b = ST.ble || {}, a = ST.auto, act = !!(a && a.active), evAct = !!(ST.ev && ST.ev.active);
+  const testAct = !!(ST.test && ST.test.active) || evAct;
+  const bleOn = b.state === 'connected';
+  auto.q('ble').textContent = !b.available ? (b.error || 'BLE unavailable')
+    : bleOn ? `Charger connected: ${b.address}` : b.state === 'connecting' ? 'Connecting…' : (b.detail || 'Charger not connected');
+  auto.q('ble').style.color = bleOn ? 'var(--color-healthy)' : b.state === 'connecting' ? 'var(--color-warning)' : 'var(--color-secondary)';
+  auto.act('ble').textContent = bleOn ? 'Disconnect BLE' : 'Connect BLE';
+  auto.act('scan').disabled = auto.busy || !b.available || bleOn;
+  auto.act('ble').disabled = auto.busy || !b.available || act || evAct;
+  auto.q('device').disabled = bleOn || auto.busy;
+  for (const k of AUTO_KEYS) auto.f(k).disabled = act || evAct;
+  document.querySelectorAll('input[name="phases"]').forEach(x => x.disabled = act || evAct);
+  auto.act('start').disabled = act || auto.busy || testAct;
+  auto.act('stop').disabled = !act || auto.busy;
+  const [cls, txt] = a ? (ASTATE[a.state] || ['neutral', a.state]) : ['neutral', 'Idle'];
+  auto.q('badge').className = 'badge ' + cls; auto.q('badge').textContent = txt;
+  const last = (a && a.last) || {}, cfg = (a && a.cfg) || {};
+  const ph = a ? cfg.phases : phases();
+  auto.o('config').textContent = ph ? PHASES[ph] : 'Not selected';
+  const volts = last.volts || [];
+  auto.o('rated').textContent = fmt(last.rated_a, 2, 'A');
+  auto.o('v_r').textContent = fmt(volts[0], 2, 'V');
+  auto.o('v_y').textContent = ph === 'single' ? 'n/a' : fmt(volts[1], 2, 'V');
+  auto.o('v_b').textContent = ph === 'single' ? 'n/a' : fmt(volts[2], 2, 'V');
+  auto.o('imb').textContent = ph === 'single' ? 'n/a' : fmt(last.imbalance_pct, 2, '%');
+  const amps = last.ac_currents || [];
+  auto.o('ac_i').textContent = !amps.length ? '—' : amps.map(x => fmt(x, 2)).join(' / ') + ' A';
+  auto.o('ac_i').className = 'v' + (typeof last.ac_max_a === 'number' && last.ac_max_a > last.rated_a ? ' lim' : '');
+  if (last.rated_cmd && typeof last.rated_a === 'number') auto.o('rated').textContent = `${fmt(last.rated_a, 2, 'A')} (${last.rated_cmd})`;
+  auto.q('rated_cmd').disabled = act || evAct;
+  auto.o('dc_v').textContent = fmt(last.dc_v, 1, 'V');
+  auto.o('ac_p').textContent = kw(last.ac_power_w);
+  auto.o('dc_p').textContent = kw(last.dc_power_w);
+  auto.o('dc_i').textContent = fmt(last.dc_current_a, 3, 'A');
+  auto.o('setp').textContent = last.setpoint_a === undefined ? '—'
+    : `${fmt(last.setpoint_a, 3, 'A')} (${fmt(last.confirmed_a, 3, 'A')})` + (last.limited ? ' · LIMITED' : '');
+  auto.o('setp').className = 'v' + (last.limited ? ' lim' : '');
+  auto.o('meas').textContent = fmt(typeof last.measured_a === 'number' ? Math.abs(last.measured_a) : null, 2, 'A');
+  auto.o('cycle').textContent = last.cycle_ms === undefined ? '—' : `${last.cycle_ms} ms / ${last.period_ms == null ? '—' : last.period_ms + ' ms'}`;
+  auto.o('cycle').className = 'v' + (last.cycle_ms > (cfg.interval_ms || 1e9) ? ' lim' : '');
+  auto.o('count').textContent = a ? `${a.cycles} · ${a.overruns} · ${a.ble_retries || 0}` : '—';
+  auto.q('status').textContent = !a ? '' : (a.message || (act ? 'Running.' : '')) + (a.outcome ? ' ' + a.outcome : '');
+  auto.q('status').style.color = a && a.state === 'aborted' ? 'var(--color-critical)' : 'var(--color-secondary)';
+  paintHold('auto', a);
+}
+
+/* ── EV simulator ──────────────────────────────────────────────────── */
+const EV_NUM = ['start_soc', 'rampup_time_s', 'rampup_end_soc', 'rampdown_start_soc', 'taper_start_soc', 'taper_end_fraction',
+                'efficiency', 'accuracy_pct', 'accuracy_min_a', 'rampup_margin_s'];
+const EV_SEL = ['time_factor', 'soc_source', 'rampup_mode'];
+const EV_SW = ['taper', 'read_state', 'follow_state'];
+const EV_SHEET = { rampup_time_s: 'Rampup_Time_s', rampup_end_soc: 'Rampup_End_SOC', rampdown_start_soc: 'Rampdown_Start_SOC',
+                   taper_start_soc: 'Taper_Start_SOC', taper_end_fraction: 'Taper_End_Fraction', efficiency: 'Charge_Efficiency' };
+const ev = { busy: false, cat: null, q: k => $('#ev').querySelector(`[data-e="${k}"]`), g: k => $('#ev').querySelector(`[data-g="${k}"]`),
+             act: k => $('#ev').querySelector(`[data-eact="${k}"]`) };
+const hms = s => (typeof s !== 'number') ? '—' : s >= 3600 ? `${Math.floor(s / 3600)} h ${String(Math.floor(s % 3600 / 60)).padStart(2, '0')} min`
+  : s >= 60 ? `${Math.floor(s / 60)} min ${String(Math.round(s % 60)).padStart(2, '0')} s` : `${s.toFixed(0)} s`;
+
+async function evCall(fn, args) {
+  ev.busy = true; paintEv();
+  let r;
+  try { r = await api()[fn](...args); say(ev.q('msg'), r); } catch (e) { r = { ok: false, message: String(e) }; say(ev.q('msg'), r); }
+  ev.busy = false; paintEv();
+  return r;
+}
+
+function evVehicle() { return ev.cat && (ev.cat.vehicles || []).find(v => v.vehicle_id === ev.q('vehicle').value); }
+
+function fillVehicles(keep) {
+  const term = ev.q('search').value.trim().toLowerCase();
+  const list = ((ev.cat && ev.cat.vehicles) || []).filter(v => !term
+    || (v.display_name + ' ' + v.vehicle_id + ' ' + v.data_quality).toLowerCase().includes(term));
+  const want = keep || ev.q('vehicle').value;
+  ev.q('vehicle').innerHTML = list.map(v => `<option value="${esc(v.vehicle_id)}" title="${esc(v.vehicle_id)}">${esc(v.display_name)}</option>`).join('');
+  if (list.some(v => v.vehicle_id === want)) ev.q('vehicle').value = want;
+  showVehicle();
+}
+
+function showVehicle() {
+  const v = evVehicle(), ph = phases();
+  ev.q('v_batt').textContent = v ? `${v.battery_kwh_usable} kWh` + (v.battery_kwh_gross && v.battery_kwh_gross !== v.battery_kwh_usable ? ` (gross ${v.battery_kwh_gross})` : '') : '—';
+  ev.q('v_obc').textContent = v ? `${v.obc_kw} kW · ${v.obc_phases}-phase · ${v.obc_option || '—'}` : '—';
+  ev.q('v_max').textContent = !v ? '—' : !ph ? `${v.max_a_per_phase} A (3-ph charger) / ${v.max_a_on_1ph_charger} A (1-ph)`
+    : `${ph === 'three' ? v.max_a_per_phase : v.max_a_on_1ph_charger} A per phase on a ${ph === 'three' ? '3' : '1'}-phase charger`;
+  ev.q('v_est').textContent = v ? `${v.est_full_charge_h} h` : '—';
+  ev.q('v_dq').textContent = v ? (v.data_quality || '—') : '—';
+  ev.q('v_notes').textContent = v ? [v.notes, v.computed && v.computed.length ? 'computed here: ' + v.computed.join(', ') : '', 'ID ' + v.vehicle_id].filter(Boolean).join(' · ') : '';
+  ev.q('charger').textContent = 'Charger configuration (from Automatic load above): ' + (ph ? PHASES[ph] : 'not selected')
+    + (v && ph ? ` · EV draws on ${v.obc_phases === 3 && ph === 'three' ? '3 phases' : '1 phase (R)'}` : '');
+}
+
+async function loadCatalogue(msg) {
+  ev.cat = await api().ev_catalogue();
+  const c = ev.cat;
+  ev.q('catmsg').textContent = c.error ? c.error : `${c.vehicles.length} vehicle(s) from ${c.path}` + (c.warnings.length ? ' · ' + c.warnings.join(' ') : '');
+  ev.q('catmsg').style.color = c.error ? 'var(--color-critical)' : c.warnings.length ? 'var(--color-warning)' : 'var(--color-secondary)';
+  for (const [k, name] of Object.entries(EV_SHEET)) if (c.settings && c.settings[name] !== undefined) ev.g(k).value = c.settings[name];
+  fillVehicles();
+  if (msg) say(ev.q('msg'), msg);
+}
+
+async function buildEv(saved) {
+  const s = saved.ev || {};
+  ev.q('xlsx').value = s.xlsx_path || '';
+  for (const k of ['start_soc', 'accuracy_pct', 'accuracy_min_a', 'rampup_margin_s']) if (s[k] !== undefined) ev.g(k).value = s[k];
+  for (const k of EV_SEL) if (s[k] !== undefined) ev.g(k).value = String(s[k]);
+  ev.g('taper').checked = !!s.taper; ev.g('read_state').checked = s.read_state !== false; ev.g('follow_state').checked = s.follow_state !== false;
+  await loadCatalogue();
+  fillVehicles(s.vehicle_id);
+  ev.q('search').addEventListener('input', () => fillVehicles());
+  ev.q('vehicle').addEventListener('change', showVehicle);
+  document.querySelectorAll('input[name="phases"]').forEach(x => x.addEventListener('change', showVehicle));
+  ev.act('reload').addEventListener('click', async () => { const r = await evCall('ev_reload', [ev.q('xlsx').value]); await loadCatalogue(r); });
+  ev.act('detect').addEventListener('click', async () => {
+    const r = await evCall('ev_detect', []);
+    if (r && r.ok && r.phases) { const radio = document.querySelector(`input[name="phases"][value="${r.phases}"]`); if (radio) radio.checked = true; showVehicle(); paintAuto(); }
+  });
+  ev.act('start').addEventListener('click', () => {
+    const o = { phases: phases(), rated_cmd: auto.q('rated_cmd').value, vehicle_id: ev.q('vehicle').value };
+    for (const k of AUTO_KEYS) o[k] = auto.f(k).value;
+    for (const k of EV_NUM) o[k] = ev.g(k).value;
+    for (const k of EV_SEL) o[k] = ev.g(k).value;
+    for (const k of EV_SW) o[k] = ev.g(k).checked;
+    evCall('ev_start', [o]);
+  });
+  ev.act('pause').addEventListener('click', () => {
+    const e = ST && ST.ev && ST.ev.ev;
+    evCall(e && e.paused ? 'ev_resume' : 'ev_pause', []);
+  });
+  ev.act('stop').addEventListener('click', () => evCall('ev_stop', []));
+  ev.act('folder').addEventListener('click', () => api().open_test_folder());
+  buildHold('ev', ev.q('msg'));
+}
+
+const ESTATE = { starting: ['info', 'Starting'], running: ['teal', 'Running'], can_lost: ['warning', 'CAN lost · held'], complete: ['healthy', 'Session complete'],
+                 stopped: ['neutral', 'Stopped'], aborted: ['critical', 'Stopped by a fault'] };
+
+function plotEv(e) {
+  const svg = ev.q('plot'), W = 600, H = 220, L = 40, R = 10, T = 10, B = 26;
+  const pts = (e && e.points) || [];
+  const ymax = Math.max(1, ...(pts.map(p => Math.max(p[1], p[2]))), e && e.vehicle_a ? e.vehicle_a : 1) * 1.1;
+  const x = s => L + (W - L - R) * s / 100, y = a => H - B - (H - T - B) * a / ymax;
+  let g = '';
+  for (let s = 0; s <= 100; s += 20) g += `<line x1="${x(s)}" x2="${x(s)}" y1="${T}" y2="${H - B}" stroke="#E5E7EB"/><text x="${x(s)}" y="${H - 8}" font-size="10" text-anchor="middle" fill="#999">${s} %</text>`;
+  const step = ymax > 40 ? 10 : ymax > 15 ? 5 : 2;
+  for (let a = 0; a <= ymax; a += step) g += `<line x1="${L}" x2="${W - R}" y1="${y(a)}" y2="${y(a)}" stroke="#F3F4F6"/><text x="${L - 6}" y="${y(a) + 3}" font-size="10" text-anchor="end" fill="#999">${a}</text>`;
+  const line = (i, color) => pts.length ? `<polyline fill="none" stroke="${color}" stroke-width="2" points="${pts.map(p => x(p[0]).toFixed(1) + ',' + y(p[i]).toFixed(1)).join(' ')}"/>` : '';
+  svg.innerHTML = g + line(2, '#2563EB') + line(1, '#00BFA6');
+}
+
+function verdictHtml(r) {
+  if (!r) return '';
+  const cls = { PASS: 'healthy', FAIL: 'critical', INCOMPLETE: 'warning', 'N/A': 'neutral', INFO: 'info' };
+  const b = v => `<span class="badge ${cls[v] || 'neutral'}">${esc(v)}</span>`;
+  const c = r.checks, a = c.accuracy, u = c.rampup, en = c.energy;
+  let h = `<div style="display:flex;gap:8px;align-items:center;margin-bottom:6px"><b style="font-size:13px">Verdict</b> ${b(r.overall)}</div><div class="help">`;
+  h += `${b(a.verdict)} Bulk accuracy: ` + (a.samples ? `max ${a.max_dev_a} A, mean ${a.mean_dev_a} A (${a.samples} samples; ${esc(a.tolerance)})` : esc(a.worst)) + '<br>';
+  h += `${b(u.verdict)} Ramp-up to 95 %: ` + (u.actual_s != null ? `${u.actual_s} s (expected ${u.expected_s} s, limit ${u.limit_s} s)` : esc(u.why || '')) + '<br>';
+  h += `${b(en.verdict)} Energy: ${en.delivered_kwh} kWh delivered, ${en.expected_kwh} kWh expected for a full charge (${en.diff_pct} %)`;
+  if (c.duration) h += `<br>${b('INFO')} Duration: ${c.duration.actual_h} h vs Est_Full_Charge_h ${c.duration.est_h} h`;
+  return h + '</div>';
+}
+
+function paintEv() {
+  if (!ST) return;
+  const snap = ST.ev, e = snap && snap.ev, act = !!(snap && snap.active);
+  const other = !!((ST.auto && ST.auto.active) || (ST.test && ST.test.active));
+  const [cls, txt] = snap ? (ESTATE[snap.state] || ['neutral', snap.state]) : ['neutral', 'Idle'];
+  const held = !!(snap && snap.state === 'can_lost');
+  paintHold('ev', snap);
+  ev.q('badge').className = 'badge ' + (act && e && (e.paused || e.charger_paused) ? 'warning' : cls);
+  ev.q('badge').textContent = held ? txt : act && e && e.paused ? 'Paused' : act && e && e.charger_paused ? 'Paused by charger' : txt;
+  ev.act('start').disabled = act || ev.busy || other || !ev.cat || !!ev.cat.error;
+  ev.act('pause').disabled = !act || ev.busy;
+  ev.act('pause').textContent = act && e && e.paused ? 'Resume' : 'Pause';
+  ev.act('stop').disabled = !act || ev.busy;
+  ev.act('reload').disabled = act || ev.busy;
+  ev.act('detect').disabled = act || ev.busy || other;
+  for (const k of [...EV_NUM, ...EV_SEL]) ev.g(k).disabled = act;
+  for (const k of EV_SW) ev.g(k).disabled = act;
+  ev.q('vehicle').disabled = act; ev.q('search').disabled = act; ev.q('xlsx').disabled = act;
+  if (act) document.querySelectorAll('input[name="phases"]').forEach(x => x.disabled = true);
+  if (!e) { plotEv(null); return; }
+  const nameOf = { 'ramp-up': 'Ramp-up', bulk: 'Bulk', taper: 'Taper', 'ramp-down': 'Ramp-down', complete: 'Complete' };
+  ev.q('soc').textContent = fmt(e.soc, 2, '%');
+  ev.q('phase').textContent = (nameOf[e.phase] || e.phase) + ' · ' + e.display_name;
+  ev.q('cmd').textContent = fmt(e.cmd_a, 2, 'A');
+  ev.q('target').textContent = typeof e.i_target_a === 'number' ? `I_target ${fmt(e.i_target_a, 2, 'A')}` : '';
+  ev.q('meas').textContent = e.meas_a.length ? fmt(Math.max(...e.meas_a), 2, 'A') : '—';
+  ev.q('meas_ph').textContent = e.meas_a.length ? e.meas_a.map((m, i) => 'RYB'[i] + ' ' + fmt(m, 2)).join(' · ') : '';
+  ev.q('kw').textContent = fmt(e.kw, 2, 'kW');
+  ev.q('kwh').textContent = `${fmt(e.kwh, 3, 'kWh')} delivered`;
+  ev.q('limiting').textContent = e.limiting || '—';
+  ev.q('offer').textContent = fmt(e.offer_a, 2, 'A') + (e.charger_paused ? ' · paused' : '');
+  ev.q('cstate').textContent = e.charger_state == null ? '—' : `${e.charger_state} · ${e.charger_state_text}`;
+  ev.q('elapsed').textContent = hms(e.elapsed_real_s);
+  ev.q('simt').textContent = hms(e.elapsed_sim_s);
+  ev.q('remain').textContent = e.remaining_sim_s == null ? '—' : `${hms(e.remaining_sim_s)} / ${hms(e.remaining_real_s)}`;
+  ev.q('factor').textContent = `${e.time_factor}× · ${e.soc_source}`;
+  ev.q('hw').textContent = fmt(e.hw_max_a, 1, 'A');
+  ev.q('status').textContent = (snap.message || (act ? 'Running.' : '')) + (snap.outcome ? ' ' + snap.outcome : '')
+    + (snap.ble_retries ? ` · BLE retries ${snap.ble_retries}` : '');
+  ev.q('status').style.color = snap.state === 'aborted' ? 'var(--color-critical)' : 'var(--color-secondary)';
+  ev.q('verdict').innerHTML = verdictHtml(e.verdict);
+  ev.q('events').innerHTML = (e.events || []).map(x => `${esc(x.time)} · ${esc(x.text)}`).join('<br>');
+  ev.q('csv').textContent = e.csv ? 'Data: ' + e.csv + (e.pdf ? '  ·  PDF: ' + e.pdf : e.summary ? '  ·  summary: ' + e.summary : '')
+    + (e.pdf_error ? '  ·  ' + e.pdf_error : '') : '';
+  plotEv(e);
+}
+
+/* ── AC charger test ───────────────────────────────────────────────── */
+const T_KEYS = ['v_min', 'v_max', 'v_step', 'i_min', 'i_max', 'i_step', 'pattern', 'random_points', 'loops', 'dwell_s', 'sample_s'];
+const tst = { busy: false, q: k => $('#test').querySelector(`[data-t="${k}"]`), f: k => $('#test').querySelector(`[data-k="${k}"]`),
+              act: k => $('#test').querySelector(`[data-tact="${k}"]`) };
+
+function buildTest(saved) {
+  for (const k of T_KEYS) if (saved.test_ac[k] !== undefined) tst.f(k).value = saved.test_ac[k];
+  const run = async (fn, args) => {
+    tst.busy = true;
+    try { say(tst.q('msg'), await api()[fn](...args)); } catch (e) { say(tst.q('msg'), { ok: false, message: String(e) }); }
+    tst.busy = false;
+  };
+  tst.act('start').addEventListener('click', () => { const o = {}; for (const k of T_KEYS) o[k] = tst.f(k).value; run('test_start', [o]); });
+  tst.act('stop').addEventListener('click', () => run('test_stop', []));
+  tst.act('folder').addEventListener('click', () => api().open_test_folder());
+  tst.f('pattern').addEventListener('change', patternFields);
+  patternFields();
+  buildHold('test', tst.q('msg'));
+}
+
+function patternFields() {
+  const rnd = tst.f('pattern').value === 'random';
+  for (const k of ['v_step', 'i_step']) tst.f(k).closest('label').style.opacity = rnd ? .45 : 1;
+  tst.f('random_points').closest('label').style.opacity = rnd ? 1 : .45;
+}
+
+const TSTATE = { starting: ['info', 'Starting'], running: ['teal', 'Running'], can_lost: ['warning', 'CAN lost · held'], done: ['healthy', 'Finished'],
+                 stopped: ['neutral', 'Stopped'], aborted: ['critical', 'Aborted'] };
+
+function paintTest() {
+  if (!ST) return;
+  const t = ST.test, act = !!(t && t.active), autoAct = !!(ST.auto && ST.auto.active) || !!(ST.ev && ST.ev.active);
+  const [cls, txt] = t ? (TSTATE[t.state] || ['neutral', t.state]) : ['neutral', 'Idle'];
+  tst.q('badge').className = 'badge ' + cls; tst.q('badge').textContent = txt;
+  tst.act('start').disabled = act || tst.busy || autoAct;
+  tst.act('stop').disabled = !act || tst.busy;
+  for (const k of T_KEYS) tst.f(k).disabled = act;
+  paintHold('test', t);
+  if (!t) return;
+  tst.q('loop').textContent = `${t.loop || 0} / ${t.loops}`;
+  tst.q('point').textContent = `${t.point || 0} / ${t.points}`;
+  tst.q('set').textContent = t.set_v == null ? '—' : `${fmt(t.set_v, 1, 'V')} · ${fmt(t.set_a, 1, 'A')}`;
+  tst.q('elapsed').textContent = t.elapsed_s >= 60 ? dur(t.elapsed_s) : `${t.elapsed_s} s`;
+  tst.q('samples').textContent = t.samples;
+  tst.q('pct').textContent = t.progress + ' %';
+  tst.q('bar').style.width = t.progress + '%';
+  tst.q('status').textContent = t.message || '';
+  tst.q('csv').textContent = t.csv ? 'Data: ' + t.csv + (t.pdf ? '  ·  PDF: ' + t.pdf : '') + (t.pdf_error ? '  ·  ' + t.pdf_error : '') : '';
+  tst.q('rows').innerHTML = (t.recent || []).map(r => `<tr><td>${esc(r.t)}</td><td>${r.loop}</td><td>${r.point}</td>`
+    + `<td>${fmt(r.set_v, 1)}</td><td>${fmt(r.set_a, 1)}</td><td>${fmt(r.meas_v, 1)}</td><td>${fmt(r.meas_a, 2)}</td>`
+    + `<td>${kw(r.power_w)}</td><td>${esc(r.extra || '')}</td></tr>`).join('');
+}
+
+/* ── CAN lost mid-run: the run holds, then resumes (can_hold.py) ───── */
+const HOLD_WHAT = { test: 'The AC test', auto: 'The automatic load', ev: 'The EV simulator' };
+
+function buildHold(kind, msgEl) {
+  const box = document.createElement('div');
+  box.className = 'canhold'; box.hidden = true; box.dataset.hold = kind;
+  box.innerHTML = '<div data-h="text"></div><div class="row">'
+    + '<button class="btn btn-primary btn-sm" data-h="resume" type="button">Resume now</button>'
+    + '<button class="btn btn-secondary btn-sm" data-h="restart" type="button">Start again</button>'
+    + '<button class="btn btn-danger btn-sm" data-h="end" type="button">End</button></div>';
+  msgEl.parentNode.insertBefore(box, msgEl);
+  const call = async fn => {
+    box.querySelectorAll('button').forEach(b => b.disabled = true);
+    try { say(msgEl, await api()[fn](kind)); } catch (e) { say(msgEl, { ok: false, message: String(e) }); }
+  };
+  box.querySelector('[data-h="resume"]').addEventListener('click', () => call('run_resume'));
+  box.querySelector('[data-h="restart"]').addEventListener('click', () => call('run_restart'));
+  box.querySelector('[data-h="restart"]').title = 'End this run (its CSV and PDF are kept) and start it again from the beginning with the same settings';
+  box.querySelector('[data-h="resume"]').title = 'Carry on from where it stopped, without waiting';
+  box.querySelector('[data-h="end"]').title = 'End the run now; its CSV and PDF are written';
+  box.querySelector('[data-h="end"]').addEventListener('click', () => call('run_end'));
+}
+
+function paintHold(kind, snap) {
+  const box = document.querySelector(`.canhold[data-hold="${kind}"]`);
+  if (!box) return;
+  const h = snap && snap.state === 'can_lost' && snap.can_hold;
+  box.hidden = !h;
+  if (!h) return;
+  const wait = h.waiting_for ? `Waiting: ${esc(h.waiting_for)}.` : 'The module is answering again.';
+  box.querySelector('[data-h="text"]').innerHTML =
+    `<b>CAN lost at ${esc(h.since)}</b> (${hms(h.held_s)} ago) · ${esc(h.reason)}<br>`
+    + `${HOLD_WHAT[kind]} is <b>held, not ended</b>: module OFF, no data logged meanwhile. ${wait} `
+    + `It resumes by itself once the module answers for ${h.stable_s} s. Reconnect the adapter or cable `
+    + `(or Disconnect / Connect at the top), then wait, or choose:`;
+  const ready = h.holding && !h.waiting_for;
+  box.querySelector('[data-h="resume"]').disabled = !ready;
+  box.querySelector('[data-h="restart"]').disabled = !ready;
+  box.querySelector('[data-h="end"]').disabled = false;
+}
+
+/* ── data & logs ───────────────────────────────────────────────────── */
+const rec = { busy: false, q: k => $('#rec').querySelector(`[data-r="${k}"]`), act: k => $('#rec').querySelector(`[data-ract="${k}"]`) };
+
+function buildRec(saved) {
+  rec.q('dir').value = (saved.paths && saved.paths.log_dir) || '';
+  rec.q('iv').value = (saved.recorder && saved.recorder.interval_s) || 1;
+  const run = async (fn, args) => { rec.busy = true; try { say(rec.q('msg'), await api()[fn](...args)); } catch (e) { say(rec.q('msg'), { ok: false, message: String(e) }); } rec.busy = false; };
+  rec.act('dir').addEventListener('click', () => run('set_log_folder', [rec.q('dir').value]));
+  rec.act('open').addEventListener('click', () => api().open_log_folder());
+  rec.act('start').addEventListener('click', () => run('rec_start', [rec.q('iv').value]));
+  rec.act('stop').addEventListener('click', () => run('rec_stop', []));
+  rec.act('data').addEventListener('click', () => api().open_data_folder());
+}
+
+function paintRec() {
+  if (!ST) return;
+  const r = ST.recorder, logs = ST.logs, on = !!(r && r.active), testActive = !!(ST.test && ST.test.active);
+  rec.q('badge').className = 'badge ' + (on ? (r.low_disk ? 'critical' : 'teal') : 'neutral');
+  rec.q('badge').textContent = on ? (r.low_disk ? 'Recording PAUSED: disk low' : `Recording · every ${r.interval_s} s`) : 'Not recording';
+  rec.act('start').disabled = on || rec.busy;
+  rec.act('stop').disabled = !on || rec.busy;
+  rec.q('iv').disabled = on;
+  rec.q('dir').disabled = on || testActive;
+  rec.act('dir').disabled = on || testActive || rec.busy;
+  rec.q('status').textContent = !r || !r.file ? '' :
+    `${on ? 'Writing' : 'Last file'}: ${r.file} · ${r.rows} rows${r.parts > 1 ? ` in ${r.parts} parts` : ''}`
+    + `${r.skipped ? ` · ${r.skipped} skipped (disk low)` : ''} · ${r.elapsed_s >= 60 ? dur(r.elapsed_s) : r.elapsed_s + ' s'}`
+    + (r.error ? ' · ' + r.error : '') + (r.pdf ? ' · PDF: ' + r.pdf : '') + (r.pdf_error ? ' · ' + r.pdf_error : '');
+  if (logs) {
+    rec.q('dirnow').textContent = 'Now writing to: ' + logs.dir + (logs.paused_low_disk ? ' · LOG WRITING PAUSED (disk low)' : '')
+      + (logs.error ? ' · saved folder unusable, using the default: ' + logs.error : '');
+    $('#hdr-logs').textContent = 'Logs: ' + logs.dir;
+  }
+}
+
+/* ── the bus log (decoded frames, or the USB-CAN Analyzer's raw bytes) ── */
+const log = { since: 0, rawSince: 0, q: k => $('#log').querySelector(`[data-l="${k}"]`) };
+
+function appendLog(rows) {
+  if (!rows || !rows.length) return;
+  const box = log.q('box'), frag = document.createDocumentFragment();
+  for (const r of rows) {
+    const d = document.createElement('div');
+    if (r.dir === 'SYS' || r.dir === 'ERR') {
+      d.className = 'lg sys' + (r.dir === 'ERR' ? ' err' : '');
+      d.innerHTML = `<span class="t">${esc(r.t)}</span><span class="txt">${esc(r.text)}</span>`;
+    } else {
+      d.className = 'lg' + (r.poll ? ' poll' : '') + (/REFUSED/.test(r.text) ? ' err' : '');
+      d.innerHTML = `<span class="t">${esc(r.t)}</span><span class="${r.dir}">${r.dir}</span><span class="id">${esc(r.id)}</span>`
+        + `<span class="dat">${esc(r.data)}</span><span class="txt" title="${esc(r.text)}">${esc(r.text)}</span>`;
+    }
+    frag.appendChild(d);
+  }
+  box.appendChild(frag);
+  while (box.children.length > MAX_ROWS) box.removeChild(box.firstChild);
+  if (log.q('follow').checked) box.scrollTop = box.scrollHeight;
+}
+
+async function pollRaw() {
+  if (!log.q('raw').checked) return;
+  try {
+    const r = await api().raw_log(log.rawSince || 0);
+    const box = log.q('box');
+    if (!r.ok) {
+      if (!box.dataset.rawmsg) { box.innerHTML = `<div class="lg sys err"><span class="t"></span><span class="txt">${esc(r.message)}</span></div>`; box.dataset.rawmsg = '1'; }
+      return;
+    }
+    if (box.dataset.rawmsg) { box.innerHTML = ''; delete box.dataset.rawmsg; }
+    const frag = document.createDocumentFragment();
+    for (const x of r.rows) {
+      const d = document.createElement('div');
+      d.className = 'lg sys';
+      d.innerHTML = `<span class="t">${esc(x.t)}</span><span class="txt"><span class="${x.dir}">${esc(x.dir)}</span>  ${esc(x.hex)}${x.note ? '  (' + esc(x.note) + ')' : ''}</span>`;
+      frag.appendChild(d);
+      log.rawSince = x.seq;
+    }
+    box.appendChild(frag);
+    while (box.children.length > MAX_ROWS) box.removeChild(box.firstChild);
+    if (r.rows.length && log.q('follow').checked) box.scrollTop = box.scrollHeight;
+    const s = r.stats;
+    bus.q('counts').textContent = `${r.port} raw · TX ${s.tx_frames} fr / ${s.tx_bytes} B · RX ${s.rx_frames} fr / ${s.rx_bytes} B · dropped ${s.dropped_bytes} B`;
+  } catch (e) {}
+}
+
+function buildLog() {
+  log.q('clear').addEventListener('click', async () => { await api().clear_log(); log.q('box').innerHTML = ''; });
+  log.q('polls').addEventListener('change', () => { log.q('box').innerHTML = ''; log.since = 0; });
+  log.q('raw').addEventListener('change', () => { log.q('box').innerHTML = ''; log.rawSince = 0; log.since = 0; });
+}
+
+/* ── polling ───────────────────────────────────────────────────────── */
+async function poll() {
+  try {
+    ST = await api().state(log.since, log.q('polls').checked);
+    const rows = ST.bus.log;
+    if (!log.q('raw').checked) appendLog(rows);
+    if (rows && rows.length) log.since = rows[rows.length - 1].seq;
+    paintBus(); paintAuto(); paintEv(); paintTest(); paintRec();
+    await pollRaw();
+  } catch (e) {}
+  setTimeout(poll, 500);
+}
+
+(async () => {
+  await ready;
+  const cfg = await api().settings();
+  if (!cfg.can_ok) $('#no-can').style.display = 'block';
+  $('#hdr-logs').textContent = 'Logs: ' + (cfg.log_dir || '');
+  $('#hdr-open-logs').addEventListener('click', () => api().open_log_folder());
+  document.querySelectorAll('input[name="phases"]').forEach(x => x.addEventListener('change', paintAuto));
+  buildBus(cfg.saved);
+  buildAuto(cfg);
+  try { await buildEv(cfg.saved); } catch (e) { say($('#ev [data-e="msg"]'), { ok: false, message: 'EV simulator: ' + e }); }
+  buildTest(cfg.saved);
+  buildRec(cfg.saved);
+  buildLog();
+  poll();
+})();
+})();
+</script>
+</body>
+</html>

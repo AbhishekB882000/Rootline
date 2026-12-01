@@ -1,0 +1,11 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+logs/
+profiles.json
+settings_config.json
+automation_config.json
+power_restore.json
+*.tmp
+RMS_Packet.xlsx

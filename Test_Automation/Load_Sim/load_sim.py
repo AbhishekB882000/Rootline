@@ -1,0 +1,807 @@
+"""Load_Sim -- the load-test jig: one Infy BEG1K075G bidirectional 22 kW module (the "SMR")
+on CAN bus 1, in load (grid-inverter) mode.
+
+    py load_sim.py
+
+What it does:
+  * manual control: load mode, cut-off and sink current, Power ON / OFF, Identify;
+  * AC charger test: step / random (V, I) sequences with a CSV data log;
+  * automatic load: connects to the charger over BLE (the Bluetooth ATE's protocol), reads
+    its rated current every interval (default 500 ms) and sets the module's DC current to
+    the equivalent of that AC load (auto_load.py);
+  * free recording of every live value, bus logs, and a choice of log folder.
+
+One pywebview window, no web server and no port. The page (ui/index.html) calls the
+Python methods of `Bridge` directly through js_api.
+
+Safety:
+  * The module is only switched on by the operator's "Power ON", the AC test, or the
+    automatic load -- each after load mode and its set-points.
+  * While the AC test or the automatic load owns the module, manual Apply / ON are refused;
+    Power OFF always works and also ends them.
+  * Disconnect and closing the window send module OFF. If the app dies, the module switches
+    itself off after 10 s without a frame.
+  * Only load (grid-inverter) mode is ever sent; rectifier mode is refused (smr_can).
+  * Set-points are checked against the limits the module reports about itself.
+"""
+from __future__ import annotations
+
+import json
+import sys
+import threading
+from pathlib import Path
+from typing import Any, Dict, Optional, Tuple
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import smr_can as SMR  # noqa: E402
+import logfile  # noqa: E402
+import test_sequencer as TS  # noqa: E402
+import recorder as REC  # noqa: E402
+import auto_load as AL  # noqa: E402
+import ble_link  # noqa: E402
+import ev_data  # noqa: E402
+import ev_profile as EVP  # noqa: E402
+import ev_sim  # noqa: E402
+import can_hold  # noqa: E402
+
+APP_TITLE = "Load_Sim  -  Exicom"
+BUS_NAME = "load_sim"
+#: Fallback limits until the module has reported its own (registers 11 30..33).
+#: BEG1K075G: 1000 V DC port, 22 kW; the how-to guide releases the limit at 90 A.
+DEFAULT_MAX_V = 1000.0
+DEFAULT_MAX_A = 90.0
+SETTINGS_FILE = HERE / "load_sim_settings.json"
+DEFAULTS: Dict[str, Dict[str, Any]] = {
+    # sys_current: also send 10 02 (system discharge current) with every current set;
+    # auto_switch: send 11 26 = A2 after load mode. Both from the NPI grid-on script.
+    "bus": {"interface": "ixxat", "channel": "0", "addr": "00", "sys_current": True, "auto_switch": True},
+    "test_ac": dict(TS.DEFAULTS),
+    "paths": {"log_dir": ""},            # "" = Load_Sim/logs
+    "recorder": {"interval_s": 1.0},
+    "auto": {"interval_ms": AL.INTERVAL_MS[2], "power_factor": AL.POWER_FACTOR[2],
+             "efficiency_pct": AL.EFFICIENCY_PCT[2], "aux_power_w": AL.AUX_POWER_W[2],
+             "current_limit_a": AL.CURRENT_LIMIT_A[2], "cutoff_v": AL.CUTOFF_V[2], "trip_pct": AL.TRIP_PCT[2],
+             "rated_cmd": ble_link.DEFAULT_RATED,
+             "ble_address": ""},
+    # EV Simulator. Profile values left out here come from EV_Sim.xlsx (sheet Settings).
+    "ev": {"xlsx_path": "", "vehicle_id": "", "start_soc": 0.0, "time_factor": 1, "rampup_mode": "time",
+           "taper": False, "soc_source": "measured", "read_state": True, "follow_state": True,
+           "accuracy_pct": 5.0, "accuracy_min_a": 0.5, "rampup_margin_s": 5.0},
+}
+#: EV form fields that override the spreadsheet's Settings for one run -> (Settings name, kind)
+EV_SHEET_FIELDS = {"rampup_time_s": "Rampup_Time_s", "rampup_end_soc": "Rampup_End_SOC",
+                   "rampdown_start_soc": "Rampdown_Start_SOC", "taper_start_soc": "Taper_Start_SOC",
+                   "taper_end_fraction": "Taper_End_Fraction", "efficiency": "Charge_Efficiency"}
+
+
+def load_settings() -> Dict[str, Dict[str, Any]]:
+    data = json.loads(json.dumps(DEFAULTS))
+    try:
+        saved = json.loads(SETTINGS_FILE.read_text(encoding="utf-8-sig"))
+        for sect, dflt in DEFAULTS.items():
+            if isinstance(saved.get(sect), dict):
+                data[sect].update({k: saved[sect][k] for k in dflt if k in saved[sect]})
+    except Exception:
+        pass
+    return data
+
+
+def save_settings(section: str, **vals: Any) -> None:
+    data = load_settings()
+    data[section].update({k: v for k, v in vals.items() if k in DEFAULTS[section]})
+    tmp = SETTINGS_FILE.with_suffix(".tmp")
+    tmp.write_text(json.dumps(data, indent=2), encoding="utf-8")
+    tmp.replace(SETTINGS_FILE)
+
+
+def _chan(ch: str) -> Any:
+    ch = str(ch).strip()
+    return int(ch) if ch.isdigit() else ch
+
+
+class LoadSim:
+    """The module on CAN bus 1, the AC test, the automatic load and the recorder, plus the
+    checks between the operator and the hardware."""
+
+    def __init__(self, ble_factory: Any = None, ev_xlsx: Optional[str] = None) -> None:
+        self._lock = threading.RLock()
+        self.bus = SMR.SMRBus(BUS_NAME)
+        saved = load_settings()
+        self.bus.sys_current = bool(saved["bus"].get("sys_current", True))
+        self.bus.auto_switch = bool(saved["bus"].get("auto_switch", True))
+        self.test: Any = None                      # the current / last TestRun
+        self.recorder: Any = None                  # the current / last DataRecorder
+        self.auto: Any = None                      # the current / last AutoLoad
+        self.ble_status = {"state": "disconnected", "detail": ""}
+        self.ble: Any = None
+        self.ble_error = ble_link.IMPORT_ERROR
+        if not self.ble_error:
+            try:
+                self.ble = (ble_factory or ble_link.BleLink)(on_state=self._ble_state)
+            except Exception as exc:
+                self.ble_error = f"BLE unavailable: {exc}"
+        self.log_dir_error = logfile.set_folder(saved["paths"].get("log_dir", ""))
+        if self.log_dir_error:                     # saved folder gone (unplugged drive...): use the default
+            logfile.set_folder("")
+        self.ev: Any = None                        # the current / last EvSimLoad
+        self._last_raw: Dict[str, Dict[str, Any]] = {}   # what each kind was last started with (Start again)
+        # A saved path that no longer exists falls back to EV_Sim.xlsx next to this script.
+        saved_xlsx = str(saved["ev"].get("xlsx_path") or "")
+        self.ev_catalogue = ev_data.load(ev_xlsx or (saved_xlsx if saved_xlsx and Path(saved_xlsx).is_file() else None))
+
+    # -- link ---------------------------------------------------------------
+    def connect(self, interface: str, channel: str, addr: str) -> Tuple[bool, str]:
+        interface, channel = (interface or "ixxat").strip(), str(channel).strip()
+        try:
+            a = int(str(addr or "0").strip(), 16)
+        except ValueError:
+            return False, "Module address must be hex, 00 to 3E."
+        if not 0 <= a <= 0x3E:
+            return False, "Module address must be 00 to 3E (3F is broadcast)."
+        with self._lock:
+            try:
+                self.bus.open(interface, _chan(channel), a)
+            except Exception as exc:
+                return False, (f"Could not open {interface} channel {channel}: {exc}. "
+                               f"Is the adapter plugged in and not held by another program?")
+        save_settings("bus", interface=interface, channel=channel, addr=f"{a:02X}")
+        return True, (f"Open on {interface} channel {channel} (125 kbit/s). "
+                      f"Polling module {a:02X}; it should answer within a second.")
+
+    def disconnect(self) -> Tuple[bool, str]:
+        """Ends a running test / load, but NOT one that is waiting for CAN: Disconnect and
+        Connect is one way to get CAN back, and the run then resumes."""
+        self._end_owners(keep_held=True)
+        held = self._owner()
+        if not self.bus.connected:
+            return True, "Not connected."
+        self.bus.close()
+        return True, ("Module OFF sent and channel closed."
+                      + (f" {self._Owner()} is still waiting for CAN: Connect again to resume it, or End it."
+                         if held else ""))
+
+    def _end_owners(self, hard: bool = False, keep_held: bool = False) -> None:
+        """Stop the AC test / automatic load / EV simulator (each switches the module OFF
+        itself). The EV simulator ramps to 0 A first unless `hard` (Power OFF). With
+        `keep_held`, a run waiting for CAN (state can_lost) is left waiting."""
+        for owner in (self.test, self.auto, self.ev):
+            if owner is None or not owner.active or (keep_held and owner.state == "can_lost"):
+                continue
+            if owner is self.ev:
+                owner.stop(soft=not hard)
+            else:
+                owner.stop()
+
+    # -- CAN lost mid-run: Resume now / Start again / End (can_hold.py) ---------
+    def _run_of(self, kind: str) -> Any:
+        return {"test": self.test, "auto": self.auto, "ev": self.ev}.get(kind)
+
+    def run_resume(self, kind: str) -> Tuple[bool, str]:
+        run = self._run_of(kind)
+        if run is None or run.state != "can_lost":
+            return False, "It is not waiting for CAN."
+        return run.can.request_resume(self.bus)
+
+    def run_restart(self, kind: str) -> Tuple[bool, str]:
+        """End the held run (its CSV / PDF are written) and start a new one with the same
+        settings, from the beginning."""
+        run, raw = self._run_of(kind), self._last_raw.get(kind)
+        if run is None or run.state != "can_lost":
+            return False, "It is not waiting for CAN."
+        if raw is None:
+            return False, "The settings of this run are not known; End it and start it again by hand."
+        ok, why = can_hold.ready(self.bus)
+        if not ok:
+            return False, f"Cannot start again yet: {why}."
+        if kind == "ev":
+            run.stop(soft=False)
+        else:
+            run.stop()
+        start = {"test": self.test_start, "auto": self.auto_start, "ev": self.ev_start}[kind]
+        ok, msg = start(dict(raw))
+        return ok, ("Started again from the beginning (the previous run's CSV / PDF are kept). " + msg if ok
+                    else f"The held run was ended, but starting again failed: {msg}")
+
+    def run_end(self, kind: str) -> Tuple[bool, str]:
+        stop = {"test": self.test_stop, "auto": self.auto_stop, "ev": self.ev_stop}.get(kind)
+        if stop is None:
+            return False, "Unknown run."
+        return stop()
+
+    # -- manual control -----------------------------------------------------
+    def _owner(self) -> str:
+        if self.test is not None and self.test.active:
+            return "the AC test"
+        if self.auto is not None and self.auto.active:
+            return "the automatic load"
+        if self.ev is not None and self.ev.active:
+            return "the EV simulator"
+        return ""
+
+    def _Owner(self) -> str:
+        """_owner() for the start of a sentence ("The AC test ...")."""
+        owner = self._owner()
+        return owner[:1].upper() + owner[1:]
+
+    def limits(self) -> Tuple[float, float, float]:
+        v = self.bus.values
+        return (float(v.get("min_v") or 0.0), float(v.get("max_v") or DEFAULT_MAX_V),
+                float(v.get("max_a") or DEFAULT_MAX_A))
+
+    def apply(self, volts: float, amps: float) -> Tuple[bool, str]:
+        """Load mode set-points (does not switch on): `amps` = DC current it sinks,
+        `volts` = cut-off (it stops sinking if the DC port falls below this)."""
+        b = self.bus
+        if not b.connected:
+            return False, "Connect first."
+        owner = self._owner()
+        if owner:
+            return False, f"{self._Owner()} is driving the module. Stop it to control the module by hand."
+        _min_v, max_v, max_a = self.limits()
+        if not (0 < volts <= max_v):
+            return False, f"Cut-off voltage must be above 0 and at most {max_v:g} V."
+        if not (0 <= amps <= max_a):
+            return False, f"Sink current must be 0 to {max_a:g} A."
+        b.set_mode(SMR.MODE_INVERTER)
+        b.set_cutoff(volts)
+        b.set_current(amps)
+        live = "Applied live." if b.commanded_on else "Press Power ON to start."
+        return True, f"Sink up to {amps:g} A, stop below {volts:g} V. {live}"
+
+    def set_options(self, sys_current: bool, auto_switch: bool) -> Tuple[bool, str]:
+        """The two NPI-script commands. They take effect at the next Apply / test point /
+        automatic-load start (the next mode and current set)."""
+        b = self.bus
+        b.sys_current, b.auto_switch = bool(sys_current), bool(auto_switch)
+        save_settings("bus", sys_current=b.sys_current, auto_switch=b.auto_switch)
+        on_off = lambda x: "ON" if x else "OFF"                       # noqa: E731
+        return True, (f"10 02 system current {on_off(b.sys_current)}, "
+                      f"11 26 auto switching {on_off(b.auto_switch)}. Used from the next Apply / start.")
+
+    def power(self, on: bool) -> Tuple[bool, str]:
+        b = self.bus
+        if not b.connected:
+            return False, "Connect first."
+        owner = self._owner()
+        if owner:
+            if not on:          # OFF is always allowed: it also ends the test / automatic load
+                self._end_owners(hard=True)
+                b.power(False)
+                return True, f"Module OFF sent; {owner} stopped."
+            return False, f"{self._Owner()} is driving the module; it switches it on itself."
+        if on and b.commanded_mode is None:
+            return False, "Apply the set-points first (power-on order: load mode, V/I, ON)."
+        if on and not b.values_at.get("dc_v"):
+            return False, "The module has not answered yet; check wiring, 120 ohm ends and address."
+        b.power(on)
+        return True, f"Module {'ON' if on else 'OFF'} sent."
+
+    def blink(self) -> Tuple[bool, str]:
+        b = self.bus
+        if not b.connected:
+            return False, "Connect first."
+        b.blink(True)
+        threading.Timer(5.0, lambda: b.connected and b.blink(False)).start()
+        return True, "Green LED blinking for 5 s -- that is the module on this bus."
+
+    # -- AC charger test ----------------------------------------------------
+    def test_start(self, raw: Dict[str, Any]) -> Tuple[bool, str]:
+        if self._owner():
+            return False, f"{self._Owner()} is running. Stop it first."
+        cfg = dict(TS.DEFAULTS)
+        try:
+            for k in ("v_min", "v_max", "v_step", "i_min", "i_max", "i_step", "dwell_s", "sample_s"):
+                if k in raw:
+                    cfg[k] = float(raw[k])
+            for k in ("random_points", "loops"):
+                if k in raw:
+                    cfg[k] = int(float(raw[k]))
+        except (TypeError, ValueError):
+            return False, "Every test field must be a number."
+        cfg["pattern"] = "random" if raw.get("pattern") == "random" else "step"
+        why = TS.check_shape(cfg)
+        if why:
+            return False, why
+        s = self.bus
+        if not s.connected or not s.snapshot()["answering"]:
+            return False, "The module is not connected and answering."
+        if s.commanded_on:
+            return False, "Switch the module OFF first: the AC test switches it on itself."
+        min_v, max_v, max_a = self.limits()
+        if cfg["v_max"] > max_v:
+            return False, f"Voltage max {cfg['v_max']:g} V is above the module's {max_v:g} V."
+        if cfg["v_min"] < min_v:
+            return False, f"Cut-off min {cfg['v_min']:g} V is below the module's {min_v:g} V."
+        if cfg["i_max"] > max_a:
+            return False, f"Current max {cfg['i_max']:g} A is more than the module can sink ({max_a:g} A)."
+        self.test = TS.TestRun(cfg, self)
+        self.test.start()
+        self._last_raw["test"] = dict(raw)
+        save_settings("test_ac", **cfg)
+        pts = self.test.points_per_loop
+        return True, (f"AC test started: {cfg['pattern']}, {pts} point(s) x {cfg['loops']} loop(s), "
+                      f"{cfg['dwell_s']:g} s each. Data: {self.test.csv_path}")
+
+    def test_stop(self) -> Tuple[bool, str]:
+        if self.test is None or not self.test.active:
+            return True, "No test is running."
+        self.test.stop()
+        return True, "Test stopped, module switched off."
+
+    # -- charger BLE + automatic load ----------------------------------------
+    def _ble_state(self, state: str, detail: str) -> None:
+        self.ble_status = {"state": state if state in ("connected", "connecting") else "disconnected",
+                           "detail": detail}
+
+    def ble_scan(self) -> Dict[str, Any]:
+        if self.ble is None:
+            return {"ok": False, "devices": [], "message": self.ble_error}
+        try:
+            devices = self.ble.scan().result(ble_link.SCAN_TIMEOUT_S + 10)
+        except Exception as exc:
+            return {"ok": False, "devices": [], "message": f"BLE scan failed: {exc or type(exc).__name__}"}
+        return {"ok": True, "devices": [{"address": a, "name": n, "rssi": r} for a, n, r in devices],
+                "message": f"{len(devices)} BLE device(s) found." if devices else
+                "No BLE devices found. Check the charger is powered and Bluetooth is on."}
+
+    def ble_connect(self, text: str) -> Tuple[bool, str]:
+        if self.ble is None:
+            return False, self.ble_error
+        address = ble_link.parse_address(text)
+        if not address:
+            return False, "Scan and pick the charger, or type its BLE address (e.g. AC:D9:29:8E:5E:0B)."
+        try:
+            self.ble.connect(address).result(ble_link.ble_config.CONNECT_TIMEOUT_S + 15)
+        except Exception as exc:
+            return False, self.ble_status.get("detail") or f"BLE connection to {address} failed: {exc}"
+        save_settings("auto", ble_address=address)
+        return True, f"Charger connected over BLE ({address})."
+
+    def ble_disconnect(self) -> Tuple[bool, str]:
+        if self.ble is None:
+            return True, "BLE is not available."
+        if (self.auto is not None and self.auto.active) or (self.ev is not None and self.ev.active):
+            return False, f"Stop {self._owner()} first."
+        try:
+            self.ble.disconnect().result(15)
+        except Exception as exc:
+            return False, f"BLE disconnect did not complete: {exc}"
+        return True, "BLE disconnected."
+
+    @staticmethod
+    def _auto_settings(raw: Dict[str, Any], phases: Optional[str]) -> "AL.AutoSettings":
+        """The automatic-load fields (also used by the EV simulator). Raises ValueError."""
+        try:
+            numbers = {k: float(raw.get(k)) for k in ("interval_ms", "power_factor", "efficiency_pct",
+                                                      "aux_power_w", "current_limit_a", "cutoff_v", "trip_pct")}
+        except (TypeError, ValueError):
+            raise ValueError("Every automatic-load field must be a number.") from None
+        return AL.AutoSettings(
+            phases=phases,
+            interval_s=numbers["interval_ms"] / 1000,
+            power_factor=numbers["power_factor"],
+            efficiency=numbers["efficiency_pct"] / 100,
+            aux_power_w=numbers["aux_power_w"],
+            current_limit_a=numbers["current_limit_a"],
+            cutoff_v=numbers["cutoff_v"],
+            trip_pct=numbers["trip_pct"],
+            rated_cmd=ble_link.rated_choice(raw.get("rated_cmd")),
+        ).validate()
+
+    def _ready_to_drive(self, settings: "AL.AutoSettings", who: str) -> str:
+        """Why the module / charger is not ready for an automatic run ('' = ready)."""
+        s = self.bus
+        if not s.connected or not s.snapshot()["answering"]:
+            return "Connect the module first: it must be connected and answering on CAN."
+        if s.commanded_on:
+            return f"Switch the module OFF first: {who} switches it on itself."
+        if self.ble is None or not self.ble.connected:
+            return "Connect the charger over BLE first."
+        dc_v = s.values.get("dc_v")
+        if isinstance(dc_v, float) and settings.cutoff_v >= dc_v:
+            return (f"Cut-off {settings.cutoff_v:g} V must be below the DC voltage the module sees "
+                    f"({dc_v:g} V), or it sinks nothing.")
+        return ""
+
+    def auto_start(self, raw: Dict[str, Any]) -> Tuple[bool, str]:
+        if self._owner():
+            return False, f"{self._Owner()} is running. Stop it first."
+        try:
+            settings = self._auto_settings(raw, raw.get("phases") or None)
+        except ValueError as exc:
+            return False, str(exc)
+        why = self._ready_to_drive(settings, "the automatic load")
+        if why:
+            return False, why
+        try:
+            definitions = ble_link.load_definitions(rated=settings.rated_cmd)
+        except ble_link.BleError as exc:
+            return False, str(exc)
+        self.auto = AL.AutoLoad(self, settings, self.ble, definitions)
+        self.auto.start()
+        self._last_raw["auto"] = dict(raw)
+        save_settings("auto", interval_ms=round(settings.interval_s * 1000), power_factor=settings.power_factor,
+                      efficiency_pct=round(settings.efficiency * 100, 1), aux_power_w=settings.aux_power_w,
+                      current_limit_a=settings.current_limit_a, cutoff_v=settings.cutoff_v,
+                      trip_pct=settings.trip_pct, rated_cmd=settings.rated_cmd)
+        return True, (f"Automatic load started: {AL.PHASE_NAMES[settings.phases]}, rated current from "
+                      f"{settings.rated_cmd}, every "
+                      f"{settings.interval_s * 1000:g} ms. The module switches on after the first confirmed current.")
+
+    def auto_stop(self) -> Tuple[bool, str]:
+        if self.auto is None or not self.auto.active:
+            return True, "The automatic load is not running."
+        self.auto.stop()
+        return True, f"Automatic load stopped. {self.auto.outcome}"
+
+    # -- EV simulator ---------------------------------------------------------
+    def ev_reload(self, path: str = "") -> Tuple[bool, str]:
+        if self.ev is not None and self.ev.active:
+            return False, "Stop the EV simulator first."
+        path = str(path or "").strip().strip('"')
+        cat = ev_data.load(path or None)
+        self.ev_catalogue = cat
+        if cat.error:
+            return False, cat.error
+        save_settings("ev", xlsx_path=path)
+        return True, (f"{len(cat.vehicles)} vehicle(s) from {cat.path}."
+                      + (" " + " ".join(cat.warnings) if cat.warnings else ""))
+
+    def ev_detect_phases(self) -> Dict[str, Any]:
+        """The charger's phase configuration from 10AC56 (1 / 3)."""
+        if self.ble is None or not self.ble.connected:
+            return {"ok": False, "message": "Connect the charger over BLE first."}
+        if self._owner():
+            return {"ok": False, "message": f"{self._Owner()} is running; it uses the BLE link."}
+        try:
+            value = self.ble.read_int(ble_link.load_enum(ev_sim.PHASE_CONFIG_HEADER))
+        except ble_link.BleError as exc:
+            return {"ok": False, "message": f"Could not read the phase configuration: {exc}"}
+        if value not in (1, 3):
+            return {"ok": False, "message": f"10AC56 answered {value}, not 1 or 3: choose the configuration by hand."}
+        return {"ok": True, "phases": "three" if value == 3 else "single",
+                "message": f"The charger reports {value}-phase (10AC56). Check it matches the wiring."}
+
+    def ev_start(self, raw: Dict[str, Any]) -> Tuple[bool, str]:
+        if self._owner():
+            return False, f"{self._Owner()} is running. Stop it first."
+        cat = self.ev_catalogue
+        if cat.error:
+            return False, cat.error
+        vehicle = cat.get(str(raw.get("vehicle_id") or ""))
+        if vehicle is None:
+            return False, "Choose a vehicle."
+        charger = raw.get("phases")
+        if charger not in AL.PHASE_NAMES:
+            return False, "Select the charger configuration: single-phase or three-phase."
+        charger_phases = 3 if charger == AL.THREE_PHASE else 1
+        used = EVP.phases_used(vehicle.obc_phases, charger_phases)
+        sheet = cat.settings
+        try:
+            settings = self._auto_settings(raw, AL.THREE_PHASE if used == 3 else AL.SINGLE_PHASE)
+            num = lambda k, d: float(raw[k]) if raw.get(k) not in (None, "") else float(d)  # noqa: E731
+            profile = EVP.ProfileParams(
+                start_soc=num("start_soc", 0.0),
+                rampup_mode=str(raw.get("rampup_mode") or EVP.RAMPUP_TIME),
+                rampup_time_s=num("rampup_time_s", sheet["Rampup_Time_s"]),
+                rampup_end_soc=num("rampup_end_soc", sheet["Rampup_End_SOC"]),
+                rampdown_start_soc=num("rampdown_start_soc", sheet["Rampdown_Start_SOC"]),
+                taper=bool(raw.get("taper")),
+                taper_start_soc=num("taper_start_soc", sheet["Taper_Start_SOC"]),
+                taper_end_fraction=num("taper_end_fraction", sheet["Taper_End_Fraction"]))
+            ev = ev_sim.EvSettings(
+                vehicle_id=vehicle.vehicle_id, charger_phases=charger_phases,
+                time_factor=num("time_factor", 1), soc_source=str(raw.get("soc_source") or "measured"),
+                read_state=raw.get("read_state", True) is not False,
+                follow_state=raw.get("follow_state", True) is not False,
+                efficiency=num("efficiency", sheet["Charge_Efficiency"]), profile=profile,
+                tol=EVP.Tolerances(accuracy_pct=num("accuracy_pct", 5.0), accuracy_min_a=num("accuracy_min_a", 0.5),
+                                   rampup_margin_s=num("rampup_margin_s", 5.0))).validate()
+        except (TypeError, ValueError) as exc:
+            return False, str(exc) if str(exc) else "Every EV simulator field must be a number."
+        why = self._ready_to_drive(settings, "the EV simulator")
+        if why:
+            return False, why
+        try:
+            definitions = ble_link.load_definitions(rated=settings.rated_cmd)
+        except ble_link.BleError as exc:
+            return False, str(exc)
+        state_def, note = None, ""
+        if ev.read_state or ev.follow_state:
+            try:
+                state_def = ble_link.load_enum(ev_sim.STATE_HEADER)
+            except ble_link.BleError as exc:
+                note = f" Charger state not read: {exc}"
+                if ev.follow_state:
+                    return False, f"'Follow the charger state' needs {ev_sim.STATE_HEADER}: {exc}"
+        self.ev = ev_sim.EvSimLoad(self, settings, self.ble, definitions, vehicle, ev, state_def)
+        self.ev.start()
+        self._last_raw["ev"] = dict(raw)
+        p = ev.profile
+        save_settings("ev", vehicle_id=vehicle.vehicle_id, start_soc=p.start_soc, time_factor=ev.time_factor,
+                      rampup_mode=p.rampup_mode, taper=p.taper, soc_source=ev.soc_source,
+                      read_state=ev.read_state, follow_state=ev.follow_state, accuracy_pct=ev.tol.accuracy_pct,
+                      accuracy_min_a=ev.tol.accuracy_min_a, rampup_margin_s=ev.tol.rampup_margin_s)
+        return True, (f"EV simulator started: {vehicle.display_name} on a {AL.PHASE_NAMES[charger].lower()} charger "
+                      f"(EV draws on {used} phase{'s' if used == 3 else ''}), {ev.time_factor:g}x, from "
+                      f"{p.start_soc:g} % SOC. The module switches on after the first confirmed current." + note)
+
+    def ev_pause(self) -> Tuple[bool, str]:
+        if self.ev is None or not self.ev.active:
+            return True, "The EV simulator is not running."
+        return True, self.ev.pause()
+
+    def ev_resume(self) -> Tuple[bool, str]:
+        if self.ev is None or not self.ev.active:
+            return True, "The EV simulator is not running."
+        return True, self.ev.resume()
+
+    def ev_stop(self) -> Tuple[bool, str]:
+        if self.ev is None or not self.ev.active:
+            return True, "The EV simulator is not running."
+        self.ev.stop(soft=True)
+        return True, f"EV simulator stopped. {self.ev.outcome}"
+
+    # -- free data recording / log folder -------------------------------------
+    def rec_start(self, interval_s: Any) -> Tuple[bool, str]:
+        if self.recorder is not None and self.recorder.active:
+            return False, "Already recording."
+        try:
+            iv = float(interval_s)
+        except (TypeError, ValueError):
+            return False, "Interval must be a number of seconds."
+        if not 0.1 <= iv <= 3600:
+            return False, "Interval must be 0.1 s to 3600 s."
+        self.recorder = REC.DataRecorder(self, iv)
+        save_settings("recorder", interval_s=iv)
+        return True, f"Recording every {iv:g} s to {self.recorder.csv.path}"
+
+    def rec_stop(self) -> Tuple[bool, str]:
+        if self.recorder is None or not self.recorder.active:
+            return True, "Not recording."
+        self.recorder.stop()
+        return True, f"Recording stopped: {self.recorder.csv.total_rows} rows in {len(self.recorder.csv.paths)} file(s)."
+
+    def set_log_folder(self, path: str) -> Tuple[bool, str]:
+        if ((self.test is not None and self.test.active) or (self.recorder is not None and self.recorder.active)
+                or (self.ev is not None and self.ev.active)):
+            return False, "Stop the test / EV simulator / recording first: they are writing to the current folder."
+        why = logfile.set_folder(path)
+        if why:
+            return False, why
+        save_settings("paths", log_dir=str(path).strip())
+        self.log_dir_error = ""
+        return True, f"Logs now go to {logfile.folder()} (tests/ and data/ inside it)."
+
+    def _wait_reports(self, timeout_s: float = 60.0) -> None:
+        """Let a finished AC test / EV run write its PDF before the app exits (their threads
+        are daemons: they would be cut off mid-file)."""
+        for owner in (self.test, self.ev):
+            thread = getattr(owner, "_thread", None)
+            if thread is not None and thread.is_alive():
+                thread.join(timeout=timeout_s)
+
+    def stop_all(self) -> None:
+        for fn in (self._end_owners, self._wait_reports,
+                   lambda: self.recorder is not None and self.recorder.active and self.recorder.stop(),
+                   self.bus.close,
+                   lambda: self.ble is not None and self.ble.close()):
+            try:
+                fn()
+            except Exception:
+                pass
+
+    # -- state --------------------------------------------------------------
+    def snapshot(self, since: int, polls: bool) -> Dict[str, Any]:
+        s = self.bus.snapshot()
+        min_v, max_v, max_a = self.limits()
+        s["limits"] = {"min_v": min_v, "max_v": max_v, "max_a": max_a}
+        s["owner"] = self._owner()
+        s["log"] = self.bus.log_since(int(since or 0), bool(polls))
+        ble = dict(self.ble_status)
+        ble["available"] = self.ble is not None
+        ble["error"] = self.ble_error
+        ble["address"] = self.ble.address if self.ble is not None and self.ble.connected else ""
+        if self.ble is not None and not self.ble.connected and ble["state"] == "connected":
+            ble["state"] = "disconnected"
+        return {"bus": s, "ble": ble,
+                "auto": self.auto.snapshot() if self.auto is not None else None,
+                "ev": self.ev.snapshot() if self.ev is not None else None,
+                "test": self.test.snapshot() if self.test is not None else None,
+                "recorder": self.recorder.snapshot() if self.recorder is not None else {"active": False},
+                "logs": {"dir": logfile.folder(), "error": self.log_dir_error, **logfile.status()}}
+
+
+class Bridge:
+    """What the page's JavaScript calls (window.pywebview.api.*). Every call
+    answers {ok, message}; a Python error never reaches the page as a crash."""
+
+    def __init__(self, sim: LoadSim) -> None:
+        self._sim = sim
+
+    @staticmethod
+    def _wrap(fn, *args) -> Dict[str, Any]:
+        try:
+            ok, msg = fn(*args)
+            return {"ok": ok, "message": msg}
+        except Exception as exc:
+            return {"ok": False, "message": str(exc) if isinstance(exc, ValueError)
+                    else f"{type(exc).__name__}: {exc}"}
+
+    def settings(self):
+        return {"saved": load_settings(), "can_ok": SMR.can is not None, "log_dir": logfile.folder(),
+                "ble_error": self._sim.ble_error,
+                "auto_limits": {"interval_ms": AL.INTERVAL_MS, "power_factor": AL.POWER_FACTOR,
+                                "efficiency_pct": AL.EFFICIENCY_PCT, "aux_power_w": AL.AUX_POWER_W,
+                                "current_limit_a": AL.CURRENT_LIMIT_A, "cutoff_v": AL.CUTOFF_V,
+                                "trip_pct": AL.TRIP_PCT},
+                "rated_commands": ble_link.RATED_COMMANDS}
+
+    def raw_log(self, since=0):
+        """Raw serial bytes of the USB-CAN Analyzer, while connected on usbcan."""
+        bus = getattr(self._sim.bus, "bus", None)
+        if bus is None or not hasattr(bus, "raw_since"):
+            return {"ok": False, "rows": [], "stats": None,
+                    "message": "Raw serial bytes exist only on the usbcan interface, while connected."}
+        out = bus.raw_since(int(since or 0))
+        out["ok"] = True
+        return json.loads(json.dumps(out))
+
+    def state(self, since=0, polls=False):
+        return json.loads(json.dumps(self._sim.snapshot(since, polls), default=str))
+
+    # module
+    def connect(self, interface, channel, addr):
+        return self._wrap(self._sim.connect, str(interface), str(channel), str(addr))
+
+    def disconnect(self):
+        return self._wrap(self._sim.disconnect)
+
+    def apply(self, volts, amps):
+        try:
+            v, a = float(volts), float(amps)
+        except (TypeError, ValueError):
+            return {"ok": False, "message": "Voltage and current must be numbers."}
+        return self._wrap(self._sim.apply, v, a)
+
+    def power(self, on):
+        return self._wrap(self._sim.power, bool(on))
+
+    def smr_options(self, sys_current, auto_switch):
+        return self._wrap(self._sim.set_options, bool(sys_current), bool(auto_switch))
+
+    def blink(self):
+        return self._wrap(self._sim.blink)
+
+    def clear_log(self):
+        self._sim.bus.clear_log()
+        return {"ok": True, "message": ""}
+
+    # AC test
+    def test_start(self, cfg):
+        return self._wrap(self._sim.test_start, dict(cfg or {}))
+
+    def test_stop(self):
+        return self._wrap(self._sim.test_stop)
+
+    # charger BLE + automatic load
+    def ble_scan(self):
+        try:
+            return json.loads(json.dumps(self._sim.ble_scan()))
+        except Exception as exc:
+            return {"ok": False, "devices": [], "message": f"{type(exc).__name__}: {exc}"}
+
+    def ble_connect(self, text):
+        return self._wrap(self._sim.ble_connect, str(text or ""))
+
+    def ble_disconnect(self):
+        return self._wrap(self._sim.ble_disconnect)
+
+    def auto_start(self, cfg):
+        return self._wrap(self._sim.auto_start, dict(cfg or {}))
+
+    def auto_stop(self):
+        return self._wrap(self._sim.auto_stop)
+
+    # CAN lost mid-run (kind: test / auto / ev)
+    def run_resume(self, kind):
+        return self._wrap(self._sim.run_resume, str(kind))
+
+    def run_restart(self, kind):
+        return self._wrap(self._sim.run_restart, str(kind))
+
+    def run_end(self, kind):
+        return self._wrap(self._sim.run_end, str(kind))
+
+    # EV simulator
+    def ev_catalogue(self):
+        cat = self._sim.ev_catalogue.to_dict()
+        cat["defaults"] = {"time_factors": list(EVP.TIME_FACTORS), "rampup_modes": list(EVP.RAMPUP_MODES),
+                           "soc_sources": list(ev_sim.SOC_SOURCES)}
+        return json.loads(json.dumps(cat))
+
+    def ev_reload(self, path):
+        return self._wrap(self._sim.ev_reload, str(path or ""))
+
+    def ev_detect(self):
+        try:
+            return json.loads(json.dumps(self._sim.ev_detect_phases()))
+        except Exception as exc:
+            return {"ok": False, "message": f"{type(exc).__name__}: {exc}"}
+
+    def ev_start(self, cfg):
+        return self._wrap(self._sim.ev_start, dict(cfg or {}))
+
+    def ev_pause(self):
+        return self._wrap(self._sim.ev_pause)
+
+    def ev_resume(self):
+        return self._wrap(self._sim.ev_resume)
+
+    def ev_stop(self):
+        return self._wrap(self._sim.ev_stop)
+
+    # recording + folders
+    def rec_start(self, interval_s):
+        return self._wrap(self._sim.rec_start, interval_s)
+
+    def rec_stop(self):
+        return self._wrap(self._sim.rec_stop)
+
+    def set_log_folder(self, path):
+        return self._wrap(self._sim.set_log_folder, str(path or ""))
+
+    def open_log_folder(self):
+        return self._open(logfile.folder())
+
+    def open_test_folder(self):
+        return self._open(logfile.sub("tests"))
+
+    def open_data_folder(self):
+        return self._open(logfile.sub("data"))
+
+    @staticmethod
+    def _open(path):
+        import os
+        try:
+            os.startfile(str(path))
+            return {"ok": True, "message": str(path)}
+        except Exception as exc:
+            return {"ok": False, "message": f"{path} ({exc})"}
+
+
+_SINGLE_INSTANCE_MUTEX = None
+
+
+def _claim_single_instance() -> bool:
+    """One Load_Sim per PC: two copies would fight over the same CAN channel and send the
+    module conflicting commands."""
+    global _SINGLE_INSTANCE_MUTEX
+    if sys.platform != "win32":
+        return True
+    import ctypes
+    k32 = ctypes.windll.kernel32
+    _SINGLE_INSTANCE_MUTEX = k32.CreateMutexW(None, False, "Global\\ExicomLoadSim")
+    return k32.GetLastError() != 183          # ERROR_ALREADY_EXISTS
+
+
+def main() -> None:
+    if not _claim_single_instance():
+        import ctypes
+        ctypes.windll.user32.MessageBoxW(None, "Load_Sim is already open. Close it first.", "Load_Sim", 0x30)
+        return
+    import webview
+    sim = LoadSim()
+    html = (HERE / "ui" / "index.html").read_text(encoding="utf-8")
+    window = webview.create_window(APP_TITLE, html=html, js_api=Bridge(sim),
+                                   width=1500, height=950, min_size=(1100, 640), maximized=True)
+    window.events.closing += lambda: sim.stop_all()
+    try:
+        webview.start()
+    finally:
+        sim.stop_all()
+
+
+if __name__ == "__main__":
+    main()

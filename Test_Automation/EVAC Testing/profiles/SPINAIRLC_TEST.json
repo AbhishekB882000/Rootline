@@ -1,0 +1,226 @@
+{
+  "name": "SPINAIRLC_TEST",
+  "variant": "SPIN_AIR_LC",
+  "mode": "real",
+  "selection": {},
+  "limits": {},
+  "cfg": {
+    "dut_serial": null,
+    "dut_mac": null,
+    "expected_fw": null,
+    "expected_bl": null,
+    "expected_rsr_poweron": [
+      "POWERON"
+    ],
+    "idle_state_name": "AVAILABLE",
+    "default_current_a": 16,
+    "oc_overshoot_a": 0.5,
+    "power_restore_behaviour": "resumed",
+    "fw_bootloader_path": null,
+    "fw_app_path": null,
+    "addr_bootloader": "0x08000000",
+    "addr_app": "0x08040000",
+    "fw_good": null,
+    "fw_corrupt": null,
+    "cal_constants": null,
+    "cal_sanity": null,
+    "cal_points": [
+      6,
+      16,
+      32
+    ],
+    "factory_defaults": null,
+    "alarm_cp_fault": "PWM_FAULT",
+    "alarm_diode_fault": "PWM_FAULT",
+    "alarm_rcd": "EARTH_LEAKGE",
+    "alarm_rcd_selftest": "EARTH_LEAKGE",
+    "alarm_weld": "WELD_DETECTION_FAULT",
+    "alarm_earth": "EARTH_DETECT",
+    "state_d_behaviour": "charging",
+    "rcd_recovery_policy": "resumed",
+    "phase_loss_behaviour": "resumed",
+    "epo_latch_behaviour": "stopped",
+    "expected_min_current_hot": 16,
+    "dlb_house_loads_a": [
+      0,
+      10,
+      20,
+      26,
+      30
+    ],
+    "ble_name": null,
+    "ocpp_pw": "45766163546573745077313233343536",
+    "measurands": [
+      "Energy.Active.Import.Register",
+      "Current.Import",
+      "Voltage",
+      "Power.Active.Import"
+    ],
+    "id_tag": "EVACTEST01",
+    "vendor_id": "Exicom",
+    "datatransfer_expected": "Accepted",
+    "ssid": null,
+    "wifi_pw": null,
+    "static_ip": null,
+    "interface_priority": [
+      "ethernet",
+      "wifi",
+      "lte"
+    ],
+    "rfid_valid_uid": null,
+    "rfid_invalid_uid": null,
+    "led_states": [
+      "idle",
+      "connected",
+      "charging",
+      "fault"
+    ],
+    "led_table": {
+      "idle": "cyan, slow blink (1 s on / 1 s off)",
+      "connected": "green, steady",
+      "charging": "green, slow blink",
+      "fault": "red, steady"
+    },
+    "buzzer_table": {
+      "card_tap": "one 1 s tone",
+      "fault": "no sound",
+      "start": "no sound",
+      "stop": "no sound"
+    },
+    "rail_list": null,
+    "rail_nominal": null,
+    "no_load_offset_a": null,
+    "stop_reasons": {
+      "ble": "Local",
+      "rfid": "Local",
+      "remote": "Remote",
+      "unplug": "EVDisconnected"
+    },
+    "expected_init_lines": [
+      "(SD Card|NAND Flash) initialization Successful",
+      "Debug Log File Initialization Successful",
+      "Alarm Log File (Initialization Successful|OK)",
+      "Session Log File (Initialization Successful|OK)",
+      "Reading All EEPROM Values",
+      "BLE Module initialization Successful",
+      "Initializing EM1 USART"
+    ],
+    "relay_ops_per_session": 2,
+    "fw_good_version": null,
+    "fw_good_url": null,
+    "fw_short_url": null,
+    "alarm_temp": "TEMPERATURE_HIGH",
+    "rcd_second_trip_behaviour": "stopped",
+    "temp_scheme": null,
+    "track_t_limit_c": null,
+    "track_model": {
+      "A": 8.8,
+      "K": 0.0442,
+      "C": -0.1525
+    },
+    "ble_password": 1234567,
+    "datatransfer_message_id": "CC_CONFIG",
+    "datatransfer_data": "10AC390000000000"
+  },
+  "instruments": {
+    "uart": {
+      "impl": "serial",
+      "port": "",
+      "baud": 115200
+    },
+    "ble": {
+      "impl": "rootline_bluetooth",
+      "address": "",
+      "name": "",
+      "scan_timeout_s": 10
+    },
+    "modbus": {
+      "impl": "pymodbus",
+      "port": "",
+      "baud": 9600,
+      "slave": 1,
+      "parity": "N",
+      "map": "selec/EM4M-3P-C-100A.json"
+    },
+    "load": {
+      "impl": "rootline_load_sim",
+      "interface": "ixxat",
+      "channel": 0,
+      "address": 0
+    },
+    "scope": {
+      "impl": "visa_keysight",
+      "resource": "",
+      "cp_channel": 1,
+      "vout_channel": 2,
+      "probe": 10
+    },
+    "ev": {
+      "impl": "manual"
+    },
+    "leak": {
+      "impl": "manual"
+    },
+    "io": {
+      "impl": "manual"
+    },
+    "mains": {
+      "impl": "manual",
+      "off_s": 5
+    },
+    "acsrc": {
+      "impl": "manual"
+    },
+    "csms": {
+      "impl": "builtin",
+      "host": "0.0.0.0",
+      "port": 9000,
+      "http_port": 9080,
+      "public_host": "",
+      "security_profile": 0,
+      "tls": false
+    },
+    "rms": {
+      "impl": "rootline_rms",
+      "rms_url": "",
+      "rms_port": 8883,
+      "ca_path": "",
+      "cert_path": "",
+      "key_path": "",
+      "mac_address": "",
+      "fota_topic": ""
+    },
+    "prog": {
+      "impl": "stm32cubeprog_cli",
+      "cli_path": "",
+      "port": "SWD",
+      "extra_args": ""
+    },
+    "manual": {
+      "impl": "ui"
+    }
+  },
+  "run": {
+    "prompt_timeout_s": 600,
+    "step_timeout_s": 60,
+    "cleanup_timeout_s": 60,
+    "monitor_interval_s": 1,
+    "monitor_settle_s": 3,
+    "watchdog_interval_s": 0.5,
+    "boot_wait_s": 60,
+    "charging_wait_s": 30,
+    "charging_threshold_a": 1,
+    "trip_threshold_a": 0.5,
+    "ocpp_during_run": false
+  },
+  "sim": {
+    "time_scale": 1000,
+    "time_scale_by_group": {
+      "OCPP": 30,
+      "NET": 100,
+      "BLE": 50
+    }
+  },
+  "ble_items": {},
+  "description": "Bench profile. Charger facts follow the firmware team's answers (docs/validation.md, 2026-11-30). Still to fill per unit: dut_serial, expected_fw / expected_bl (release note), temp_scheme ('track' = LC/NAND single-phase, 'ntc' = three-phase or HC) and limits.temp_derate_c (ntc: 70 LC/NAND, 80 HC), track_t_limit_c (track: 95, or 102 for control cards before Feb 2026), ble_name (<serial chars 4-15>_<last 4 of BLE MAC>), fw_good / fw_good_version / fw_good_url / fw_short_url, cal_constants / cal_sanity (golden units), factory_defaults (golden unit after a value-3 reset), Wi-Fi, static IP, RFID UIDs, rails, no-load offset. HC: set rcd_recovery_policy to 'stopped'. A test whose cfg value or limit is null is NOT RUN, with the key named."
+}

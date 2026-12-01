@@ -1,0 +1,46 @@
+# ---------- Node / Vite (portal) ----------
+node_modules
+dist
+dist-ssr
+*.local
+*.tsbuildinfo
+.vite
+release/
+*.zip
+
+# ---------- Editors / OS ----------
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/*
+!.vscode/extensions.json
+.idea
+
+# ---------- Python (Test_Automation tools) ----------
+# Virtual envs are rebuilt by each tool's .bat launcher
+.venv/
+venv/
+env/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+build/
+*.exe
+
+# ---------- Logs, captures and run output (large, machine-specific) ----------
+logs/
+*.log
+Test_Automation/Load_Sim/logs/
+Test_Automation/**/Results/
+
+# ---------- Secrets / certificates ----------
+.env
+.env.*
+!.env.example
+# Real RMS/MQTT client credentials (Dev, UAT, Prod) - keep out of git
+Test_Automation/RMS/example_certs/RMS_Certs/
+# EVAC test CA - regenerated automatically by evac/ocpp/certs.py
+Test_Automation/EVAC Testing/certs/

@@ -1,0 +1,53 @@
+{
+  "bus": {
+    "interface": "ixxat",
+    "channel": "0",
+    "addr": "00",
+    "sys_current": true,
+    "auto_switch": true
+  },
+  "test_ac": {
+    "v_min": 300.0,
+    "v_max": 400.0,
+    "v_step": 50.0,
+    "i_min": 5.0,
+    "i_max": 10.0,
+    "i_step": 5.0,
+    "pattern": "random",
+    "random_points": 5,
+    "dwell_s": 30.0,
+    "loops": 1,
+    "sample_s": 1.0
+  },
+  "paths": {
+    "log_dir": ""
+  },
+  "recorder": {
+    "interval_s": 1.0
+  },
+  "auto": {
+    "interval_ms": 500,
+    "power_factor": 0.99,
+    "efficiency_pct": 95.0,
+    "aux_power_w": 0.0,
+    "current_limit_a": 32.0,
+    "cutoff_v": 100.0,
+    "trip_pct": 50.0,
+    "rated_cmd": "10AC86",
+    "ble_address": "AC:D9:29:8E:5E:0B"
+  },
+  "ev": {
+    "xlsx_path": "",
+    "vehicle_id": "MG_WINDSOR_EV_PRO_7P4KW",
+    "start_soc": 0.0,
+    "time_factor": 1.0,
+    "rampup_mode": "soc",
+    "taper": true,
+    "soc_source": "measured",
+    "read_state": true,
+    "follow_state": true,
+    "accuracy_pct": 5.0,
+    "accuracy_min_a": 0.5,
+    "rampup_margin_s": 5.0
+  }
+}
