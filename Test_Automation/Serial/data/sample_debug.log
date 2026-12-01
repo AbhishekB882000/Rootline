@@ -1,0 +1,14 @@
+02-11-2026 10:53:11.267 [RX] - TRACK_TEMP :  ntc=35.4 Tavg=35.4 slp=-0.036 lead=-0.0 Tair=35.4 I=10.6 heat<CR><LF>
+[RTOS HEAP]<CR><LF>
+  Total Heap : 268288 bytes (262 KB)<CR><LF>
+  Used Heap  : 155272 bytes (151 KB)<CR><LF>
+  Free Heap  : 113016 bytes (110 KB)<CR><LF>
+  Min Ever Free : 104384 bytes (101 KB)<CR><LF>
+=4.5 Ttrk=46.5 Ttrk_f=47.0<LF>
+AMBIENT_EST :  ntc=35.44 mcu=51.39 I=10.6 idle=0.0 B=0.00(v0 x0) Braw=0.00(v0) C=0.00(v0) Tamb=25.00 valid=0 dflt=1 clamp=0<LF>
+LOCAL_TRACK_EST :  ntc=35.44 tavg=35.51 slp=-0.036 lead=-0.89 nlead=34.62 tamb=25.00 rise=9.62 Ttrk_est=60.12 warmup=0 valid=0 ambcal=0 risecal=1 ambsus=0<LF><CR>
+<LF>
+#exicom:[Calendar:  :  DATE:  02-11-2026  TIME:  10:53:45:230<LF>
+TRACK_DERATE : DERATE 30->29 A ntc=51.80 I_RPH=30.02 Rated=30.0 track=97.4 pred=98.2 band=95.0..100.0 I_allowed=29.9<CR><LF>
+TRACK_DERATE : RECOVERY 29->30 A ntc=48.90 I_RPH=28.95 Rated=29.0 track=94.0 pred=94.5 band=95.0..100.0 I_allowed=30.6<CR><LF>
+NTC_SLOPE : ntc=45.20 d30=0.400 s5=0.320 s20=0.150 n=40 lead5=1.60 lead20=0.75 Ttrk=78.40<CR><LF>

@@ -1,0 +1,274 @@
+20-11-2026 14:59:36.126 [RX] - <CR><LF>
+<CR><LF>
+--- Starting Bootloader Ver: 35.42.2.1 ---<CR><LF>
+NAND init OK.<CR><LF>
+Chip name: GD5F05M7UEXXG<CR><LF>
+Page size: 2048 bytes<CR><LF>
+Block size: 131072 bytes<CR><LF>
+Total size: 67108864 bytes<CR><LF>
+Chip ID: C8 90, OOB 64, ECC strength 8, options 0x0<CR><LF>
+
+20-11-2026 14:59:36.562 [RX] - LittleFS mounted successfully.<CR><LF>
+
+20-11-2026 14:59:36.710 [RX] - No Firmware download detected<CR><LF>
+
+20-11-2026 14:59:39.343 [RX] - NAND init OK.<CR><LF>
+Chip name: GD5F05M7UEXXG<CR><LF>
+Page size: 2048 bytes<CR><LF>
+Block size: 131072 bytes<CR><LF>
+Total size: 67108864 bytes<CR><LF>
+Chip ID: C8 90, OOB 64, ECC strength 8, options 0x0<CR><LF>
+INFO: lfs_mutex created at 0x24020db9<CR><LF>
+#exicom:[ LC type with Ethernet 3-PHASE Firmware, (:o)<CR><LF>
+<CR><LF>
+#exicom:[*******LightSpinAir_v500-(LC_w_Ethernet_3PH_FW)*******<CR><LF>
+#exicom:[Compiled: Nov 19 2026 15:33:47<CR><LF>
+#exicom:[******************************<CR><LF>
+BOOT: reset cause RSR=0x00000000<CR><LF>
+
+20-11-2026 14:59:45.490 [RX] - LFS geometryMQTT: Task started<CR><LF>
+: page=2048 blocQTT: ===========================================================<CR><LF>
+k=1QTT: RMS boot state from EEPROM: ENABLED<CR><LF>
+3107QTT: Send 10ACE00100000001 (or enable from app) to connect RMS.<CR><LF>
+2 coQTT: ===========================================================<CR><LF>
+unt=512 (64 MB)<CR><LF>
+
+20-11-2026 14:59:46.048 [RX] - EEPROM_WRITE_COUNT: 93 <LF>
+#exicom:[Module Initialization :  NAND Flash initialization Successful<LF>
+#exicom:[Nand Falsh File Initialization :  Debug Log File Initialization Successful<LF>
+#exicom:[NAND File Initialization :  Alarm Log File OK<LF>
+#exicom:[NAND File Initialization :  Alarm Counter File OK<LF>
+#exicom:[NAND Fi
+20-11-2026 14:59:46.272 [RX] - le Initialization :  Session Log File OK<LF>
+#exicom:[NAND File Initialization :  Session Counter File OK<LF>
+#exicom:[NAND File Initialization :  OCPP Session Log File OK<LF>
+#exicom:[NAND File Initialization :  OCPP Session Counter File OK<LF>
+#exicom:[NAND File Initialization :  Certificate not available<LF>
+#exicom:[NAND File Initialization :  Clone-certificate not available<LF>
+#exicom:[NAND File Initialization :  MQTT Root CA loaded (rootca.txt)<LF>
+#exicom:[NAND File Initialization :  MQTT Client Cert+Key loaded (clcrt+clkey)<LF>
+#exicom:[NAN
+20-11-2026 14:59:46.577 [RX] - D File Initialization :  MQTT certs active this boot ... reboot-loop guard armed<LF>
+SOFTWARE DETAILS:  :  CURRENT SOFTWARE VERSION: 35.39.4.9<LF>
+#exicom:[Code Type :  The Charger is in Home Pro Mode<LF>
+#exicom:[Module Initialization :  [Initializing (HOME-PRO) features]<LF>
+#exicom:[Module Initialization :  [Initializing RFID USART]<LF>
+#exicom:[Module Initialization :  Initializing Modem USART<LF>
+#exicom:[Module Initialization :  Initializing Default Values<LF>
+#exicom:[Module Initialization :  Checking Signatures<LF>
+Module Initializati
+20-11-2026 14:59:46.681 [RX] - on :  Reading All EEPROM Values<LF>
+
+20-11-2026 14:59:48.632 [RX] - #exicom:[Module Initialization :  Initializing Structures Values<LF>
+#exicom:[Module Initialization :  Initializing ADC's for PWM read<LF>
+#exicom:[Module Initialization :  Initializing ADC's for Temperature<LF>
+#exicom:[Module Initialization :  Initializing BLE module Sequence<LF>
+Relay Switching Count: :  Relay Switching Count: 180<LF><CR>
+<LF>
+#exicom:[WorldNetworkCommTask Receive:  :  <CR><LF>
+#exicom:[WorldNetworkCommTask Receive data-length:  :  0<LF><CR>
+<LF>
+#exicom:[WorldNetworkCommTask Receive:  :  <CR><LF>
+#exicom:[WorldNetworkCommTask Receive data-length:  :  0<LF><CR>
+<LF>
+#exicom:[WorldNetworkCommTask Receive:  :  ERROR<CR><LF>
+<LF><CR>
+<LF>
+#exicom:[WorldNetworkCommTask Receive data-length:  :  7<LF>
+
+20-11-2026 14:59:59.091 [RX] - <CR><LF>
+#exicom:[WorldNetworkCommTask Receive:  :  OK<CR><LF>
+<LF><CR>
+<LF>
+#exicom:[WorldNetworkCommTask Receive data-length:  :  4<LF>
+
+20-11-2026 14:59:59.670 [RX] - <CR><LF>
+#exicom:[WorldNetworkCommTask Receive:  :  <CR><LF>
+#exicom:[WorldNetworkCommTask Receive data-length:  :  0<LF>
+
+20-11-2026 15:00:00.483 [RX] - <CR><LF>
+#exicom:[WorldNetworkCommTask Receive:  :  <CR><LF>
+ready<CR><LF>
+<LF><CR>
+<LF>
+#exicom:[WorldNetworkCommTask Receive data-length:  :  9<LF>
+
+20-11-2026 15:00:00.590 [RX] - <CR><LF>
+#exicom:[WorldNetworkCommTask Receive:  :  OK<CR><LF>
+<LF><CR>
+<LF>
+#exicom:[WorldNetworkCommTask Receive data-length:  :  4<LF>
+
+20-11-2026 15:00:01.093 [RX] - <CR><LF>
+#exicom:[WorldNetworkCommTask Receive:  :  OK<CR><LF>
+<LF><CR>
+<LF>
+#exicom:[WorldNetworkCommTask Receive data-length:  :  4<LF>
+
+20-11-2026 15:00:01.598 [RX] - <CR><LF>
+#exicom:[WorldNetworkCommTask Receive:  :  +QWLMAC:3c:1a:cc:26:06:1d<CR><LF>
+OK<CR><LF>
+<LF><CR>
+<LF>
+#exicom:[WorldNetworkCommTask Receive data-length:  :  31<LF>
+
+20-11-2026 15:00:02.101 [RX] - <CR><LF>
+#exicom:[WorldNetworkCommTask Receive:  :  +QBLEADDR:3c:1a:cc:25:de:ef<CR><LF>
+OK<CR><LF>
+<LF><CR>
+<LF>
+#exicom:[WorldNetworkCommTask Receive data-length:  :  33<LF>
+
+20-11-2026 15:00:02.604 [RX] - <CR><LF>
+#exicom:[WorldNetworkCommTask Receive:  :  +QVERSION:FC41DAAR03A06.bin_202302071736<LF>
+OK<CR><LF>
+<LF><CR>
+<LF>
+#exicom:[WorldNetworkCommTask Receive data-length:  :  45<LF>
+
+20-11-2026 15:00:03.107 [RX] - WiFi/BLE Module Firmware Version :  FC41DAAR03A06.bin_202302071736<LF><CR>
+<LF>
+#exicom:[WorldNetworkCommTask Receive:  :  OK<CR><LF>
+<LF><CR>
+<LF>
+#exicom:[WorldNetworkCommTask Receive data-length:  :  4<LF>
+
+20-11-2026 15:00:03.610 [RX] - <CR><LF>
+#exicom:[WorldNetworkCommTask Receive:  :  OK<CR><LF>
+<LF><CR>
+<LF>
+#exicom:[WorldNetworkCommTask Receive data-length:  :  4<LF>
+
+20-11-2026 15:00:04.112 [RX] - <CR><LF>
+#exicom:[WorldNetworkCommTask Receive:  :  OK<CR><LF>
+<LF><CR>
+<LF>
+#exicom:[WorldNetworkCommTask Receive data-length:  :  4<LF>
+
+20-11-2026 15:00:04.614 [RX] - <CR><LF>
+#exicom:[WorldNetworkCommTask Receive:  :  OK<CR><LF>
+<LF><CR>
+<LF>
+#exicom:[WorldNetworkCommTask Receive data-length:  :  4<LF>
+
+20-11-2026 15:00:05.511 [RX] - <CR><LF>
+#exicom:[WorldNetworkCommTask Receive:  :  OK<CR><LF>
+<LF><CR>
+<LF>
+#exicom:[WorldNetworkCommTask Receive data-length:  :  4<LF>
+
+20-11-2026 15:00:05.751 [RX] - <CR><LF>
+#exicom:[WorldNetworkCommTask Receive:  :  OK<CR><LF>
+<LF><CR>
+<LF>
+#exicom:[WorldNetworkCommTask Receive data-length:  :  4<LF>
+
+20-11-2026 15:00:06.114 [RX] - <LF>
+Active RCMU Trip Time (2nd check) using command in ms :- 500<LF>
+Active RCMU Trip Time using card serial no. in ms :- 400<LF>
+#exicom:[Module Initialization :  BLE Module initialization Successful<LF>
+#exicom:[Module Initialization :  Starting Main APP Task<LF>
+#exicom:[Module Initialization :  Starting Software Timer<LF>
+#exicom:[Module Initialization :  Initializing EM1 USART<LF>
+#exicom:[Module Initialization :  Initializing EM2 USART<LF><CR>
+<LF>
+#exicom:[Entering Task  :  Main_App<LF>
+Gun 1 Parameter :  Gun PWM State -> STATE_C1<LF>
+
+20-11-2026 15:00:06.217 [RX] - Gun 1 Parameter :  Gun State -> BOOTING<LF>
+
+20-11-2026 15:00:06.644 [RX] - <CR><LF>
+#exicom:[Entering Task  :  Main_App<LF>
+Gun 1 Parameter :  Gun PWM State -> STATE_C1<LF>
+Gun 1 Parameter :  Gun State -> BOOTING<LF>
+
+20-11-2026 15:00:11.101 [RX] - <CR><LF>
+#exicom:[Calendar:  :  DATE:  20-11-2026  TIME:  15:01:10:115<LF>
+
+20-11-2026 15:00:12.653 [RX] - <CR><LF>
+#exicom:[ Initializing STM32H7 Ethernet MAC...<CR><LF>
+<CR><LF>
+#exicom:[Initializing DP83825..., !!:o( <CR><LF>
+PPP initialization<CR><LF>
+Initializing PPP HDLC driver...<CR><LF>
+PPP initialization<CR><LF>
+<CR><LF>
+#exicom:[DHCP-ENABLED.....<CR><LF>
+<CR><LF>
+#exicom:[Initializing DHCP client... :o)<CR><LF>
+<CR><LF>
+#exicom:[Starting DHCP client... :o)<CR><LF>
+
+20-11-2026 15:00:13.021 [RX] - [LFS-DBG] WorldNetworkCom waited 234 ms for lock held by NandFlashTask<CR><LF>
+#exicom:[Module Initialization :  If required initialize External Energy Meter USART<LF>
+#exicom:[Module Initialization :  Initializing EXternal Energy Meter USART<LF>
+
+20-11-2026 15:00:16.161 [RX] - <CR><LF>
+#exicom:[Calendar:  :  DATE:  20-11-2026  TIME:  15:01:15:105<LF><CR>
+<LF>
+#exicom:[Entering Task  :  Main_App<LF>
+Gun 1 Parameter :  #exicom[Gun PWM State -> C1 State<LF>
+Gun 1 Parameter :  #exicom[Gun PWM State -> C1 State<LF>
+Gun 1 Parameter :  Gun State -> GUN_CONNECTED<LF>
+
+20-11-2026 15:00:18.775 [RX] - <CR><LF>
+#exicom:[WorldNetworkCommTask Receive:  :  <CR><LF>
+RDY<CR><LF>
+<LF><CR>
+<LF>
+#exicom:[WorldNetworkCommTask Receive data-length:  :  7<LF>
+
+20-11-2026 15:00:21.056 [RX] - <CR><LF>
+#exicom:[Calendar:  :  DATE:  20-11-2026  TIME:  15:01:20:127<LF>
+
+20-11-2026 15:00:26.051 [RX] - <CR><LF>
+#exicom:[Calendar:  :  DATE:  20-11-2026  TIME:  15:01:25:133<LF>
+
+20-11-2026 15:00:27.052 [RX] - RFID :  TAG_HOLD expired -> resuming poll<LF>
+
+20-11-2026 15:00:31.012 [RX] - <CR><LF>
+#exicom:[Calendar:  :  DATE:  20-11-2026  TIME:  15:01:30:137<LF>
+
+20-11-2026 15:00:35.985 [RX] - TRACK_TEMP :  ntc=35.29 I_RPH=0.00 Rated=32.0 Ttrk=44.86 Ttrk_f=44.86 I_allowed=33.68<LF>
+NTC_SLOPE :  ntc=35.29 d30=0.000 s5=0.000 s20=0.000 n=1 lead5=0.00 lead20=0.00 Ttrk=44.86<LF><CR>
+<LF>
+#exicom:[Calendar:  :  DATE:  20-11-2026  TIME:  15:01:35:143<LF>
+
+20-11-2026 15:00:40.962 [RX] - <CR><LF>
+#exicom:[Calendar:  :  DATE:  20-11-2026  TIME:  15:01:40:149<LF>
+
+20-11-2026 15:00:45.940 [RX] - <CR><LF>
+#exicom:[Calendar:  :  DATE:  20-11-2026  TIME:  15:01:45:155<LF>
+
+20-11-2026 15:00:50.941 [RX] - <CR><LF>
+#exicom:[Calendar:  :  DATE:  20-11-2026  TIME:  15:01:50:161<LF>
+
+20-11-2026 15:00:52.830 [RX] - Sending modem data :  :  ATE0<CR><LF>
+<LF><CR>
+<LF>
+#exicom:[WorldNetworkCommTask Receive:  :  ATE0<CR><LF>
+<CR><LF>
+#exicom:[WorldNetworkCommTask Receive data-length:  :  5<LF>
+
+20-11-2026 15:00:52.935 [RX] - Receiving modem data :  :  MODEM PRESENT<LF><CR>
+<LF>
+#exicom:[WorldNetworkCommTask Receive:  :  <CR><LF>
+OK<CR><LF>
+<LF><CR>
+<LF>
+#exicom:[WorldNetworkCommTask Receive data-length:  :  6<LF>
+Sending modem data :  :  AT+CPIN?<CR><LF>
+<LF>
+
+20-11-2026 15:00:53.091 [RX] - <CR><LF>
+#exicom:[WorldNetworkCommTask Receive:  :  <CR><LF>
++CPIN: READY<CR><LF>
+<CR><LF>
+OK<CR><LF>
+<LF><CR>
+<LF>
+#exicom:[WorldNetworkCommTask Receive data-length:  :  22<LF>
+GSM_Reply: :  READY<LF>
+Receiving modem data :  :  SIM PRESENT<LF>
+
+20-11-2026 15:00:53.199 [RX] - Sending modem data :  :  AT+QCCID<CR><LF>

@@ -35,6 +35,9 @@ logs/
 *.log
 Test_Automation/Load_Sim/logs/
 Test_Automation/**/Results/
+# Sample logs the tools and tests read - these must stay in git
+!Test_Automation/Serial/data/sample_*.log
+!Test_Automation/**/tests/fixtures/*.log
 
 # ---------- Secrets / certificates ----------
 .env

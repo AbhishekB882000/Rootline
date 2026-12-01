@@ -1,0 +1,144 @@
+08-11-2026 11:43:34.764 [RX] - #exicom:[ LC type with Ethernet 3-PHASE Firmware, (:o)
+08-11-2026 11:43:34.764 [RX] - #exicom:[*******LightSpinAir_v500-(LC_w_Ethernet_3PH_FW)*******
+08-11-2026 11:43:34.764 [RX] - #exicom:[Compiled: Nov  4 2026 18:30:32
+08-11-2026 11:43:34.780 [RX] - #exicom:[******************************
+08-11-2026 11:43:34.780 [RX] - BOOT: reset cause RSR=0x00000000
+08-11-2026 11:43:37.632 [RX] - MQTT: Task started
+08-11-2026 11:43:37.648 [RX] - MQTT: ===========================================================
+08-11-2026 11:43:37.648 [RX] - MQTT: RMS boot state from EEPROM: ENABLED
+08-11-2026 11:43:37.695 [RX] - EEPROM_WRITE_COUNT: 93
+08-11-2026 11:43:37.711 [RX] - #exicom:[Module Initialization :  SD Card initialization Successful
+08-11-2026 11:43:37.711 [RX] - #exicom:[SD Card File Initialization :  Debug Log File Initialization Successful
+08-11-2026 11:43:37.727 [RX] - #exicom:[SD Card File Initialization :MQTT-CA: rootca.txt not found on SD card (FRESULT=4)
+08-11-2026 11:43:37.742 [RX] - MQTT-CLCRT: clcrt.txt not found on SD card (FRESULT=4)
+08-11-2026 11:43:37.742 [RX] - card (FRESULT=4)
+08-11-2026 11:43:37.742 [RX] - r File Initialization Successful
+08-11-2026 11:43:37.828 [RX] - #exicom:[SD Card File Initialization :  certificate not available
+08-11-2026 11:43:38.104 [RX] - SOFTWARE DETAILS:  :  CURRENT SOFTWARE VERSION: 35.32.9.65
+08-11-2026 11:43:38.127 [RX] - #exicom:[Code Type :  The Charger is in Home Pro Mode
+08-11-2026 11:43:38.151 [RX] - #exicom:[Module Initialization :  [Initializing RFID USART]
+08-11-2026 11:43:40.157 [RX] - Relay Switching Count: :  Relay Switching Count: 3
+08-11-2026 11:43:40.173 [RX] - #exicom:[WorldNetworkCommTask Receive:  :  ATI
+08-11-2026 11:43:40.189 [RX] - #exicom:[WorldNetworkCommTask Receive data-length:  :  4
+08-11-2026 11:43:40.205 [RX] - #exicom:[WorldNetworkCommTask Receive:  :
+08-11-2026 11:43:40.205 [RX] - Quectel
+08-11-2026 11:43:40.205 [RX] - FCM266D
+08-11-2026 11:43:40.205 [RX] - Revision: FCM266DAAR01A01M04
+08-11-2026 11:43:40.205 [RX] - OK
+08-11-2026 11:43:40.220 [RX] - #exicom:[WorldNetworkCommTask Receive data-length:  :  56
+08-11-2026 11:43:40.613 [RX] - #exicom:[WorldNetworkCommTask Receive:  :  AT+QRST
+08-11-2026 11:43:40.613 [RX] - #exicom:[WorldNetworkCommTask Receive data-length:  :  8
+08-11-2026 11:43:40.633 [RX] - #exicom:[WorldNetworkCommTask Receive:  :
+08-11-2026 11:43:40.633 [RX] - OK
+08-11-2026 11:43:40.644 [RX] - #exicom:[WorldNetworkCommTask Receive data-length:  :  6
+08-11-2026 11:43:41.309 [RX] - #exicom:[WorldNetworkCommTask Receive:  :
+08-11-2026 11:43:41.309 [RX] - RDY
+08-11-2026 11:43:41.311 [RX] - #exicom:[WorldNetworkCommTask Receive data-length:  :  7
+08-11-2026 11:43:42.110 [RX] - #exicom:[WorldNetworkCommTask Receive:  :  ~!E
+08-11-2026 11:43:42.110 [RX] - #exicom:[WorldNetworkCommTask Receive data-length:  :  93
+08-11-2026 11:43:42.644 [RX] - #exicom:[WorldNetworkCommTask Receive:  :  AT+QWLMAC
+08-11-2026 11:43:42.644 [RX] - +QWLMAC: "001122334455"
+08-11-2026 11:43:42.646 [RX] - OK
+08-11-2026 11:43:42.656 [RX] - #exicom:[WorldNetworkCommTask Receive data-length:  :  43
+08-11-2026 11:43:44.151 [RX] - WiFi/BLE Module Firmware Version :  FCM266DAAR01A01M04
+08-11-2026 11:43:44.167 [RX] - #exicom:[WorldNetworkCommTask Receive:  :  AT+QBLENAME="DEMO_CHARGER_01"
+08-11-2026 11:43:44.183 [RX] - OK
+08-11-2026 11:43:44.183 [RX] - #exicom:[WorldNetworkCommTask Receive data-length:  :  32
+08-11-2026 11:43:48.216 [RX] - #exicom:[WorldNetworkCommTask Receive:  :  AT+QSTAAPINFO="LAB-WIFI","Example-Pass1"
+08-11-2026 11:43:48.232 [RX] - #exicom:[WorldNetworkCommTask Receive data-length:  :  46
+08-11-2026 11:43:49.436 [RX] - #exicom:[WorldNetworkCommTask Receive:  :
+08-11-2026 11:43:49.436 [RX] - OK
+08-11-2026 11:43:49.446 [RX] - #exicom:[WorldNetworkCommTask Receive data-length:  :  6
+08-11-2026 11:43:50.232 [RX] - #exicom:[WorldNetworkCommTask Receive:  :  AT+QIDNSCFG?
+08-11-2026 11:43:50.236 [RX] - ERROR
+08-11-2026 11:43:50.243 [RX] - #exicom:[WorldNetworkCommTask Receive data-length:  :  22
+08-11-2026 11:43:50.745 [RX] - #exicom:[WorldNetworkCommTask Receive:  :  AT+QIDNSCFG?
+08-11-2026 11:43:50.745 [RX] - ERROR
+08-11-2026 11:43:50.745 [RX] - #exicom:[WorldNetworkCommTask Receive data-length:  :  22
+08-11-2026 11:43:51.242 [RX] - #exicom:[WorldNetworkCommTask Receive:  :  AT+QIDNSCFG?
+08-11-2026 11:43:51.242 [RX] - ERROR
+08-11-2026 11:43:51.245 [RX] - #exicom:[WorldNetworkCommTask Receive data-length:  :  22
+08-11-2026 11:43:54.271 [RX] - GET_DNS_CFG: no DNS <E2><80><94> skipping WiFi passthrough, falling back
+08-11-2026 11:43:54.271 [RX] - Active RCMU Trip Time (2nd check) using command in ms :- 2000
+08-11-2026 11:43:54.287 [RX] - #exicom:[Module Initialization :  BLE Module initialization Successful
+08-11-2026 11:43:54.323 [RX] - WNCommTask: WiFi-PPP not connected, (re)starting reconnect
+08-11-2026 11:43:54.332 [RX] -  :
+08-11-2026 11:43:54.332 [RX] - #exicom:[Entering Task  :  Main_App
+08-11-2026 11:43:54.337 [RX] - Gun 1 Parameter :  Gun PWM State -> STATE_C1
+08-11-2026 11:43:54.341 [RX] - Gun 1 Parameter :  Gun State -> BOOTING
+08-11-2026 11:44:00.868 [RX] - #exicom:[ Initializing STM32H7 Ethernet MAC...
+08-11-2026 11:44:00.868 [RX] - #exicom:[Initializing DP83825..., !!:o(
+08-11-2026 11:44:00.898 [RX] - #exicom:[DHCP-ENABLED.....
+08-11-2026 11:44:04.384 [RX] - #exicom:[Calendar:  :  DATE:  08-11-2026  TIME:  11:44:43:249
+08-11-2026 11:44:04.394 [RX] - Gun 1 Parameter :  #exicom[Gun PWM State -> C1 State
+08-11-2026 11:44:04.405 [RX] - Gun 1 Parameter :  Gun State -> GUN_CONNECTED
+08-11-2026 11:44:07.091 [RX] - #exicom:[WorldNetworkCommTask Receive:  :
+08-11-2026 11:44:07.091 [RX] - RDY
+08-11-2026 11:44:07.093 [RX] - #exicom:[WorldNetworkCommTask Receive data-length:  :  7
+08-11-2026 11:44:15.344 [RX] - RFID :  TAG_HOLD expired -> resuming poll
+08-11-2026 11:44:41.301 [RX] - Sending modem data :  :  ATE0
+08-11-2026 11:44:41.416 [RX] - Receiving modem data :  :  MODEM PRESENT
+08-11-2026 11:44:41.505 [RX] - Sending modem data :  :  AT+CPIN?
+08-11-2026 11:44:41.537 [RX] - +CPIN: READY
+08-11-2026 11:44:41.615 [RX] - GSM_Reply: :  READY
+08-11-2026 11:44:41.615 [RX] - Receiving modem data :  :  SIM PRESENT
+08-11-2026 11:44:41.710 [RX] - Sending modem data :  :  AT+QCCID
+08-11-2026 11:44:41.732 [RX] - +QCCID: 89910000000000000000
+08-11-2026 11:44:41.809 [RX] - #exicom:[Rx modem data :  :  CCID Verified
+08-11-2026 11:44:42.119 [RX] - Sending modem data :  :  AT+QCSQ
+08-11-2026 11:44:42.134 [RX] - +QCSQ: "LTE",75,-97,53,-9
+08-11-2026 11:44:42.213 [RX] - Receiving modem data :  :  OK SIGNAL STRENGTH RECIEVED
+08-11-2026 11:44:42.308 [RX] - Sending modem data :  :  AT+CREG?
+08-11-2026 11:44:42.339 [RX] - +CREG: 0,1
+08-11-2026 11:44:42.721 [RX] - Sending modem data :  :  AT+COPS?
+08-11-2026 11:44:42.748 [RX] - +COPS: 0,0,"demo-operator",7
+08-11-2026 11:44:43.128 [RX] - Sending modem data : Dialing  :  ATD*99***1#
+08-11-2026 11:44:43.155 [RX] - CONNECT
+08-11-2026 11:44:43.297 [RX] - PPP FSM: INITIAL (0) -> STARTING (1)
+08-11-2026 11:44:43.352 [RX] - Wrong FCS detected!
+08-11-2026 11:44:43.392 [RX] - PPP FSM: ACK_SENT (8) -> OPENED (9)
+08-11-2026 11:44:43.392 [RX] - Starting CHAP authentication...
+08-11-2026 11:44:43.486 [RX] - CHAP Success packet received
+08-11-2026 11:44:43.661 [RX] - IPCP This-Layer-Up callback
+08-11-2026 11:44:43.661 [RX] -   Local IP Addr = 10.0.0.23
+08-11-2026 11:44:43.673 [RX] -   Primary DNS = 10.0.0.1
+08-11-2026 11:44:43.679 [RX] - #exicom:[ Link is up (ppp0)...
+08-11-2026 11:44:43.722 [RX] - #exicom:[WebSocket: Gracefully Closed!!!      :o)
+08-11-2026 11:44:43.880 [RX] - #exicom:[WebSocket: Opening Connection with server!!!
+08-11-2026 11:44:43.880 [RX] - #exicom:[Resolving host name ocpp.example.com (DNS resolver)...]
+08-11-2026 11:44:44.036 [RX] - #exicom:[Host name resolved to 192.0.2.10...]
+08-11-2026 11:44:44.162 [RX] - #exicom:[WebSocket: APP_WS_SERVER_URI: ocpp.example.com!!!
+08-11-2026 11:44:44.167 [RX] - #exicom:[WebSocket:Port : 80!!!
+08-11-2026 11:44:44.193 [RX] - PPP UP (ppp0), IP = 10.0.0.23
+08-11-2026 11:44:44.417 [RX] - #exicom:[WebSocket: Connected to server,OK :o)
+08-11-2026 11:44:44.834 [RX] - WorldNetworkCommTask Send:  :  [2,"1200#exicom:[WS-DIAG: OCPP resumed -> OCPP_READY (reconnect resync StatusNotification sent)]
+08-11-2026 11:44:44.853 [RX] - Code":"NoError"MQTT: Initializing client
+08-11-2026 11:44:44.857 [RX] - ,"info":"GsmConnected, __rssi__:18","status":"Preparing","timestamp": "2026
+08-11-2026 11:44:45.208 [RX] - NetworkArbiter: active bearer none -> ppp0(gsm)
+08-11-2026 11:44:45.600 [RX] - MQTT-CERT: ===== CLIENT-KEY (in use) BEGIN (1676 bytes) =====
+08-11-2026 11:44:45.613 [RX] - -----BEGIN PRIVATE KEY-----FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE
+08-11-2026 11:44:45.635 [RX] - MQTT-CERT: ===== CLIENT-KEY (in use) END =====
+08-11-2026 11:44:45.818 [RX] - #exicom:[Sending ClientHello message (508 bytes)...
+08-11-2026 11:44:45.983 [RX] - HelloRetryRequest message received (84 bytes)...
+08-11-2026 11:44:45.991 [RX] -   selectedVersion = 0x0304 (TLS 1.3)
+08-11-2026 11:44:50.565 [RX] - MQTT: CONNACK received - ackFlags=0x00 returnCode=0 (Accepted)
+08-11-2026 11:44:50.583 [RX] - MQTT: Subscribing to [rms/ser/ac/DEMOCHARGER01|001122334455/#]
+08-11-2026 11:44:51.950 [RX] - MQTT: PUBLISH packet received (81 bytes)...
+08-11-2026 11:44:51.966 [RX] -   *Message (30 bytes):    7B 22 74 69 6D 65 22 3A 22 32 30 32 36 2D 31 31
+08-11-2026 11:44:51.972 [RX] -     2D 30 38 54 30 36 3A 31 35 3A 33 30 22 7D
+08-11-2026 11:44:52.141 [RX] - #exicom:[WorldNetwMQTT: PUBACK packet received (4 bytes)...
+08-11-2026 11:44:52.154 [RX] - orkCommTask Receive data-length:  :  22
+08-11-2026 11:44:53.363 [RX] - MQTT: Auth OK
+08-11-2026 11:44:53.652 [RX] - MQTT: Status published OK (#0, 715 bytes)
+08-11-2026 11:44:54.453 [RX] - [RTOS HEAP]
+08-11-2026 11:44:54.453 [RX] -   Total Heap : 268288 bytes (262 KB)
+08-11-2026 11:44:54.453 [RX] -   Used Heap  : 177488 bytes (173 KB)
+08-11-2026 11:44:54.460 [RX] -   Free Heap  : 90800 bytes (88 KB)
+08-11-2026 11:44:54.467 [RX] -   Min Ever Free : 84760 bytes (82 KB)
+08-11-2026 11:44:54.467 [RX] - TRACK_TEMP :  ntc=30.01 I_RPH=0.00 Rated=32.0 Ttrk=39.57 Ttrk_f=39.57 I_allowed=35.41
+08-11-2026 11:44:54.482 [RX] - NTC_SLOPE :  ntc=30.01 d30=0.045 s5=0.000 s20=0.000 n=2 lead5=0.00 lead20=0.00 Ttrk=39.57
+08-11-2026 11:45:12.979 [RX] - #exicom:[WS: PING received (0 bytes) - PONG sent]
+08-11-2026 11:45:13.808 [RX] - #exicom:[WS: receive error 204 - reconnecting immediately]
+08-11-2026 11:45:14.377 [RX] - #exicom:[WebSocket: Connected to server,OK :o)
+08-11-2026 11:45:20.000 [RX] - TRACK_DERATE : DERATE 32->30 A ntc=51.80 I_RPH=31.02 Rated=32.0 track=97.4 pred=98.2 band=95.0..100.0 I_allowed=30.0
+08-11-2026 11:45:50.000 [RX] - TRACK_DERATE : RECOVERY 30->32 A ntc=48.90 I_RPH=29.95 Rated=30.0 track=94.0 pred=94.5 band=95.0..100.0 I_allowed=32.4
