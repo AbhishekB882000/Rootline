@@ -3,7 +3,7 @@ __pycache__/
 *.pyc
 .pytest_cache/
 .coverage
-htmlcov/
-dist/
-logs/
-csms_data/
+/htmlcov/
+/dist/
+/logs/
+/csms_data/

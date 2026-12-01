@@ -11,7 +11,7 @@ exit /b 0
 
 :setup
 set "PY="
-for %%P in ("py -3" "python") do (
+for %%P in ("py -3.13" "py -3.12" "py -3.11" "py -3" "python") do (
     %%~P -c "import sys; sys.exit(sys.version_info < (3, 11))" >nul 2>nul && (
         set "PY=%%~P"
         goto :install
@@ -25,8 +25,8 @@ exit /b 1
 echo Setting up the Python environment. This needs internet and takes a few minutes...
 if exist ".venv" rmdir /s /q ".venv"
 %PY% -m venv .venv || exit /b 1
-".venv\Scripts\python.exe" -m pip install -r requirements-dev.txt || exit /b 1
-".venv\Scripts\python.exe" -m pip install -e . || exit /b 1
+".venv\Scripts\python.exe" -m pip install -r requirements-dev.txt || ".venv\Scripts\python.exe" -m pip install -r requirements-dev.txt || exit /b 1
+".venv\Scripts\python.exe" -m pip install -e . || ".venv\Scripts\python.exe" -m pip install -e . || exit /b 1
 exit /b 0
 
 :failed

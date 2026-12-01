@@ -1,0 +1,16 @@
+# Windows launchers must keep CRLF line endings on every machine (git clone with any
+# core.autocrlf setting, or GitHub "Download ZIP"). With LF endings cmd.exe can't find
+# the :setup / :failed labels and the launchers break. -text = never convert, keep bytes.
+*.bat -text
+*.cmd -text
+
+# Binary files
+*.xlsx binary
+*.docx binary
+*.pdf binary
+*.bin binary
+*.png binary
+*.jpg binary
+*.webp binary
+*.jfif binary
+*.ico binary

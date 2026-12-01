@@ -12,6 +12,9 @@ from pathlib import Path
 
 
 def main() -> int:
+    # Real MQTTX (Node) always writes UTF-8. Python would use the PC's code page for a
+    # pipe instead, which can't encode "√", so the test would pass or fail by PC locale.
+    sys.stdout.reconfigure(encoding="utf-8")
     arguments = sys.argv[1:]
     folder = Path(os.environ["FAKE_MQTTX_DIR"])
     if arguments[0] == "pub":

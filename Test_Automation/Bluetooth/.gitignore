@@ -1,6 +1,6 @@
 .venv/
-logs/
-reports/
+/logs/
+/reports/
 data/brownout.json
 __pycache__/
 *.pyc

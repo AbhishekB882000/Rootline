@@ -1,7 +1,7 @@
 .venv/
 __pycache__/
-logs/
-sessions/
-reports/
+/logs/
+/sessions/
+/reports/
 calibration_settings.json
 *.tmp

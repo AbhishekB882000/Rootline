@@ -2,7 +2,7 @@
 __pycache__/
 *.pyc
 .pytest_cache/
-logs/
+/logs/
 profiles.json
 settings_config.json
 automation_config.json
