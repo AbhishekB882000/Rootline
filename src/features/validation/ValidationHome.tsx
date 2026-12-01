@@ -82,7 +82,7 @@ function PlanCard({ s }: { s: PlanSummary }) {
         <span className={cn('text-2xs', due ? dueTone[due.state] : 'text-fg-subtle')}>{due ? due.text : `Due ${formatDate(plan.dueDate)}`}</span>
       </div>
       <ResultBar counts={s.counts} className="mt-2" />
-      <p className={cn('mt-2 text-2xs', s.openIssueIds.length ? 'font-medium text-danger' : 'text-fg-subtle')}>
+      <p className={cn('mt-2 text-2xs', s.openIssueIds.length ? 'font-medium text-danger-ink' : 'text-fg-subtle')}>
         {s.openIssueIds.length ? `${s.openIssueIds.length} open issue${s.openIssueIds.length > 1 ? 's' : ''} from this plan` : 'No open issues from this plan'}
       </p>
     </Link>
@@ -254,7 +254,7 @@ function ExecutionsTab({ planOptions }: { planOptions: { value: string; label: s
                 </td>
                 <td className="py-2">
                   {e.issueId ? (
-                    <Link to={`/issues/${e.issueId}`} onClick={(ev) => ev.stopPropagation()} className="text-2xs font-semibold text-danger hover:underline">
+                    <Link to={`/issues/${e.issueId}`} onClick={(ev) => ev.stopPropagation()} className="text-2xs font-semibold text-danger-ink hover:underline">
                       Issue
                     </Link>
                   ) : (

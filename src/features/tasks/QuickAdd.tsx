@@ -78,7 +78,7 @@ export function QuickAdd() {
               onClick={() => setPlanned(p)}
               className={cn(
                 'px-2.5',
-                planned === p ? (p ? 'bg-accent-soft text-accent-strong' : 'bg-major-soft text-major') : 'bg-surface text-fg-muted hover:bg-surface-2',
+                planned === p ? (p ? 'bg-accent-soft text-accent-strong' : 'bg-major-soft text-major-ink') : 'bg-surface text-fg-muted hover:bg-surface-2',
               )}
             >
               {p ? 'Planned' : 'Unplanned'}
@@ -92,7 +92,7 @@ export function QuickAdd() {
           <input type="checkbox" checked={startNow} onChange={(e) => setStartNow(e.target.checked)} className="accent-[var(--accent)]" />
           Start now
         </label>
-        {(create.isError || op.isError) && <span className="text-2xs text-danger">{(create.error ?? op.error)?.message}</span>}
+        {(create.isError || op.isError) && <span className="text-2xs text-danger-ink">{(create.error ?? op.error)?.message}</span>}
       </div>
     </form>
     {/* Outside the form: the dialog has its own form. */}

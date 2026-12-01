@@ -30,7 +30,7 @@ export function CaseFlags({ testCase }: { testCase: TestCase }) {
     <span className="inline-flex items-center gap-1 text-fg-subtle">
       {testCase.regression && <Repeat className="size-3" aria-label="Regression" />}
       {testCase.automated && <Bot className="size-3" aria-label="Automated" />}
-      {(testCase.parameterToConfirm || testCase.notesToConfirm) && <Flag className="size-3 text-warning" aria-label="Value to confirm" />}
+      {(testCase.parameterToConfirm || testCase.notesToConfirm) && <Flag className="size-3 text-warning-ink" aria-label="Value to confirm" />}
     </span>
   )
 }
@@ -86,7 +86,7 @@ function PlanBody({ detail }: { detail: PlanDetailData }) {
             </span>
             {due && <span className={dueTone[due.state]}>{due.text}</span>}
             {plan.signedOffAt && (
-              <span className="text-success">
+              <span className="text-success-ink">
                 Signed off by {plan.signedOffBy} {relativeTime(plan.signedOffAt)}
               </span>
             )}
@@ -277,7 +277,7 @@ function PlanBody({ detail }: { detail: PlanDetailData }) {
                           </td>
                           <td className="py-2">
                             {latest?.issueId ? (
-                              <Link to={`/issues/${latest.issueId}`} onClick={(e) => e.stopPropagation()} className="font-mono text-2xs font-semibold text-danger hover:underline">
+                              <Link to={`/issues/${latest.issueId}`} onClick={(e) => e.stopPropagation()} className="font-mono text-2xs font-semibold text-danger-ink hover:underline">
                                 Issue
                               </Link>
                             ) : (
@@ -341,7 +341,7 @@ function PlanBody({ detail }: { detail: PlanDetailData }) {
                 <Bot className="size-3" aria-hidden /> automated
               </span>
               <span className="flex items-center gap-1">
-                <Flag className="size-3 text-warning" aria-hidden /> value to confirm
+                <Flag className="size-3 text-warning-ink" aria-hidden /> value to confirm
               </span>
             </p>
           </Panel>

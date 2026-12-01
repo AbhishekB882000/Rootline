@@ -61,7 +61,7 @@ export function SavedFilters({ current, onApply }: SavedFiltersProps) {
           {f.name}
         </button>
         {removable && (
-          <button type="button" onClick={() => persist(custom.filter((c) => c.name !== f.name))} aria-label={`Delete saved filter ${f.name}`} className="hover:text-danger">
+          <button type="button" onClick={() => persist(custom.filter((c) => c.name !== f.name))} aria-label={`Delete saved filter ${f.name}`} className="hover:text-danger-ink">
             <X className="size-3" />
           </button>
         )}

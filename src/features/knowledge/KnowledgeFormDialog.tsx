@@ -97,7 +97,7 @@ export function KnowledgeFormDialog({ entry, onClose }: { entry?: KnowledgeEntry
             {(id) => <TextInput id={id} value={tags} onChange={(e) => setTags(e.target.value)} placeholder="ocpp, ccs2" />}
           </Field>
         </div>
-        {mutation.isError && <p className="text-2xs text-danger">{mutation.error.message}</p>}
+        {mutation.isError && <p className="text-2xs text-danger-ink">{mutation.error.message}</p>}
       </form>
     </Modal>
   )

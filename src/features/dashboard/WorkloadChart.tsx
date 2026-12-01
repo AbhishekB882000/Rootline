@@ -46,9 +46,9 @@ function ChartTooltip({ active, payload, label }: TooltipContentProps<TooltipVal
 export function WorkloadLegend({ data }: { data: WorkloadData }) {
   const totals = { planned: data.plannedHours, unplanned: data.unplannedHours }
   return (
-    <div className="flex items-center gap-3 text-2xs text-fg-muted">
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-2xs text-fg-muted">
       {SERIES.map((s) => (
-        <span key={s.key} className="flex items-center gap-1.5">
+        <span key={s.key} className="flex items-center gap-1.5 whitespace-nowrap">
           <span className="size-2.5 rounded-sm" style={{ background: s.color }} aria-hidden />
           {s.label} <span className="font-semibold tabular-nums text-fg">{hours(totals[s.key])}</span>
         </span>

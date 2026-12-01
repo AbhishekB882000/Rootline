@@ -40,7 +40,7 @@ function PinButton({ tool }: { tool: Tool }) {
       aria-pressed={tool.quickAccess}
       className="rounded p-1 hover:bg-surface-2"
     >
-      <Star className={cn('size-4', tool.quickAccess ? 'fill-warning text-warning' : 'text-fg-subtle')} />
+      <Star className={cn('size-4', tool.quickAccess ? 'fill-warning text-warning-ink' : 'text-fg-subtle')} />
     </button>
   )
 }

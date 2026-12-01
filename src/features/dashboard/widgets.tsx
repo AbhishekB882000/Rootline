@@ -48,7 +48,7 @@ export function AttentionList({ items }: { items: DashboardData['needsAttention'
           to={entityPath(i.ref)}
           recordKey={i.key}
           title={i.title}
-          detail={<span className={cn(i.reason.startsWith('Overdue') || i.severity === 'critical' ? 'text-danger' : 'text-fg-muted')}>{i.reason}</span>}
+          detail={<span className={cn(i.reason.startsWith('Overdue') || i.severity === 'critical' ? 'text-danger-ink' : 'text-fg-muted')}>{i.reason}</span>}
           aside={i.severity ? <SpecBadge spec={SEVERITY[i.severity]} /> : <SpecBadge spec={PRIORITY[i.priority]} />}
         />
       ))}
@@ -189,7 +189,7 @@ export function ValidationBoards({ boards }: { boards: DashboardData['validation
                 <span>{percent(summary.progress)} executed</span>
                 <span>{percent(summary.passRate)} pass</span>
                 {openQuestions > 0 && (
-                  <Link to={`/validation/${plan.id}`} className="font-medium text-major hover:underline">
+                  <Link to={`/validation/${plan.id}`} className="font-medium text-major-ink hover:underline">
                     {openQuestions} open question{openQuestions === 1 ? '' : 's'}
                   </Link>
                 )}
@@ -224,7 +224,7 @@ export function OpenIssuesTable({ rows }: { rows: DashboardData['topOpenIssues']
       <thead>
         <tr className="border-b-2 border-accent text-2xs text-fg-muted">
           <th className="py-1.5 pl-1 font-medium">Issue</th>
-          <th className="w-24 py-1.5 font-medium">Source</th>
+          <th className="hidden w-24 py-1.5 font-medium sm:table-cell">Source</th>
           <th className="w-28 py-1.5 font-medium">Status</th>
           <th className="hidden w-20 py-1.5 pr-1 text-right font-medium sm:table-cell">Updated</th>
         </tr>
@@ -242,7 +242,7 @@ export function OpenIssuesTable({ rows }: { rows: DashboardData['topOpenIssues']
                 <span className="truncate text-fg">{r.title}</span>
               </Link>
             </td>
-            <td className="py-1.5">
+            <td className="hidden py-1.5 sm:table-cell">
               <SpecBadge spec={ISSUE_SOURCE[r.source]} />
             </td>
             <td className="py-1.5">
@@ -279,12 +279,12 @@ const activityIcon: Record<ActivityAction, LucideIcon> = {
 }
 
 const activityTone: Partial<Record<ActivityAction, string>> = {
-  closed: 'text-success bg-success-soft',
-  verified: 'text-success bg-success-soft',
-  reopened: 'text-danger bg-danger-soft',
-  deleted: 'text-danger bg-danger-soft',
+  closed: 'text-success-ink bg-success-soft',
+  verified: 'text-success-ink bg-success-soft',
+  reopened: 'text-danger-ink bg-danger-soft',
+  deleted: 'text-danger-ink bg-danger-soft',
   fix_released: 'text-accent-strong bg-accent-soft',
-  executed: 'text-info bg-info-soft',
+  executed: 'text-info-ink bg-info-soft',
 }
 
 export function ActivityFeed({ items }: { items: DashboardData['recentActivity'] }) {
@@ -344,7 +344,7 @@ export function QuickTools({ tools }: { tools: DashboardData['quickTools'] }) {
 
 export function DashboardError({ onRetry }: { onRetry: () => void }) {
   return (
-    <div className="flex flex-col items-center gap-2 rounded-md border border-danger/40 bg-danger-soft p-6 text-sm text-danger">
+    <div className="flex flex-col items-center gap-2 rounded-md border border-danger/40 bg-danger-soft p-6 text-sm text-danger-ink">
       <AlertOctagon className="size-5" aria-hidden />
       Couldn't load the dashboard.
       <button type="button" onClick={onRetry} className="text-xs font-semibold underline">

@@ -3,8 +3,8 @@ import { at18, type DueState } from '@/lib/format'
 export { fromDateInput, toDateInput } from '@/lib/format'
 
 export const dueTone: Record<DueState, string> = {
-  overdue: 'text-danger font-semibold',
-  today: 'text-major font-semibold',
+  overdue: 'text-danger-ink font-semibold',
+  today: 'text-major-ink font-semibold',
   soon: 'text-fg',
   later: 'text-fg-subtle',
 }

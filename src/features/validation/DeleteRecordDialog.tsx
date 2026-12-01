@@ -64,7 +64,7 @@ export function DeleteRecordDialog({ target, recordKey, title, onClose, onDelete
             {(id) => <TextInput id={id} autoFocus value={typed} onChange={(e) => setTyped(e.target.value)} />}
           </Field>
         )}
-        {(loadError ?? remove.error) && <p className="text-2xs text-danger">{(loadError ?? remove.error)?.message}</p>}
+        {(loadError ?? remove.error) && <p className="text-2xs text-danger-ink">{(loadError ?? remove.error)?.message}</p>}
       </div>
     </Modal>
   )

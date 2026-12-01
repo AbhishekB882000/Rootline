@@ -13,9 +13,9 @@ import { useModels, useRecordExecution } from './hooks'
 type RunResult = Exclude<ExecutionResult, 'not_executed'>
 const RESULTS: RunResult[] = ['pass', 'fail', 'blocked']
 const resultStyle: Record<RunResult, string> = {
-  pass: 'border-success bg-success-soft text-success',
-  fail: 'border-danger bg-danger-soft text-danger',
-  blocked: 'border-major bg-major-soft text-major',
+  pass: 'border-success bg-success-soft text-success-ink',
+  fail: 'border-danger bg-danger-soft text-danger-ink',
+  blocked: 'border-major bg-major-soft text-major-ink',
 }
 
 interface RecordExecutionDialogProps {
@@ -201,11 +201,11 @@ export function RecordExecutionDialog({ testCase, plan, onClose }: RecordExecuti
                 )}
               </Field>
             )}
-            {failMode === 'none' && <p className="text-2xs text-danger">This failure won't be tracked anywhere except this run.</p>}
+            {failMode === 'none' && <p className="text-2xs text-danger-ink">This failure won't be tracked anywhere except this run.</p>}
           </div>
         )}
 
-        {record.isError && <p className="text-2xs text-danger">{record.error.message}</p>}
+        {record.isError && <p className="text-2xs text-danger-ink">{record.error.message}</p>}
       </form>
     </Modal>
   )

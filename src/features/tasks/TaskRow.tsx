@@ -9,10 +9,10 @@ import { TaskActions } from './TaskActions'
 import { dueTone } from './due'
 
 function StateIcon({ task }: { task: Task }) {
-  if (task.status === 'done') return <CheckCircle2 className="size-4 text-success" aria-label="Done" />
-  if (task.status === 'blocked') return <Ban className="size-4 text-danger" aria-label="Blocked" />
+  if (task.status === 'done') return <CheckCircle2 className="size-4 text-success-ink" aria-label="Done" />
+  if (task.status === 'blocked') return <Ban className="size-4 text-danger-ink" aria-label="Blocked" />
   if (task.status === 'in_progress')
-    return task.pausedAt ? <PauseCircle className="size-4 text-info" aria-label="Paused" /> : <CircleDot className="size-4 animate-pulse text-accent-strong" aria-label="Active" />
+    return task.pausedAt ? <PauseCircle className="size-4 text-info-ink" aria-label="Paused" /> : <CircleDot className="size-4 animate-pulse text-accent-strong" aria-label="Active" />
   return <Circle className="size-4 text-fg-subtle" aria-label="To do" />
 }
 
@@ -48,7 +48,7 @@ export function TaskRow({ task }: { task: Task }) {
         </div>
 
         {task.status === 'blocked' && task.blockedReason && (
-          <p className="mt-1.5 flex items-start gap-1.5 text-2xs text-danger">
+          <p className="mt-1.5 flex items-start gap-1.5 text-2xs text-danger-ink">
             <Ban className="mt-px size-3 shrink-0" aria-hidden />
             <span>{task.blockedReason}</span>
           </p>

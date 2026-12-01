@@ -113,7 +113,7 @@ function ToolCardActions({ tool }: { tool: Tool }) {
         {tool.hidden ? <Eye className="size-3.5" aria-hidden /> : <EyeOff className="size-3.5" aria-hidden />}
         {tool.hidden ? 'Show' : 'Hide'}
       </Button>
-      <Button size="sm" variant="ghost" disabled={busy} onClick={onDelete} title={`Delete ${tool.name}`} className="hover:text-danger">
+      <Button size="sm" variant="ghost" disabled={busy} onClick={onDelete} title={`Delete ${tool.name}`} className="hover:text-danger-ink">
         <Trash2 className="size-3.5" aria-hidden />
         Delete
       </Button>
@@ -391,7 +391,7 @@ function AutomationDetail({ id }: { id: string }) {
                         <SpecBadge spec={AUTOMATION_RESULT[r.result]} />
                       </td>
                       <td className="py-2 text-2xs tabular-nums text-fg-muted">
-                        {r.passed} / <span className={r.failed ? 'font-semibold text-danger' : ''}>{r.failed}</span>
+                        {r.passed} / <span className={r.failed ? 'font-semibold text-danger-ink' : ''}>{r.failed}</span>
                       </td>
                       <td className="py-2 pr-3 text-right text-2xs tabular-nums text-fg-muted">{duration(r.durationSec)}</td>
                     </tr>

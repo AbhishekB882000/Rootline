@@ -93,7 +93,7 @@ export function TaskFormDialog({ task, onClose }: TaskFormDialogProps) {
         <Field label="Description">
           {(id) => <TextArea id={id} rows={3} value={description} onChange={(e) => setDescription(e.target.value)} />}
         </Field>
-        {mutation.isError && <p className="text-2xs text-danger">{mutation.error.message}</p>}
+        {mutation.isError && <p className="text-2xs text-danger-ink">{mutation.error.message}</p>}
       </form>
     </Modal>
   )

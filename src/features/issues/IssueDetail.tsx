@@ -135,11 +135,11 @@ function IssueBody({ issue }: { issue: Issue }) {
               </Section>
               <div className="grid gap-2 sm:grid-cols-2">
                 <div className="rounded-md border border-success/30 bg-success-soft/50 p-2.5">
-                  <p className="text-2xs font-semibold uppercase tracking-wider text-success">Expected</p>
+                  <p className="text-2xs font-semibold uppercase tracking-wider text-success-ink">Expected</p>
                   <p className="mt-0.5 text-xs text-fg">{issue.expected}</p>
                 </div>
                 <div className="rounded-md border border-danger/30 bg-danger-soft/50 p-2.5">
-                  <p className="text-2xs font-semibold uppercase tracking-wider text-danger">Actual</p>
+                  <p className="text-2xs font-semibold uppercase tracking-wider text-danger-ink">Actual</p>
                   <p className="mt-0.5 text-xs text-fg">{issue.actual}</p>
                 </div>
               </div>

@@ -134,7 +134,7 @@ function CaseBody({ detail }: { detail: CaseDetailData }) {
                 </ol>
               </Section>
               <div className="rounded-md border border-success/30 bg-success-soft/50 p-2.5">
-                <p className="text-2xs font-semibold uppercase tracking-wider text-success">Expected</p>
+                <p className="text-2xs font-semibold uppercase tracking-wider text-success-ink">Expected</p>
                 <p className="mt-0.5 text-xs text-fg">{testCase.expected}</p>
               </div>
               {testCase.notes && (
@@ -180,7 +180,7 @@ function CaseBody({ detail }: { detail: CaseDetailData }) {
                         </td>
                         <td className="py-2">
                           {e.issueId ? (
-                            <Link to={`/issues/${e.issueId}`} className="text-2xs font-semibold text-danger hover:underline">
+                            <Link to={`/issues/${e.issueId}`} className="text-2xs font-semibold text-danger-ink hover:underline">
                               View issue
                             </Link>
                           ) : (

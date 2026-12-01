@@ -20,7 +20,8 @@ export function RecordRow({ to, recordKey, title, detail, aside, className }: Re
       <Link to={to} className="group flex items-start gap-3 px-1 py-2 hover:bg-surface-2">
         <span className="mt-px w-16 shrink-0 font-mono text-2xs font-semibold text-accent-strong">{recordKey}</span>
         <span className="min-w-0 flex-1">
-          <span className="block truncate text-xs font-medium text-fg group-hover:text-accent-strong">{title}</span>
+          {/* Phones wrap the title: next to the key and badges one line leaves only a few words. */}
+          <span className="block text-xs font-medium text-fg group-hover:text-accent-strong sm:truncate">{title}</span>
           {detail && <span className="mt-0.5 block text-2xs text-fg-muted">{detail}</span>}
         </span>
         {aside && <span className="flex shrink-0 flex-wrap items-center justify-end gap-1">{aside}</span>}

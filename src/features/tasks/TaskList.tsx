@@ -69,7 +69,7 @@ function WeekSummary() {
   const total = data.plannedHours + data.unplannedHours
   return (
     <span>
-      This week: {hours(data.plannedHours)} planned · <span className="font-medium text-major">{hours(data.unplannedHours)} unplanned</span>
+      This week: {hours(data.plannedHours)} planned · <span className="font-medium text-major-ink">{hours(data.unplannedHours)} unplanned</span>
       {total > 0 && ` (${percent(data.unplannedHours / total)})`} · {data.interruptions} interruption{data.interruptions === 1 ? '' : 's'} logged
     </span>
   )

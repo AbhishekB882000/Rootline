@@ -56,7 +56,7 @@ export function EditableText({ title, value, placeholder, onSave, info }: Editab
               Save
             </Button>
           </div>
-          {error && <p className="text-2xs text-danger">{error}</p>}
+          {error && <p className="text-2xs text-danger-ink">{error}</p>}
         </div>
       )}
     </Panel>

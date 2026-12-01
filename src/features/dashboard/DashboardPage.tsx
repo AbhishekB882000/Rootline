@@ -1,6 +1,7 @@
 import { Link } from 'react-router'
-import { AlertTriangle, CalendarClock, Hourglass, PlayCircle, RefreshCw, ShieldCheck } from 'lucide-react'
+import { AlertTriangle, Bug, CalendarClock, FileSpreadsheet, Hourglass, ListPlus, PlayCircle, RefreshCw, ShieldCheck } from 'lucide-react'
 import { PageHeader } from '@/components/layout/PageHeader'
+import { EmptyState } from '@/components/ui/EmptyState'
 import { KpiCard } from '@/components/ui/KpiCard'
 import { Panel } from '@/components/ui/Panel'
 import { SeverityTile } from '@/components/ui/SeverityTile'
@@ -27,7 +28,7 @@ function DashboardSkeleton() {
     <div className="space-y-3" aria-label="Loading dashboard">
       <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
         {Array.from({ length: 5 }, (_, i) => (
-          <div key={i} className="h-[86px] animate-pulse rounded-lg bg-surface-2" />
+          <div key={i} className={cn('h-[86px] animate-pulse rounded-lg bg-surface-2', i === 4 && 'col-span-2 md:col-span-1')} />
         ))}
       </div>
       <div className="grid gap-3 lg:grid-cols-2">
@@ -36,6 +37,43 @@ function DashboardSkeleton() {
         ))}
       </div>
     </div>
+  )
+}
+
+/** "3 critical · 2 overdue": only the parts that are not zero. */
+function countsLine(parts: [number, string][]): string | undefined {
+  const shown = parts.filter(([n]) => n > 0).map(([n, label]) => `${n} ${label}`)
+  return shown.length ? shown.join(' · ') : undefined
+}
+
+const startLink =
+  'inline-flex h-7 shrink-0 items-center gap-1.5 rounded-sm border border-border-strong bg-surface px-2.5 text-xs font-medium text-fg transition-colors hover:border-accent hover:text-accent-strong'
+
+/** Shown while nothing is in flight (first run, or everything done): the three ways work gets in. */
+function GetStarted() {
+  return (
+    <section className="mt-3 flex flex-wrap items-center justify-between gap-x-6 gap-y-3 rounded-md border border-accent/40 bg-accent-soft px-4 py-3">
+      <div className="min-w-0">
+        <h2 className="text-sm font-semibold text-fg">Nothing in flight</h2>
+        <p className="mt-0.5 text-xs text-fg-muted">
+          Add the work you're doing and the bugs you find. This page then shows what needs you, what you paused and what you're waiting on.
+        </p>
+      </div>
+      <div className="flex flex-wrap gap-2">
+        <Link to="/tasks?new=1" className={startLink}>
+          <ListPlus className="size-3.5" aria-hidden />
+          New task
+        </Link>
+        <Link to="/issues?new=1" className={startLink}>
+          <Bug className="size-3.5" aria-hidden />
+          New issue
+        </Link>
+        <Link to="/validation" className={startLink}>
+          <FileSpreadsheet className="size-3.5" aria-hidden />
+          Import test workbook
+        </Link>
+      </div>
+    </section>
   )
 }
 
@@ -49,18 +87,17 @@ export default function DashboardPage() {
   const header = (
     <PageHeader
       title="Dashboard"
-      meta={
-        <span className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={() => refetch()}
-            className="flex h-6 items-center gap-1.5 rounded-sm border border-accent px-2 text-2xs font-medium text-accent-strong hover:bg-accent-soft"
-          >
-            <RefreshCw className={cn('size-3', isFetching && 'animate-spin')} aria-hidden />
-            Refresh
-          </button>
-          {dataUpdatedAt > 0 && <span>Refreshed {relativeTime(new Date(dataUpdatedAt).toISOString())} · auto every 1 min</span>}
-        </span>
+      meta={dataUpdatedAt > 0 ? `Updated ${relativeTime(new Date(dataUpdatedAt).toISOString())} · refreshes every minute` : undefined}
+      actions={
+        <button
+          type="button"
+          onClick={() => refetch()}
+          disabled={isFetching}
+          className="flex h-7 items-center gap-1.5 rounded-sm border border-border-strong bg-surface px-2.5 text-xs font-medium text-fg-muted transition-colors hover:border-accent hover:text-accent-strong disabled:opacity-60"
+        >
+          <RefreshCw className={cn('size-3.5', isFetching && 'animate-spin')} aria-hidden />
+          {isFetching ? 'Refreshing' : 'Refresh'}
+        </button>
       }
     />
   )
@@ -69,18 +106,36 @@ export default function DashboardPage() {
   if (isError) return (<>{header}<DashboardError onRetry={() => refetch()} /></>)
 
   const { kpis, overview } = data
+  const critical = data.openIssuesBySeverity.critical
+  const nothingInFlight =
+    overview.openIssues === 0 && kpis.inProgress === 0 && data.resume.length === 0 && data.waiting.length === 0 && data.deadlines.length === 0
 
   return (
     <>
       {header}
 
       <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
-        <KpiCard label="Needs Attention" value={kpis.needsAttention} icon={AlertTriangle} to="/issues?severity=critical" />
-        <KpiCard label="In Progress" value={kpis.inProgress} icon={PlayCircle} to="/tasks" />
+        <KpiCard
+          label="Needs Attention"
+          value={kpis.needsAttention}
+          icon={AlertTriangle}
+          to="/issues?severity=critical"
+          alert={kpis.needsAttention > 0}
+          detail={countsLine([[critical, 'critical'], [overview.overdue, 'overdue']])}
+        />
+        <KpiCard
+          label="In Progress"
+          value={kpis.inProgress}
+          icon={PlayCircle}
+          to="/tasks"
+          detail={countsLine([[overview.blockedTasks, 'blocked']])}
+        />
         <KpiCard label="Waiting on Others" value={kpis.waitingOnOthers} icon={Hourglass} to="/tasks?view=waiting" />
         <KpiCard label="Awaiting Verification" value={kpis.awaitingVerification} icon={ShieldCheck} to="/issues?status=fix_available%2Cverifying" />
-        <KpiCard label="Due This Week" value={kpis.dueThisWeek} icon={CalendarClock} to="/validation" />
+        <KpiCard label="Due This Week" value={kpis.dueThisWeek} icon={CalendarClock} to="/validation" className="col-span-2 md:col-span-1" />
       </div>
+
+      {nothingInFlight && <GetStarted />}
 
       {/* 1. What needs me now? */}
       <div className="mt-3 grid gap-3 xl:grid-cols-2">
@@ -88,13 +143,19 @@ export default function DashboardPage() {
           <AttentionList items={data.needsAttention} />
         </Panel>
         <Panel title="Open Issues" info="All sources, most severe first">
-          <div className="mb-3 grid grid-cols-4 gap-2">
-            <SeverityTile label="Total" value={overview.openIssues} tone="neutral" />
-            <SeverityTile label="Critical" value={data.openIssuesBySeverity.critical} tone="danger" />
-            <SeverityTile label="Major" value={data.openIssuesBySeverity.major} tone="major" />
-            <SeverityTile label="Minor" value={data.openIssuesBySeverity.minor} tone="warning" />
-          </div>
-          <OpenIssuesTable rows={data.topOpenIssues} />
+          {overview.openIssues === 0 ? (
+            <EmptyState message="No open issues." />
+          ) : (
+            <>
+              <div className="mb-3 grid grid-cols-4 gap-2">
+                <SeverityTile label="Total" value={overview.openIssues} tone="neutral" />
+                <SeverityTile label="Critical" value={critical} tone="danger" />
+                <SeverityTile label="Major" value={data.openIssuesBySeverity.major} tone="major" />
+                <SeverityTile label="Minor" value={data.openIssuesBySeverity.minor} tone="warning" />
+              </div>
+              <OpenIssuesTable rows={data.topOpenIssues} />
+            </>
+          )}
         </Panel>
       </div>
 
@@ -108,19 +169,7 @@ export default function DashboardPage() {
         </Panel>
       </div>
 
-      <Panel
-        title="Validation Test Suites"
-        info="Active test plans: latest result per case. Click a suite to see its cases."
-        className="mt-3"
-        actions={
-          <Link to="/validation" className="text-2xs font-medium text-accent-strong hover:underline">
-            Open Validation
-          </Link>
-        }
-      >
-        <ValidationBoards boards={data.validation} />
-      </Panel>
-
+      {/* Then what to verify and what is due, before the broader validation picture. */}
       <div className="mt-3 grid gap-3 xl:grid-cols-2">
         <Panel title="Bugs Awaiting Verification" info="Fix available or under retest">
           <VerificationList items={data.awaitingVerification} />
@@ -129,6 +178,19 @@ export default function DashboardPage() {
           <DeadlineList items={data.deadlines} />
         </Panel>
       </div>
+
+      <Panel
+        title="Validation Test Suites"
+        info="Active test plans: latest result per case. Click a suite to see its cases."
+        className="mt-3"
+        actions={
+          <Link to="/validation" className="text-xs font-medium text-accent-strong hover:underline">
+            Open Validation
+          </Link>
+        }
+      >
+        <ValidationBoards boards={data.validation} />
+      </Panel>
 
       <div className="mt-3 grid gap-3 xl:grid-cols-2">
         <Panel title="Planned vs Unplanned Work" info="Hours logged per day, last 7 days" actions={<WorkloadLegend data={data.workload} />}>

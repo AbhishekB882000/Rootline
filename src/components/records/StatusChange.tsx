@@ -82,7 +82,7 @@ export function StatusChange<S extends string>({ recordKey, current, statuses, s
           <Field label="Note" hint="Optional. Goes on the activity timeline.">
             {(id) => <TextArea id={id} autoFocus rows={2} value={note} onChange={(e) => setNote(e.target.value)} />}
           </Field>
-          {error && <p className="mt-2 text-2xs text-danger">{error}</p>}
+          {error && <p className="mt-2 text-2xs text-danger-ink">{error}</p>}
         </Modal>
       )}
     </>

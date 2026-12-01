@@ -105,7 +105,7 @@ export function CloseIssueDialog({ issue, onDone }: { issue: Issue; onDone: () =
           </Field>
         </div>
         {(changeStatus.isError || createEntry.isError) && (
-          <p className="text-2xs text-danger">{(changeStatus.error ?? createEntry.error)?.message}</p>
+          <p className="text-2xs text-danger-ink">{(changeStatus.error ?? createEntry.error)?.message}</p>
         )}
       </div>
     </Modal>

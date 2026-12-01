@@ -41,7 +41,7 @@ export function SignOffDialog({ detail, onClose }: { detail: PlanDetail; onClose
       <ul className="space-y-1.5">
         {checks.map((c) => (
           <li key={c.text} className="flex items-center gap-2 text-xs">
-            {c.ok ? <CheckCircle2 className="size-4 shrink-0 text-success" aria-label="Met" /> : <XCircle className="size-4 shrink-0 text-danger" aria-label="Not met" />}
+            {c.ok ? <CheckCircle2 className="size-4 shrink-0 text-success-ink" aria-label="Met" /> : <XCircle className="size-4 shrink-0 text-danger-ink" aria-label="Not met" />}
             <span className={c.ok ? 'text-fg' : 'font-medium text-fg'}>{c.text}</span>
           </li>
         ))}
@@ -59,7 +59,7 @@ export function SignOffDialog({ detail, onClose }: { detail: PlanDetail; onClose
           )}
         </Field>
       </div>
-      {signOff.isError && <p className="mt-2 text-2xs text-danger">{signOff.error.message}</p>}
+      {signOff.isError && <p className="mt-2 text-2xs text-danger-ink">{signOff.error.message}</p>}
     </Modal>
   )
 }

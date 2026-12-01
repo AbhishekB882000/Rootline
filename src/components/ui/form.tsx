@@ -20,7 +20,7 @@ export function Field({ label, required, hint, className, children }: FieldProps
     <div className={cn('flex flex-col gap-1', className)}>
       <label htmlFor={id} className="text-2xs font-medium text-fg-muted">
         {label}
-        {required && <span className="text-danger"> *</span>}
+        {required && <span className="text-danger-ink"> *</span>}
       </label>
       {children(id)}
       {hint && <p className="text-2xs text-fg-subtle">{hint}</p>}

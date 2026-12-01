@@ -54,7 +54,7 @@ export function StatusActions({ issue }: { issue: Issue }) {
           </Button>
         ))}
       </div>
-      {changeStatus.isError && <p className="mt-1 text-2xs text-danger">{changeStatus.error.message}</p>}
+      {changeStatus.isError && <p className="mt-1 text-2xs text-danger-ink">{changeStatus.error.message}</p>}
 
       {dialog === 'close' && <CloseIssueDialog issue={issue} onDone={closeDialog} />}
 

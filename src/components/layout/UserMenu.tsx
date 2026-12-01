@@ -124,7 +124,7 @@ export function UserMenu() {
             <Upload className="size-3.5 text-fg-muted" aria-hidden />
             Import backup…
           </button>
-          <button type="button" role="menuitem" className={`${item} text-danger`} onClick={() => setErasing(true)}>
+          <button type="button" role="menuitem" className={`${item} text-danger-ink`} onClick={() => setErasing(true)}>
             <Trash2 className="size-3.5" aria-hidden />
             Erase all data…
           </button>

@@ -76,7 +76,7 @@ export function TaskActions({ task, compact }: TaskActionsProps) {
   return (
     <div onClick={stop} className="flex flex-col items-end gap-1">
       <div className={cn('flex items-center', compact ? 'gap-0.5' : 'flex-wrap gap-2')}>{buttons}</div>
-      {op.isError && <p className="max-w-64 text-right text-2xs text-danger">{op.error.message}</p>}
+      {op.isError && <p className="max-w-64 text-right text-2xs text-danger-ink">{op.error.message}</p>}
       {dialog === 'pause' && <PauseDialog task={task} onDone={close} />}
       {dialog === 'switch' && active && <PauseDialog task={active} switchTo={task} onDone={close} />}
       {dialog === 'block' && <BlockDialog task={task} onDone={close} />}

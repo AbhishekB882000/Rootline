@@ -52,7 +52,7 @@ function LinkPicker({ owner, existing, onClose }: { owner: EntityRef; existing: 
           </li>
         ))}
       </ul>
-      {link.isError && <p className="mt-2 text-2xs text-danger">{link.error.message}</p>}
+      {link.isError && <p className="mt-2 text-2xs text-danger-ink">{link.error.message}</p>}
     </Modal>
   )
 }
@@ -114,7 +114,7 @@ export function LinkedRecords({ refs, owner }: LinkedRecordsProps) {
                         type="button"
                         onClick={() => unlink.mutate(r.ref)}
                         disabled={unlink.isPending}
-                        className="rounded p-0.5 text-fg-subtle opacity-0 hover:bg-surface-2 hover:text-danger focus:opacity-100 group-hover:opacity-100"
+                        className="rounded p-0.5 text-fg-subtle opacity-0 hover:bg-surface-2 hover:text-danger-ink focus:opacity-100 group-hover:opacity-100"
                         aria-label={`Unlink ${r.key}`}
                         title={`Unlink ${r.key}`}
                       >

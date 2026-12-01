@@ -42,7 +42,7 @@ export function FormDialog({ title, description, submitLabel, valid, pending, er
     >
       <form id={formId} onSubmit={submit} className="space-y-3">
         {children}
-        {error && <p className="text-2xs text-danger">{error}</p>}
+        {error && <p className="text-2xs text-danger-ink">{error}</p>}
       </form>
     </Modal>
   )

@@ -37,7 +37,7 @@ export function IssueLifecycle({ status }: { status: IssueStatus }) {
         })}
       </ol>
       {status === 'reopened' && (
-        <p className="mt-2 flex items-center justify-center gap-1.5 text-2xs font-medium text-danger">
+        <p className="mt-2 flex items-center justify-center gap-1.5 text-2xs font-medium text-danger-ink">
           <RotateCcw className="size-3" aria-hidden />
           Reopened after failed verification — back in investigation
         </p>

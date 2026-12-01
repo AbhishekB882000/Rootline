@@ -65,7 +65,7 @@ function TimeLog({ task }: { task: Task }) {
         <Button size="sm" type="submit" disabled={!(Number(custom) > 0) || op.isPending}>
           Add
         </Button>
-        {op.isError && <span className="text-2xs text-danger">{op.error.message}</span>}
+        {op.isError && <span className="text-2xs text-danger-ink">{op.error.message}</span>}
       </form>
       {entries.length === 0 ? (
         <p className="text-xs text-fg-subtle">No time logged yet.</p>
@@ -152,7 +152,7 @@ function TaskBody({ task }: { task: Task }) {
 
           {task.status === 'blocked' && (
             <section className="rounded-md border border-danger/40 bg-danger-soft/50 p-3">
-              <p className="flex items-center gap-1.5 text-2xs font-semibold uppercase tracking-wider text-danger">
+              <p className="flex items-center gap-1.5 text-2xs font-semibold uppercase tracking-wider text-danger-ink">
                 <Ban className="size-3.5" aria-hidden />
                 Blocked
               </p>

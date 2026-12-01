@@ -138,7 +138,7 @@ function ImportReview({ file, read, planId, onDone, onClose }: { file: string; r
 
           {preview.problems.length > 0 && (
             <div>
-              <h3 className="mb-1 text-2xs font-semibold uppercase tracking-wider text-danger">{count(preview.problems.length, 'row problem')}: these won't be imported as written</h3>
+              <h3 className="mb-1 text-2xs font-semibold uppercase tracking-wider text-danger-ink">{count(preview.problems.length, 'row problem')}: these won't be imported as written</h3>
               <ul className="max-h-32 divide-y divide-border overflow-y-auto rounded-md border border-danger/40 text-xs">
                 {preview.problems.map((p, i) => (
                   <li key={i} className="px-2.5 py-1.5 text-fg">
@@ -186,7 +186,7 @@ function ImportDone({ result, onClose }: { result: ImportResult; onClose: () => 
         <p>
           {count(result.newCases, 'new case')}, {count(result.changedCases, 'case')} changed, {count(result.runs, 'result')} recorded.
         </p>
-        {result.failedRuns > 0 && <p className="text-danger">{count(result.failedRuns, 'failed run')} recorded without an issue. Open the case to raise one so the failure is tracked.</p>}
+        {result.failedRuns > 0 && <p className="text-danger-ink">{count(result.failedRuns, 'failed run')} recorded without an issue. Open the case to raise one so the failure is tracked.</p>}
       </div>
     </Modal>
   )
@@ -228,7 +228,7 @@ function ImportExcelDialog({ planId, onClose }: { planId?: string; onClose: () =
         </Button>
         <input ref={fileRef} type="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" className="hidden" aria-label="Excel file" onChange={choose} />
         <p className="text-2xs text-fg-muted">You will see what changes before anything is saved. Cases are matched by Case ID, and cases missing from the file are not deleted.</p>
-        {read.isError && <p className="text-2xs text-danger">{read.error.message}</p>}
+        {read.isError && <p className="text-2xs text-danger-ink">{read.error.message}</p>}
       </div>
     </Modal>
   )
@@ -273,7 +273,7 @@ export function ExcelActions({ planId, defaultPlanId, canImport = true, canExpor
   const close = () => setDialog(null)
   return (
     <>
-      {exporting.isError && <span className="self-center text-2xs text-danger">{exporting.error.message}</span>}
+      {exporting.isError && <span className="self-center text-2xs text-danger-ink">{exporting.error.message}</span>}
       {canImport && (
         <Button size="sm" onClick={() => setDialog('import')}>
           <Upload className="size-3.5" aria-hidden />

@@ -16,9 +16,11 @@ interface PanelProps {
 /** White bordered card with a compact title row. The standard container for dashboard widgets. */
 export function Panel({ title, info, actions, className, bodyClassName, children }: PanelProps) {
   return (
-    <section className={cn('flex flex-col rounded-md border border-border bg-surface shadow-card', className)}>
+    // min-w-0: as a grid/flex item a panel must be allowed to shrink below its content's
+    // natural width, or a wide table or badge row pushes it past the screen on mobile.
+    <section className={cn('flex min-w-0 flex-col rounded-md border border-border bg-surface shadow-card', className)}>
       {(title || actions) && (
-        <div className="flex min-h-11 items-center justify-between gap-2 px-3 pt-2">
+        <div className="flex min-h-11 flex-wrap items-center justify-between gap-x-2 gap-y-1 px-3 pt-2">
           {title && (
             <h2 className="flex items-center gap-1.5 text-sm font-semibold text-fg">
               {title}

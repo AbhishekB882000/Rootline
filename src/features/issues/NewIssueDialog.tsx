@@ -134,7 +134,7 @@ export function NewIssueDialog({ onClose }: { onClose: () => void }) {
             {(id) => <TextArea id={id} rows={2} value={actual} onChange={(e) => setActual(e.target.value)} />}
           </Field>
         </div>
-        {create.isError && <p className="text-2xs text-danger">{create.error.message}</p>}
+        {create.isError && <p className="text-2xs text-danger-ink">{create.error.message}</p>}
       </form>
     </Modal>
   )

@@ -36,7 +36,7 @@ function LogFailures({ onLog, pending, error }: { onLog: (failed: number, tested
       <Button size="sm" type="submit" disabled={pending || !tested || failed === ''}>
         Log
       </Button>
-      {error && <span className="text-danger">{error}</span>}
+      {error && <span className="text-danger-ink">{error}</span>}
     </form>
   )
 }

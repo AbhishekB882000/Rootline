@@ -31,11 +31,11 @@ function QuestionRow({ question, plan, editable }: { question: PlanQuestion; pla
               Save
             </Button>
           </div>
-          {answerQuestion.isError && <p className="text-2xs text-danger">{answerQuestion.error.message}</p>}
+          {answerQuestion.isError && <p className="text-2xs text-danger-ink">{answerQuestion.error.message}</p>}
         </div>
       ) : (
         <div className="mt-0.5 flex items-start justify-between gap-2">
-          {question.answer ? <p className="min-w-0 whitespace-pre-line text-xs font-medium text-success">{question.answer}</p> : <span />}
+          {question.answer ? <p className="min-w-0 whitespace-pre-line text-xs font-medium text-success-ink">{question.answer}</p> : <span />}
           {editable && (
             <button type="button" onClick={() => setDraft(question.answer ?? '')} className="shrink-0 text-2xs font-medium text-accent-strong hover:underline">
               {question.answer ? 'Edit' : 'Answer'}
@@ -56,7 +56,7 @@ export function PlanQuestions({ plan, editable }: { plan: TestPlan; editable: bo
   return (
     <Panel title={open ? `Open Questions (${open} open)` : 'Open Questions'} info="Items to confirm before the limits in this plan can be trusted" bodyClassName="max-h-96 overflow-y-auto">
       {open === 0 && (
-        <p className="mb-2 flex items-center gap-1.5 text-xs text-success">
+        <p className="mb-2 flex items-center gap-1.5 text-xs text-success-ink">
           <MessageCircleQuestion className="size-3.5" aria-hidden />
           All answered.
         </p>

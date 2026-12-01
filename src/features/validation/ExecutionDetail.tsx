@@ -56,7 +56,7 @@ export function ExecutionDetail({ id }: { id: string }) {
             </Link>
           )}
           {e.issueId && (
-            <Link to={`/issues/${e.issueId}`} className="text-2xs font-semibold text-danger hover:underline">
+            <Link to={`/issues/${e.issueId}`} className="text-2xs font-semibold text-danger-ink hover:underline">
               Raised issue
             </Link>
           )}

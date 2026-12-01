@@ -27,12 +27,13 @@
 
   --fg: #1a1f24;
   --fg-muted: #555e68;
-  --fg-subtle: #8a929c;
+  /* 4.5:1 on white, surface-2 and surface-3 (WCAG AA for the 10-11px meta text). */
+  --fg-subtle: #646c76;
 
   --accent: #1fbfb8;
   --accent-hover: #17a9a3;
-  /* Accent for text/numbers on white, darker for contrast. */
-  --accent-strong: #0f9e98;
+  /* Accent for text/numbers on white, darker for contrast (4.5:1 on white and accent-soft). */
+  --accent-strong: #0c7b77;
   --accent-fg: #ffffff;
   --accent-soft: #e4f8f7;
 
@@ -57,6 +58,19 @@
   --violet-soft: #f2edfc;
   --neutral: #6b7280;
   --neutral-soft: #f1f2f4;
+
+  /*
+   * Text ("ink") versions of the tones. The solid tones above stay bright for dots, bars and
+   * rules; on white they are too light for small text (orange 2.8:1, yellow 2.1:1). Each ink
+   * reaches 4.5:1 on white, surface-2 and its own soft badge background.
+   */
+  --danger-ink: #cc2d2d;
+  --major-ink: #aa5813;
+  --warning-ink: #8f6800;
+  --success-ink: #117f3a;
+  --info-ink: #2563eb;
+  --violet-ink: #7c4dda;
+  --neutral-ink: #676d7b;
 
   --ring: #1fbfb866;
 
@@ -112,6 +126,15 @@
   --neutral: #9aa3b2;
   --neutral-soft: #222833;
 
+  /* On the dark surfaces the solid tones already pass 4.5:1 as text. */
+  --danger-ink: var(--danger);
+  --major-ink: var(--major);
+  --warning-ink: var(--warning);
+  --success-ink: var(--success);
+  --info-ink: var(--info);
+  --violet-ink: var(--violet);
+  --neutral-ink: var(--neutral);
+
   --ring: #2ccdc580;
 
   /* Validated separately against the dark surface. */
@@ -162,6 +185,14 @@
   --color-violet-soft: var(--violet-soft);
   --color-neutral: var(--neutral);
   --color-neutral-soft: var(--neutral-soft);
+
+  --color-danger-ink: var(--danger-ink);
+  --color-major-ink: var(--major-ink);
+  --color-warning-ink: var(--warning-ink);
+  --color-success-ink: var(--success-ink);
+  --color-info-ink: var(--info-ink);
+  --color-violet-ink: var(--violet-ink);
+  --color-neutral-ink: var(--neutral-ink);
 
   --color-ring: var(--ring);
 }

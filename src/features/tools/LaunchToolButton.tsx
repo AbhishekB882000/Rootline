@@ -27,12 +27,12 @@ export function LaunchToolButton({ tool, className }: { tool: Tool; className?: 
   return (
     <span className={cn('inline-flex items-center gap-2', className)}>
       {launch.isError && (
-        <span role="alert" className="max-w-md text-right text-2xs leading-snug text-danger">
+        <span role="alert" className="max-w-md text-right text-2xs leading-snug text-danger-ink">
           {launch.error.message}
         </span>
       )}
       {isSuccess && (
-        <span role="status" className="text-2xs text-success">
+        <span role="status" className="text-2xs text-success-ink">
           Started in a new window
         </span>
       )}

@@ -53,7 +53,7 @@ export function PauseDialog({ task, switchTo, onDone }: PauseDialogProps) {
         <Field label="Where did you stop?" required hint={task.resumeNote ? `Previous note: ${task.resumeNote}` : 'e.g. Steps 1–4 done; next: repeat with door interlock open.'}>
           {(id) => <TextInput id={id} autoFocus maxLength={200} value={note} onChange={(e) => setNote(e.target.value)} />}
         </Field>
-        {op.isError && <p className="text-2xs text-danger">{op.error.message}</p>}
+        {op.isError && <p className="text-2xs text-danger-ink">{op.error.message}</p>}
       </form>
     </Modal>
   )
@@ -101,7 +101,7 @@ export function BlockDialog({ task, onDone }: { task: Task; onDone: () => void }
             {(id) => <TextInput id={id} value={resumeNote} onChange={(e) => setResumeNote(e.target.value)} />}
           </Field>
         )}
-        {op.isError && <p className="text-2xs text-danger">{op.error.message}</p>}
+        {op.isError && <p className="text-2xs text-danger-ink">{op.error.message}</p>}
       </form>
     </Modal>
   )
