@@ -14,3 +14,6 @@
 *.webp binary
 *.jfif binary
 *.ico binary
+
+# Impeccable's POSIX launcher runs under sh/Git Bash: it must keep LF line endings.
+.claude/skills/impeccable/scripts/impeccable text eol=lf
