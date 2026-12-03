@@ -1,6 +1,7 @@
 """Hardware stand-ins for the self-tests and the EV Simulator dry run: a fake BEG1K075G module
 on a python-can virtual bus (it confirms set commands like the real module) and a fake
 charger BLE link. No hardware, no Bluetooth."""
+import concurrent.futures
 import struct
 import threading
 import time
@@ -23,6 +24,8 @@ class FakeModule(threading.Thread):
         self.writes, self.stop = [], False
         self.silent_at = None               # unplug(): CAN cable pulled, nothing in or out
         self.self_off_s = 10.0              # like the real module: OFF after this long without CAN
+        self.alarm = None                   # (byte, bit) of status register 11 10, see smr_can.STATUS_BITS
+        self.confirm_off = True             # False: ON / OFF commands are not answered
 
     def unplug(self):
         self.silent_at = time.monotonic()
@@ -45,7 +48,10 @@ class FakeModule(threading.Thread):
             if p["cmd"] == S.CMD_WRITE:
                 enum = reg in ((0x11, 0x10), (0x21, 0x10), (0x11, 0x20), (0x11, 0x26))
                 self.writes.append((reg, d[7] if enum else S.value_of(d)))
-                if reg == (0x11, 0x10): self.on = d[7] == 0xA0
+                if reg == (0x11, 0x10):
+                    self.on = d[7] == 0xA0
+                    if not self.confirm_off:
+                        continue
                 if reg == (0x21, 0x10): self.mode = d[7]
                 if reg == (0x11, 0x02):
                     self.ilim = S.value_of(d)
@@ -65,7 +71,11 @@ class FakeModule(threading.Thread):
             sink = self.sink_a() * 1000
             vals = {(0x11, 0x01): int(self.dc_v * 1000), (0x11, 0x02): -int(sink), (0x11, 0x30): 1_000_000,
                     (0x11, 0x31): 150_000, (0x11, 0x32): 73_000, (0x11, 0x33): 22_000_000}
-            if reg == (0x11, 0x10): out = bytes([0x11, 0x10, 0, 0, 0, 0, 0 if self.on else 1, 0])
+            if reg == (0x11, 0x10):
+                out = bytearray([0x11, 0x10, 0, 0, 0, 0, 0 if self.on else 1, 0])
+                if self.alarm:
+                    out[self.alarm[0]] |= 1 << self.alarm[1]
+                out = bytes(out)
             elif reg == (0x11, 0x11): out = bytes([0x11, 0x11, 0, 0, 0, 0, 0, 1 if self.mode == 0xA1 else 0])
             else: out = bytes(reg) + b"\0\0" + struct.pack(">i", vals.get(reg, 0))
             self.bus.send(can.Message(arbitration_id=S.make_id(S.CMD_READ, S.CONTROLLER_ADDR, 0x00),
@@ -90,6 +100,7 @@ class FakeBle:
                        "10AC14": 0.0, "10ACA7": 0.0, "10ACA9": 0.0, "10AC56": 3, "10AC67": 4}
         self.fail = None
         self.connected, self.address = True, "AC:D9:29:8E:5E:0B"
+        self.reachable, self.connects = True, 0       # reachable = False: the charger is off
         self.requests, self.active, self.max_active = [], 0, 0
         self._lock = threading.Lock()
 
@@ -100,6 +111,8 @@ class FakeBle:
         try:
             self.requests.append(definition.header)
             time.sleep(0.03)
+            if not self.connected:
+                raise ble_link.BleError("The charger is not connected over BLE.")
             if definition.header == self.fail:
                 raise ble_link.BleError(f"No reply to {definition.header} within 1 s.")
             value = self.values[definition.header]
@@ -110,6 +123,26 @@ class FakeBle:
 
     def read_int(self, definition, **kw):
         return int(self.read_float(definition, **kw))
+
+    def connect(self, address):
+        self.connects += 1
+        self.connected = self.reachable
+        future = concurrent.futures.Future()
+        if self.reachable:
+            future.set_result(None)
+        else:
+            future.set_exception(ble_link.BleError("Device not found."))
+        return future
+
+    def disconnect(self):
+        self.connected = False
+        future = concurrent.futures.Future()
+        future.set_result(None)
+        return future
+
+    def power_cut(self):
+        """The charger loses power: the link drops and it cannot be found."""
+        self.reachable = self.connected = False
 
     def close(self):
         pass

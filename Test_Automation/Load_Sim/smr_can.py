@@ -274,6 +274,8 @@ class SMRBus:
         self._watch = SendWatch()
         self.overruns = self.wire_errors = 0
         self._reconn = Reconnector()
+        self._want_reopen = threading.Event()
+        self._io = threading.Lock()          # the adapter is never sent to while it is being reopened
         self.commanded_on = False
         self.commanded_mode: Optional[int] = None
         self.setpoints: Dict[str, float] = {}
@@ -303,11 +305,12 @@ class SMRBus:
         self.overruns = self.wire_errors = 0
         self._reconn = Reconnector()
         self._txq.clear()
+        self._want_reopen.clear()
         self._stop.clear()
         self._note(f"Opened {interface} channel {channel} at {BITRATE // 1000} kbit/s, "
                    f"module address {self.addr:02X}", "SYS")
-        self._threads = [threading.Thread(target=self._rx_loop, name=f"{self.name}-rx", daemon=True),
-                         threading.Thread(target=self._poll_loop, name=f"{self.name}-poll", daemon=True)]
+        self._threads = [threading.Thread(target=self._guard, args=(self._rx_loop,), name=f"{self.name}-rx", daemon=True),
+                         threading.Thread(target=self._guard, args=(self._poll_loop,), name=f"{self.name}-poll", daemon=True)]
         for t in self._threads:
             t.start()
 
@@ -380,11 +383,32 @@ class SMRBus:
     def blink(self, on: bool) -> None:
         self.write((0x11, 0x20), 0xA1 if on else 0xA0)
 
+    def request_reopen(self) -> None:
+        """Close and reopen the adapter (on the receive thread): for a module that stays silent
+        although the adapter reports no error."""
+        self._want_reopen.set()
+
     # -- threads ------------------------------------------------------------
+    def _guard(self, loop: Any) -> None:
+        """Keep `loop` alive: an unexpected exception is logged and the loop starts again. (It
+        used to end the thread, and with it the keep-alive or all reception, for good.)"""
+        while not self._stop.is_set():
+            try:
+                loop()
+                return
+            except Exception as exc:
+                self.last_error = f"{loop.__name__}: {type(exc).__name__}: {exc}"
+                try:
+                    self._note(f"Unexpected error in {loop.__name__} (it goes on): {type(exc).__name__}: {exc}", "ERR")
+                except Exception:
+                    pass
+                self._stop.wait(0.5)
+
     def _send_now(self, arb_id: int, data: bytes, poll: bool = False) -> None:
         msg = can.Message(arbitration_id=arb_id, data=data, is_extended_id=True)
         try:
-            self.bus.send(msg, timeout=0.2)
+            with self._io:
+                self.bus.send(msg, timeout=0.2)
         except Exception as exc:
             report = self._watch.failed(exc, self.bus, BITRATE)
             self.last_error = "no acknowledge on the bus (see log)"
@@ -430,6 +454,9 @@ class SMRBus:
                 self.wire_errors = sum(counts.values())
                 if counts and self.interface == "ixxat":
                     self._note(wire_error_summary(counts, 10.0), "ERR")
+            if self._want_reopen.is_set():
+                self._want_reopen.clear()
+                self._reopen(RuntimeError("the module is silent"))
             try:
                 msg = self.bus.recv(timeout=0.2)
             except Exception as exc:
@@ -501,16 +528,17 @@ class SMRBus:
         """The adapter went away (e.g. dropped off USB): close and open the same channel."""
         n = self._reconn.attempts
         self._note(f"Adapter lost ({why}); reopening {self.interface} channel {self.channel} (try {n})", "ERR")
-        try:
-            self.bus.shutdown()
-        except Exception:
-            pass
-        try:
-            from usbcan_analyzer import open_bus
-            self.bus = open_bus(self.interface, self.channel, BITRATE)
-        except Exception as exc:
-            self._note(f"Reopen failed: {exc}. Trying again in {Reconnector.RETRY_S:g} s", "ERR")
-            return
+        with self._io:
+            try:
+                self.bus.shutdown()
+            except Exception:
+                pass
+            try:
+                from usbcan_analyzer import open_bus
+                self.bus = open_bus(self.interface, self.channel, BITRATE)
+            except Exception as exc:
+                self._note(f"Reopen failed: {exc}. Trying again in {Reconnector.RETRY_S:g} s", "ERR")
+                return
         self._reconn.reconnects += 1
         self._reconn.ok()
         self.last_error = ""

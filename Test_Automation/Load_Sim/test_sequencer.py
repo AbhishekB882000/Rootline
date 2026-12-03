@@ -15,18 +15,24 @@ A sequence:
 
 Each point is held for `dwell_s`; samples are written every `sample_s` to
 <log folder>/tests/ac_<YYYYmmdd_HHMMSS>_NNN.csv (parts of 500,000 rows, flushed every
-row). The whole plan repeats `loops` times.
+row). The whole plan repeats `loops` times, or until Stop with `repeat`.
+
+A fault switches the module OFF and holds the test, which goes on with the same point once the
+cause is gone (recovery.py). After a restart of the app it goes on with the first point that was
+not completed.
 """
 from __future__ import annotations
 
 import random
 import threading
 import time
+import traceback
 from collections import deque
 from typing import Any, Deque, Dict, List, Optional, Tuple
 
 import can_hold
 import logfile
+import recovery as R
 import smr_can as SMR
 from datafiles import RotatingCsv
 
@@ -36,6 +42,7 @@ DEFAULTS: Dict[str, Any] = {
     "pattern": "step",            # "step" | "random"
     "random_points": 5,           # points per loop when random
     "dwell_s": 30.0, "loops": 1, "sample_s": 1.0,
+    "repeat": False,              # True: loop until Stop, whatever `loops` says
 }
 
 
@@ -88,107 +95,140 @@ def check_shape(cfg: Dict[str, Any]) -> str:
     return ""
 
 
-class TestRun:
+class TestRun(R.HeldRun):
     """One running (or finished) AC test. The app keeps the last one for the screen."""
 
     kind = "ac"
+    session_kind = "test"
 
-    def __init__(self, cfg: Dict[str, Any], sim: Any) -> None:
-        self.cfg, self.sim = cfg, sim
-        self.state = "starting"        # starting / running / can_lost / done / stopped / aborted
-        self.can = can_hold.CanHold()  # CAN lost mid-test: hold, then resume (can_hold.py)
+    def __init__(self, cfg: Dict[str, Any], sim: Any, restore: Optional[Dict[str, Any]] = None) -> None:
+        self.cfg, self.sim = {**DEFAULTS, **cfg}, sim
+        self.state = "starting"        # starting / running / can_lost / recovering / done / stopped / aborted
+        self._init_recovery(restore)
+        saved = restore or {}
+        self._next_loop, self._next_step = int(saved.get("loop", 1)), int(saved.get("step", 1))
+        self._points: List[Tuple[float, float]] = [(p[0], p[1]) for p in saved.get("points") or []]   # this loop's
+        self._committed: Dict[str, Any] = {}
         self.message = ""
-        self.loop = self.step = 0
+        self.loop, self.step = (self._next_loop, self._next_step) if restore else (0, 0)
         self.points_per_loop = len(plan(cfg)) if cfg["pattern"] == "step" else int(cfg["random_points"])
         self.set_v = self.set_a = None
-        self.t0 = time.monotonic()
-        self.samples = 0
+        self.t0 = time.monotonic() - float(saved.get("elapsed_s", 0.0))
+        self.samples = int(saved.get("samples", 0))
+        self.csv_error = ""
         self.recent: Deque[Dict[str, Any]] = deque(maxlen=12)
         self.csv_path = ""
         self.pdf_path = self.pdf_error = ""
         self._csv: Optional[RotatingCsv] = None
-        self._result: Optional[Tuple[str, str]] = None
         self._started = False
         self._stop = threading.Event()
         self._thread = threading.Thread(target=self._run, name="test-ac", daemon=True)
 
     # -- control ------------------------------------------------------------
     def start(self) -> None:
-        self._csv = RotatingCsv(logfile.sub("tests"), f"ac_{time.strftime('%Y%m%d_%H%M%S')}", self._header())
+        saved = (self.restore or {}).get("csv")
+        stem = saved["stem"] if saved else f"ac_{time.strftime('%Y%m%d_%H%M%S')}"
+        try:
+            self._csv = RotatingCsv(saved["folder"] if saved else logfile.sub("tests"), stem, self._header(), resume=saved)
+        except OSError:
+            if not saved:
+                raise
+            self._csv = RotatingCsv(logfile.sub("tests"), stem, self._header(), resume=saved)    # its folder is gone
         self.csv_path = self._csv.path
+        self._commit()
         self._thread.start()
 
     def stop(self) -> None:
         self._stop.set()
-        self._thread.join(timeout=5)
-
-    @property
-    def active(self) -> bool:
-        return self.state in ("starting", "running", "can_lost")
+        self._thread.join(timeout=10)
 
     # -- the run ------------------------------------------------------------
     def _run(self) -> None:
         rng = random.Random()
         try:
+            self._record(f"{'resumed' if self.restore is not None else 'started'}: {self.cfg['pattern']}, "
+                         f"{self.points_per_loop} point(s), loops: {self._loops_text()}, {self.cfg['dwell_s']:g} s each")
+            if self.restore is not None and not self._hold(R.Fault(R.COMMUNICATION, "restart", "Going on after a restart.")):
+                return
             self.state = "running"
-            for loop in range(1, int(self.cfg["loops"]) + 1):
-                self.loop = loop
-                for step, (v, a) in enumerate(plan(self.cfg, rng), 1):
-                    if self._stop.is_set():
-                        self._finish("stopped", "Stopped by the operator.")
+            while self.cfg["repeat"] or self._next_loop <= int(self.cfg["loops"]):
+                self.loop = self._next_loop
+                if not self._points:
+                    self._points = plan(self.cfg, rng)
+                    self._commit()
+                while self._next_step <= len(self._points):
+                    self.step = self._next_step
+                    if not self._hold_point(*self._points[self.step - 1]):
+                        self._finish("stopped", self._stopped_text())
                         return
-                    self.step = step
-                    self._apply(v, a)
-                    end = time.monotonic() + self.cfg["dwell_s"]
-                    while time.monotonic() < end:
-                        if self._stop.wait(min(self.cfg["sample_s"], max(0.0, end - time.monotonic()))):
-                            break
-                        why = self._health()
-                        if why and can_hold.down(self.sim.bus):
-                            if not self._hold_for_can(why):
-                                self._finish("stopped", f"Ended by the operator while waiting for CAN ({why})")
-                                return
-                            self._started = False           # mode, this point, ON again, as at the start
-                            self._apply(v, a)
-                            end = time.monotonic() + self.cfg["dwell_s"]   # the point gets its full hold again
-                            continue
-                        self._csv.write(self._sample())
-                        self.csv_path = self._csv.path      # changes when a new part starts
-                        if why:
-                            self._finish("aborted", why)
-                            return
-                    if self._stop.is_set():                 # Stop during the last point is still a stop
-                        self._finish("stopped", "Stopped by the operator.")
-                        return
+                    self._next_step += 1              # this point is done: a restart never repeats it
+                    self._commit()
+                self._points, self._next_loop, self._next_step = [], self._next_loop + 1, 1
+                self._commit()
             self._finish("done", f"Finished: {self.loop} loop(s), {self.samples} samples.")
-        except Exception as exc:
-            self._finish("aborted", f"test error: {exc}")
+        except Exception as exc:                      # a bug outside a point: the app starts the run again
+            self._finish("aborted", f"test error: {type(exc).__name__}: {exc}")
+            self.sim.events.write(self.session_kind, self.where(), "Unexpected exception", traceback.format_exc())
         finally:
             # Switch off FIRST, then say the test is over: the screen must never show
             # "Finished" while the module is still on.
-            self._power(False)
+            self.outcome = self._safe_off()
             self._back_to_load()
-            time.sleep(0.3)               # the OFF frame goes out on the next 100 ms poll slot
             self._csv.close()
-            state, msg = self._result or ("aborted", "test ended without a result")
-            self.state, self.message = state, msg
-            self._note(f"Test {state}: {msg} Data: {self.csv_path}")
+            self._publish_end()
+            self._note(f"Data: {self.csv_path}")
             self._write_pdf()
 
-    def _hold_for_can(self, why: str) -> bool:
-        """CAN is down: module OFF (queued), wait (can_hold). True = CAN is back."""
-        self.state = "can_lost"
+    def _hold_point(self, v: float, a: float) -> bool:
+        """Hold one point for its full time; after a fault, recover and hold it in full again.
+        False = stopped by the operator."""
+        while not self._stop.is_set():
+            try:
+                self._apply(v, a)
+                end = time.monotonic() + self.cfg["dwell_s"]
+                while time.monotonic() < end:
+                    if self._stop.wait(min(self.cfg["sample_s"], max(0.0, end - time.monotonic()))):
+                        return False
+                    fault = self._health()
+                    if fault is None or not can_hold.down(self.sim.bus):      # no rows while CAN is down
+                        self._log_sample()
+                    if fault is not None:
+                        raise fault
+                    self._check_load_on(self.set_a)
+                return True
+            except Exception as exc:
+                if self._stop.is_set() or not self._hold(R.classify(exc, can_hold.down(self.sim.bus))):
+                    return False
+                self._started = False                 # mode, this point, ON again, as at the start
+                self._record(f"resuming: the point is held for its full {self.cfg['dwell_s']:g} s again.")
+        return False
+
+    def _log_sample(self) -> None:
+        """A full or unplugged disk must not end the test."""
+        row = self._sample()
         try:
-            if self.sim.bus.connected:
-                self.sim.bus.off_now()
-        except Exception:
-            pass
-        ok = self.can.wait(self.sim.bus, self._stop, why, self._note)
-        if ok:
-            self.state = "running"
-            self._note(f"resuming at loop {self.loop}, point {self.step}: the point is held for its full "
-                       f"{self.cfg['dwell_s']:g} s again.")
-        return ok
+            self._csv.write(row)
+            self.csv_path = self._csv.path            # changes when a new part starts
+            self.csv_error = ""
+        except (OSError, ValueError) as exc:
+            if not self.csv_error:
+                self._record(f"The CSV cannot be written ({exc}); the test goes on and keeps trying.")
+            self.csv_error = str(exc)
+
+    # -- after a restart of the app -------------------------------------------
+    def _commit(self) -> None:
+        """The next point to do (every point before it is complete)."""
+        self._committed = {"loop": self._next_loop, "step": self._next_step, "points": [list(p) for p in self._points]}
+
+    def progress(self) -> Dict[str, Any]:
+        return {**super().progress(), **self._committed, "samples": self.samples,
+                "elapsed_s": time.monotonic() - self.t0, "csv": self._csv.state() if self._csv else None}
+
+    def where(self) -> str:
+        return f"loop {self.loop}/{self._loops_text()}, point {self.step}/{self.points_per_loop}"
+
+    def _loops_text(self) -> str:
+        return "until stopped" if self.cfg["repeat"] else str(self.cfg["loops"])
 
     def _write_pdf(self) -> None:
         """The session PDF next to the CSV (pdf_report). A failure is logged, never raised."""
@@ -198,11 +238,6 @@ class TestRun:
         except Exception as exc:
             self.pdf_path, self.pdf_error = "", f"PDF summary failed: {exc}"
         self._note(f"PDF summary: {self.pdf_path}" if self.pdf_path else self.pdf_error)
-
-    def _finish(self, state: str, msg: str) -> None:
-        """Record how the test ended; _run's cleanup publishes it after switching off."""
-        if self._result is None:
-            self._result = (state, msg)
 
     def _note(self, text: str) -> None:
         try:
@@ -219,18 +254,10 @@ class TestRun:
         s.set_cutoff(v)
         s.set_current(a)
         if not self._started:                        # then ON, once
-            self._power(True)
+            s.power(True)
             self._started = True
-        self._note(f"loop {self.loop}/{self.cfg['loops']}, point {self.step}/{self.points_per_loop}: "
+        self._note(f"loop {self.loop}/{self._loops_text()}, point {self.step}/{self.points_per_loop}: "
                    f"{v:g} V / {a:g} A")
-
-    def _power(self, on: bool) -> None:
-        s = self.sim.bus
-        if s.connected:
-            try:
-                s.power(on)
-            except Exception:
-                pass
 
     def _back_to_load(self) -> None:
         """After OFF: forget the set-points, so a later manual Power ON needs a fresh Apply."""
@@ -244,17 +271,17 @@ class TestRun:
         s.commanded_mode = None
         s.setpoints = {}
 
-    def _health(self) -> str:
-        """Why the test must stop now, or ''."""
+    def _health(self) -> Optional[R.RunFault]:
+        """Why the module must go OFF now, or None."""
         snap = self.sim.bus.snapshot()
         bad = [f["label"] for f in snap["flags"] if f["sev"] == "critical"]
         if not snap["connected"]:
-            return "The CAN channel was closed (Disconnect pressed?)."
+            return R.RunFault("The CAN channel was closed (Disconnect pressed?).", R.COMMUNICATION, "can")
         if not snap["answering"]:
-            return "The module stopped answering."
+            return R.RunFault("The module stopped answering.", R.COMMUNICATION, "can")
         if bad:
-            return f"Module alarm: {', '.join(bad)}."
-        return ""
+            return R.RunFault(f"Module alarm: {', '.join(bad)}.", R.alarm_category(bad), "alarm")
+        return None
 
     # -- logging ------------------------------------------------------------
     @staticmethod
@@ -281,15 +308,16 @@ class TestRun:
     # -- state --------------------------------------------------------------
     def snapshot(self) -> Dict[str, Any]:
         loops = int(self.cfg["loops"])
-        total = loops * self.points_per_loop
+        total = 0 if self.cfg["repeat"] else loops * self.points_per_loop
         done_pts = 0 if self.loop == 0 else (self.loop - 1) * self.points_per_loop + self.step
         if self.state == "done":
             done_pts = total
         return {"kind": self.kind, "state": self.state, "active": self.active, "message": self.message,
-                "loop": self.loop, "loops": loops, "point": self.step, "points": self.points_per_loop,
+                "loop": self.loop, "loops": loops, "repeat": self.cfg["repeat"], "point": self.step, "points": self.points_per_loop,
                 "progress": round(100 * done_pts / total) if total else 0,
                 "set_v": self.set_v, "set_a": self.set_a,
                 "elapsed_s": round(time.monotonic() - self.t0), "samples": self.samples,
                 "csv": self.csv_path, "pdf": self.pdf_path, "pdf_error": self.pdf_error, "csv_parts": len(self._csv.paths) if self._csv else 0,
                 "csv_low_disk": bool(self._csv and self._csv.low_disk),
-                "recent": list(self.recent)[::-1], "cfg": self.cfg, "can_hold": self.can.snapshot()}
+                "recent": list(self.recent)[::-1], "cfg": self.cfg, "recovery": self.recovery.snapshot(),
+                "csv_error": self.csv_error, "outcome": self.outcome}

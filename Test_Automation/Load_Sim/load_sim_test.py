@@ -6,7 +6,7 @@ set commands like the real module) and a fake charger BLE link.
 Checks the BLE decoding (the Bluetooth ATE's own command definitions), the AC -> DC
 calculation, the AC charger test, the automatic load (cycle timing, confirmed current, ON only
 after the first confirmed current, OFF on Stop) and its safety stops (BLE timeout, zero DC
-voltage, unconfirmed current), the manual lock-outs, and that rectifier mode is never sent.
+voltage, unconfirmed current: module OFF, run held, resumed), the latched trips, the manual lock-outs, and that rectifier mode is never sent.
 Writes its logs, CSVs and settings to %TEMP%, never to logs/.
 """
 import csv
@@ -256,10 +256,13 @@ def main():
             if drop_dc:
                 wait(lambda: module.on)
                 module.dc_v = 0.0
-            check(wait(lambda: not sim.auto.active, 8), f"{name}: stopped by itself")
-            check(sim.auto.state == "aborted" and reason in sim.auto.message, f"{name}: reason '{sim.auto.message}'")
-            check("OFF confirmed" in sim.auto.outcome, f"{name}: {sim.auto.outcome}")
-            check(not module.on, f"{name}: module OFF")
+            check(wait(lambda: sim.auto.state == "recovering" and sim.auto.recovery.holding, 8) and sim.auto.active,
+                  f"{name}: held, not ended")
+            check(reason in sim.auto.recovery.fault.text, f"{name}: reason '{sim.auto.recovery.fault.text}'")
+            check("OFF confirmed" in sim.auto.outcome and not module.on, f"{name}: {sim.auto.outcome}")
+            ble.fail, module.dc_v, module.confirm_current = None, 300.0, True
+            check(wait(lambda: sim.auto.state == "running" and module.on and module.ilim == 25580, 25),
+                  f"{name}: cause gone, resumed by itself at {module.ilim / 1000:g} A")
         finally:
             sim.stop_all(); module.stop = True
 
@@ -296,8 +299,11 @@ def main():
         try:
             ble.values["10AC14"] = lambda value=set_ac, m=module: value if m.on else 0.0
             sim.auto_start(AUTO)
-            check(wait(lambda: not sim.auto.active, 10), f"{name}: stopped by itself")
-            check(reason in sim.auto.message and "3 cycles" in sim.auto.message, f"{name}: '{sim.auto.message}'")
+            check(wait(lambda: sim.auto.recovery.snapshot()["latched"], 10), f"{name}: latched")
+            why = sim.auto.recovery.fault.text
+            check(reason in why and "3 cycles" in why, f"{name}: '{why}'")
+            time.sleep(6)
+            check(sim.auto.recovery.snapshot()["latched"] and not module.on, f"{name}: never resumes by itself")
             check("OFF confirmed" in sim.auto.outcome and not module.on, f"{name}: {sim.auto.outcome}")
         finally:
             sim.stop_all(); module.stop = True

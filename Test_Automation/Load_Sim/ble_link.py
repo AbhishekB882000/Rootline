@@ -63,6 +63,8 @@ finally:
 class BleError(RuntimeError):
     """A BLE request or connection failed; the message is shown to the operator."""
 
+    category, cause = "communication", "ble"      # for recovery.classify()
+
 
 class BleNoReply(BleError):
     """No reply to a GET within the timeout (the kind of failure that is retried)."""
@@ -200,6 +202,7 @@ class BleLink:
     async def _init_loop_objects(self):
         self._rx_event = asyncio.Event()
         self._lock = asyncio.Lock()
+        self._link_lock = asyncio.Lock()     # the operator and a recovering run may both connect
 
     @property
     def connected(self):
@@ -216,10 +219,10 @@ class BleLink:
         return self._call(self._scan(timeout_s))
 
     def connect(self, address):
-        return self._call(self._connect(address))
+        return self._call(self._locked(self._connect(address)))
 
     def disconnect(self):
-        return self._call(self._disconnect())
+        return self._call(self._locked(self._disconnect()))
 
     def read_float(self, definition, timeout_s=REQUEST_TIMEOUT_S, retries=REQUEST_RETRIES, on_retry=None):
         """Blocking GET of a float command; raises BleError with the reason.
@@ -282,6 +285,13 @@ class BleLink:
         devices = [(device.address.upper(), (adv.local_name or device.name or "").strip(), adv.rssi)
                    for device, adv in found.values()]
         return sorted(devices, key=lambda item: item[2], reverse=True)
+
+    async def _locked(self, coroutine):
+        try:
+            async with self._link_lock:
+                return await coroutine
+        finally:
+            coroutine.close()               # cancelled while waiting for the lock: never started
 
     async def _connect(self, address):
         from bleak import BleakClient

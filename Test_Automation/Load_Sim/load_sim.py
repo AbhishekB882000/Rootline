@@ -9,7 +9,9 @@ What it does:
   * automatic load: connects to the charger over BLE (the Bluetooth ATE's protocol), reads
     its rated current every interval (default 500 ms) and sets the module's DC current to
     the equivalent of that AC load (auto_load.py);
-  * free recording of every live value, bus logs, and a choice of log folder.
+  * free recording of every live value, bus logs, and a choice of log folder;
+  * unattended running: a fault never ends a run (recovery.py), and a run cut off by a crash, a
+    power cut or a Windows restart goes on when the app starts again (session_store.py).
 
 One pywebview window, no web server and no port. The page (ui/index.html) calls the
 Python methods of `Bridge` directly through js_api.
@@ -21,14 +23,20 @@ Safety:
     Power OFF always works and also ends them.
   * Disconnect and closing the window send module OFF. If the app dies, the module switches
     itself off after 10 s without a frame.
+  * A resumed run first confirms the module OFF, then re-arms it exactly like a start. Critical
+    faults stay latched, across a restart too, until the operator acknowledges them.
   * Only load (grid-inverter) mode is ever sent; rectifier mode is refused (smr_can).
   * Set-points are checked against the limits the module reports about itself.
 """
 from __future__ import annotations
 
+import concurrent.futures
 import json
+import os
 import sys
 import threading
+import time
+import traceback
 from pathlib import Path
 from typing import Any, Dict, Optional, Tuple
 
@@ -44,6 +52,8 @@ import ev_data  # noqa: E402
 import ev_profile as EVP  # noqa: E402
 import ev_sim  # noqa: E402
 import can_hold  # noqa: E402
+import recovery as R  # noqa: E402
+import session_store  # noqa: E402
 
 APP_TITLE = "Load_Sim  -  Exicom"
 BUS_NAME = "load_sim"
@@ -52,6 +62,8 @@ BUS_NAME = "load_sim"
 DEFAULT_MAX_V = 1000.0
 DEFAULT_MAX_A = 90.0
 SETTINGS_FILE = HERE / "load_sim_settings.json"
+KIND_NAMES = {"test": "The AC test", "auto": "The automatic load", "ev": "The EV simulator"}
+BLE_RESET_AFTER = 5          # failed BLE connections in a row before the link is rebuilt
 DEFAULTS: Dict[str, Dict[str, Any]] = {
     # sys_current: also send 10 02 (system discharge current) with every current set;
     # auto_switch: send 11 26 = A2 after load mode. Both from the NPI grid-on script.
@@ -67,7 +79,9 @@ DEFAULTS: Dict[str, Dict[str, Any]] = {
     # EV Simulator. Profile values left out here come from EV_Sim.xlsx (sheet Settings).
     "ev": {"xlsx_path": "", "vehicle_id": "", "start_soc": 0.0, "time_factor": 1, "rampup_mode": "time",
            "taper": False, "soc_source": "measured", "read_state": True, "follow_state": True,
-           "accuracy_pct": 5.0, "accuracy_min_a": 0.5, "rampup_margin_s": 5.0},
+           "accuracy_pct": 5.0, "accuracy_min_a": 0.5, "rampup_margin_s": 5.0,
+           "repeat": True},          # a full battery starts the next session, until Stop
+    "recovery": R.Policy().to_dict(),
 }
 #: EV form fields that override the spreadsheet's Settings for one run -> (Settings name, kind)
 EV_SHEET_FIELDS = {"rampup_time_s": "Rampup_Time_s", "rampup_end_soc": "Rampup_End_SOC",
@@ -91,13 +105,56 @@ def save_settings(section: str, **vals: Any) -> None:
     data = load_settings()
     data[section].update({k: v for k, v in vals.items() if k in DEFAULTS[section]})
     tmp = SETTINGS_FILE.with_suffix(".tmp")
-    tmp.write_text(json.dumps(data, indent=2), encoding="utf-8")
-    tmp.replace(SETTINGS_FILE)
+    try:
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.write(json.dumps(data, indent=2))
+            f.flush()
+            os.fsync(f.fileno())                 # a power cut must not leave an empty file
+        tmp.replace(SETTINGS_FILE)
+    except OSError:
+        pass                                     # a locked settings file must not fail a start
 
 
 def _chan(ch: str) -> Any:
     ch = str(ch).strip()
     return int(ch) if ch.isdigit() else ch
+
+
+def _keep_awake(on: bool) -> None:
+    """Keep Windows from sleeping while a run is active (the screen may still go dark). Per thread:
+    always called from the supervisor."""
+    if sys.platform == "win32":
+        import ctypes
+        ctypes.windll.kernel32.SetThreadExecutionState(0x80000000 | (0x00000001 if on else 0))
+
+
+def _autostart_file() -> Optional[Path]:
+    base = os.environ.get("APPDATA")
+    return Path(base) / "Microsoft/Windows/Start Menu/Programs/Startup/Load_Sim.cmd" if base else None
+
+
+def _autostart_text() -> str:
+    return '@start "Load_Sim" /min "' + str(HERE / "Load_Sim.bat").replace("%", "%%") + '"\r\n'
+
+
+def autostart_on() -> bool:
+    path = _autostart_file()
+    try:
+        return path is not None and path.read_bytes() == _autostart_text().encode("mbcs", "replace")
+    except (OSError, LookupError):
+        return False
+
+
+def set_autostart(on: bool) -> Tuple[bool, str]:
+    """Start Load_Sim when this user signs in to Windows (only ever on the operator's request)."""
+    path = _autostart_file()
+    if path is None:
+        return False, "The Windows Startup folder was not found."
+    if on:
+        path.write_bytes(_autostart_text().encode("mbcs", "replace"))
+        return True, "Load_Sim now starts when you sign in to Windows, and resumes an interrupted run."
+    path.unlink(missing_ok=True)
+    return True, "Load_Sim no longer starts with Windows."
 
 
 class LoadSim:
@@ -108,6 +165,17 @@ class LoadSim:
         self._lock = threading.RLock()
         self.bus = SMR.SMRBus(BUS_NAME)
         saved = load_settings()
+        self.policy = R.Policy.from_dict(saved["recovery"])
+        self.events = R.EventLog()
+        self.store = session_store.SessionStore(SETTINGS_FILE.with_name(session_store.FILE_NAME))
+        self._session_lock = threading.RLock()
+        self._session: Optional[Dict[str, Any]] = None       # what the session file says
+        self._pending: Optional[Dict[str, Any]] = None       # the saved run starts again at this time
+        self._checkpoint_due, self._closing = threading.Event(), threading.Event()
+        self._can_args: Optional[Tuple[str, str, str]] = None
+        self._can_wanted = False                             # False after Disconnect: don't reopen it
+        self._ble_address, self._ble_fails = "", 0
+        self._ble_factory = ble_factory or ble_link.BleLink
         self.bus.sys_current = bool(saved["bus"].get("sys_current", True))
         self.bus.auto_switch = bool(saved["bus"].get("auto_switch", True))
         self.test: Any = None                      # the current / last TestRun
@@ -118,7 +186,7 @@ class LoadSim:
         self.ble_error = ble_link.IMPORT_ERROR
         if not self.ble_error:
             try:
-                self.ble = (ble_factory or ble_link.BleLink)(on_state=self._ble_state)
+                self.ble = self._ble_factory(on_state=self._ble_state)
             except Exception as exc:
                 self.ble_error = f"BLE unavailable: {exc}"
         self.log_dir_error = logfile.set_folder(saved["paths"].get("log_dir", ""))
@@ -129,6 +197,8 @@ class LoadSim:
         # A saved path that no longer exists falls back to EV_Sim.xlsx next to this script.
         saved_xlsx = str(saved["ev"].get("xlsx_path") or "")
         self.ev_catalogue = ev_data.load(ev_xlsx or (saved_xlsx if saved_xlsx and Path(saved_xlsx).is_file() else None))
+        self._supervisor = threading.Thread(target=self._supervise, name="supervisor", daemon=True)
+        self._supervisor.start()
 
     # -- link ---------------------------------------------------------------
     def connect(self, interface: str, channel: str, addr: str) -> Tuple[bool, str]:
@@ -145,55 +215,60 @@ class LoadSim:
             except Exception as exc:
                 return False, (f"Could not open {interface} channel {channel}: {exc}. "
                                f"Is the adapter plugged in and not held by another program?")
+            self._can_args, self._can_wanted = (interface, channel, f"{a:02X}"), True
         save_settings("bus", interface=interface, channel=channel, addr=f"{a:02X}")
         return True, (f"Open on {interface} channel {channel} (125 kbit/s). "
                       f"Polling module {a:02X}; it should answer within a second.")
 
     def disconnect(self) -> Tuple[bool, str]:
-        """Ends a running test / load, but NOT one that is waiting for CAN: Disconnect and
-        Connect is one way to get CAN back, and the run then resumes."""
+        """Ends a running test / load, but NOT one that is held: Disconnect and Connect is one
+        way to get CAN back, and the run then resumes."""
+        self._can_wanted = False
         self._end_owners(keep_held=True)
         held = self._owner()
         if not self.bus.connected:
             return True, "Not connected."
         self.bus.close()
         return True, ("Module OFF sent and channel closed."
-                      + (f" {self._Owner()} is still waiting for CAN: Connect again to resume it, or End it."
+                      + (f" {self._Owner()} is still waiting: Connect again to resume it, or End it."
                          if held else ""))
 
     def _end_owners(self, hard: bool = False, keep_held: bool = False) -> None:
         """Stop the AC test / automatic load / EV simulator (each switches the module OFF
-        itself). The EV simulator ramps to 0 A first unless `hard` (Power OFF). With
-        `keep_held`, a run waiting for CAN (state can_lost) is left waiting."""
+        itself), and forget one that is about to start again. The EV simulator ramps to 0 A
+        first unless `hard` (Power OFF). With `keep_held`, a held run is left waiting."""
+        self._cancel_pending("Cancelled by the operator.")
         for owner in (self.test, self.auto, self.ev):
-            if owner is None or not owner.active or (keep_held and owner.state == "can_lost"):
+            if owner is None or not owner.active or (keep_held and owner.held):
                 continue
             if owner is self.ev:
                 owner.stop(soft=not hard)
             else:
                 owner.stop()
 
-    # -- CAN lost mid-run: Resume now / Start again / End (can_hold.py) ---------
+    # -- a held run: Resume now (or Acknowledge) / Start again / End (recovery.py) -
     def _run_of(self, kind: str) -> Any:
         return {"test": self.test, "auto": self.auto, "ev": self.ev}.get(kind)
 
     def run_resume(self, kind: str) -> Tuple[bool, str]:
         run = self._run_of(kind)
-        if run is None or run.state != "can_lost":
-            return False, "It is not waiting for CAN."
-        return run.can.request_resume(self.bus)
+        if run is None or not run.held:
+            return False, "It is not waiting."
+        return run.recovery.request_resume(run)
 
     def run_restart(self, kind: str) -> Tuple[bool, str]:
         """End the held run (its CSV / PDF are written) and start a new one with the same
         settings, from the beginning."""
         run, raw = self._run_of(kind), self._last_raw.get(kind)
-        if run is None or run.state != "can_lost":
-            return False, "It is not waiting for CAN."
+        if run is None or not run.held:
+            return False, "It is not waiting."
         if raw is None:
             return False, "The settings of this run are not known; End it and start it again by hand."
         ok, why = can_hold.ready(self.bus)
         if not ok:
             return False, f"Cannot start again yet: {why}."
+        if kind != "test" and not (self.ble is not None and self.ble.connected):
+            return False, "Cannot start again yet: the charger is not connected over BLE."
         if kind == "ev":
             run.stop(soft=False)
         else:
@@ -217,6 +292,10 @@ class LoadSim:
             return "the automatic load"
         if self.ev is not None and self.ev.active:
             return "the EV simulator"
+        pending, rec = self._pending, self._session
+        if pending is not None and rec is not None:      # about to start again by itself
+            name = KIND_NAMES[rec["kind"]]
+            return name[0].lower() + name[1:]
         return ""
 
     def _Owner(self) -> str:
@@ -286,8 +365,11 @@ class LoadSim:
         return True, "Green LED blinking for 5 s -- that is the module on this bus."
 
     # -- AC charger test ----------------------------------------------------
-    def test_start(self, raw: Dict[str, Any]) -> Tuple[bool, str]:
-        if self._owner():
+    def test_start(self, raw: Dict[str, Any], restore: Optional[Dict[str, Any]] = None,
+                   session_no: int = 1) -> Tuple[bool, str]:
+        """`restore` (also for auto_start / ev_start): the saved progress of a run that goes on
+        after a restart. It starts held, so the module and charger need not be ready yet."""
+        if restore is None and self._owner():
             return False, f"{self._Owner()} is running. Stop it first."
         cfg = dict(TS.DEFAULTS)
         try:
@@ -300,9 +382,15 @@ class LoadSim:
         except (TypeError, ValueError):
             return False, "Every test field must be a number."
         cfg["pattern"] = "random" if raw.get("pattern") == "random" else "step"
+        cfg["repeat"] = raw.get("repeat") is True
         why = TS.check_shape(cfg)
         if why:
             return False, why
+        if restore is not None:
+            self.test = TS.TestRun(cfg, self, restore)
+            self.test.start()
+            self._begin_session(self.test, raw, session_no)
+            return True, "AC test resumed."
         s = self.bus
         if not s.connected or not s.snapshot()["answering"]:
             return False, "The module is not connected and answering."
@@ -317,15 +405,15 @@ class LoadSim:
             return False, f"Current max {cfg['i_max']:g} A is more than the module can sink ({max_a:g} A)."
         self.test = TS.TestRun(cfg, self)
         self.test.start()
-        self._last_raw["test"] = dict(raw)
+        self._begin_session(self.test, raw)
         save_settings("test_ac", **cfg)
         pts = self.test.points_per_loop
-        return True, (f"AC test started: {cfg['pattern']}, {pts} point(s) x {cfg['loops']} loop(s), "
+        return True, (f"AC test started: {cfg['pattern']}, {pts} point(s) x {self.test._loops_text()} loop(s), "
                       f"{cfg['dwell_s']:g} s each. Data: {self.test.csv_path}")
 
     def test_stop(self) -> Tuple[bool, str]:
         if self.test is None or not self.test.active:
-            return True, "No test is running."
+            return True, "The test was about to resume: cancelled." if self._cancel_pending("Cancelled by the operator.") else "No test is running."
         self.test.stop()
         return True, "Test stopped, module switched off."
 
@@ -355,6 +443,7 @@ class LoadSim:
             self.ble.connect(address).result(ble_link.ble_config.CONNECT_TIMEOUT_S + 15)
         except Exception as exc:
             return False, self.ble_status.get("detail") or f"BLE connection to {address} failed: {exc}"
+        self._ble_address, self._ble_fails = address, 0
         save_settings("auto", ble_address=address)
         return True, f"Charger connected over BLE ({address})."
 
@@ -404,23 +493,25 @@ class LoadSim:
                     f"({dc_v:g} V), or it sinks nothing.")
         return ""
 
-    def auto_start(self, raw: Dict[str, Any]) -> Tuple[bool, str]:
-        if self._owner():
+    def auto_start(self, raw: Dict[str, Any], restore: Optional[Dict[str, Any]] = None,
+                   session_no: int = 1) -> Tuple[bool, str]:
+        if restore is None and self._owner():
             return False, f"{self._Owner()} is running. Stop it first."
         try:
             settings = self._auto_settings(raw, raw.get("phases") or None)
         except ValueError as exc:
             return False, str(exc)
-        why = self._ready_to_drive(settings, "the automatic load")
+        why = "" if restore is not None else self._ready_to_drive(settings, "the automatic load")
         if why:
             return False, why
         try:
             definitions = ble_link.load_definitions(rated=settings.rated_cmd)
         except ble_link.BleError as exc:
             return False, str(exc)
-        self.auto = AL.AutoLoad(self, settings, self.ble, definitions)
+        self._ble_address = getattr(self.ble, "address", "") or self._ble_address
+        self.auto = AL.AutoLoad(self, settings, self.ble, definitions, restore)
         self.auto.start()
-        self._last_raw["auto"] = dict(raw)
+        self._begin_session(self.auto, raw, session_no)
         save_settings("auto", interval_ms=round(settings.interval_s * 1000), power_factor=settings.power_factor,
                       efficiency_pct=round(settings.efficiency * 100, 1), aux_power_w=settings.aux_power_w,
                       current_limit_a=settings.current_limit_a, cutoff_v=settings.cutoff_v,
@@ -431,7 +522,8 @@ class LoadSim:
 
     def auto_stop(self) -> Tuple[bool, str]:
         if self.auto is None or not self.auto.active:
-            return True, "The automatic load is not running."
+            return True, ("The automatic load was about to resume: cancelled."
+                          if self._cancel_pending("Cancelled by the operator.") else "The automatic load is not running.")
         self.auto.stop()
         return True, f"Automatic load stopped. {self.auto.outcome}"
 
@@ -463,8 +555,9 @@ class LoadSim:
         return {"ok": True, "phases": "three" if value == 3 else "single",
                 "message": f"The charger reports {value}-phase (10AC56). Check it matches the wiring."}
 
-    def ev_start(self, raw: Dict[str, Any]) -> Tuple[bool, str]:
-        if self._owner():
+    def ev_start(self, raw: Dict[str, Any], restore: Optional[Dict[str, Any]] = None,
+                 session_no: int = 1) -> Tuple[bool, str]:
+        if restore is None and self._owner():
             return False, f"{self._Owner()} is running. Stop it first."
         cat = self.ev_catalogue
         if cat.error:
@@ -500,7 +593,7 @@ class LoadSim:
                                    rampup_margin_s=num("rampup_margin_s", 5.0))).validate()
         except (TypeError, ValueError) as exc:
             return False, str(exc) if str(exc) else "Every EV simulator field must be a number."
-        why = self._ready_to_drive(settings, "the EV simulator")
+        why = "" if restore is not None else self._ready_to_drive(settings, "the EV simulator")
         if why:
             return False, why
         try:
@@ -515,17 +608,24 @@ class LoadSim:
                 note = f" Charger state not read: {exc}"
                 if ev.follow_state:
                     return False, f"'Follow the charger state' needs {ev_sim.STATE_HEADER}: {exc}"
-        self.ev = ev_sim.EvSimLoad(self, settings, self.ble, definitions, vehicle, ev, state_def)
+        self._ble_address = getattr(self.ble, "address", "") or self._ble_address
+        p, repeat = ev.profile, raw.get("repeat") is True
+        # the values used, not the form's: the spreadsheet may change before a restart
+        raw = {**raw, "start_soc": p.start_soc, "rampup_time_s": p.rampup_time_s, "rampup_end_soc": p.rampup_end_soc,
+               "rampdown_start_soc": p.rampdown_start_soc, "taper_start_soc": p.taper_start_soc,
+               "taper_end_fraction": p.taper_end_fraction, "efficiency": ev.efficiency}
+        self.ev = ev_sim.EvSimLoad(self, settings, self.ble, definitions, vehicle, ev, state_def,
+                                   restore=restore, session_no=session_no)
         self.ev.start()
-        self._last_raw["ev"] = dict(raw)
-        p = ev.profile
+        self._begin_session(self.ev, raw, session_no)
         save_settings("ev", vehicle_id=vehicle.vehicle_id, start_soc=p.start_soc, time_factor=ev.time_factor,
                       rampup_mode=p.rampup_mode, taper=p.taper, soc_source=ev.soc_source,
                       read_state=ev.read_state, follow_state=ev.follow_state, accuracy_pct=ev.tol.accuracy_pct,
-                      accuracy_min_a=ev.tol.accuracy_min_a, rampup_margin_s=ev.tol.rampup_margin_s)
+                      accuracy_min_a=ev.tol.accuracy_min_a, rampup_margin_s=ev.tol.rampup_margin_s, repeat=repeat)
         return True, (f"EV simulator started: {vehicle.display_name} on a {AL.PHASE_NAMES[charger].lower()} charger "
                       f"(EV draws on {used} phase{'s' if used == 3 else ''}), {ev.time_factor:g}x, from "
-                      f"{p.start_soc:g} % SOC. The module switches on after the first confirmed current." + note)
+                      f"{p.start_soc:g} % SOC{', repeated until Stop' if repeat else ''}. "
+                      "The module switches on after the first confirmed current." + note)
 
     def ev_pause(self) -> Tuple[bool, str]:
         if self.ev is None or not self.ev.active:
@@ -539,9 +639,264 @@ class LoadSim:
 
     def ev_stop(self) -> Tuple[bool, str]:
         if self.ev is None or not self.ev.active:
-            return True, "The EV simulator is not running."
+            return True, ("The EV simulator was about to start again: cancelled."
+                          if self._cancel_pending("Cancelled by the operator.") else "The EV simulator is not running.")
         self.ev.stop(soft=True)
         return True, f"EV simulator stopped. {self.ev.outcome}"
+
+    # -- what a run needs to recover (recovery.HeldRun) --------------------------
+    def reopen_can(self) -> Optional[str]:
+        """Open the last CAN channel again. '' = open, text = why not, None = not wanted (the
+        operator pressed Disconnect, or never connected)."""
+        with self._lock:
+            if not self._can_wanted or not self._can_args:
+                return None
+            if self.bus.connected:
+                return ""
+            interface, channel, addr = self._can_args
+            try:
+                self.bus.open(interface, _chan(channel), int(addr, 16))
+                return ""
+            except Exception as exc:
+                return f"CAN {interface} channel {channel} could not be opened: {exc}"
+
+    def ble_reconnect(self, stop: threading.Event) -> str:
+        """Connect the charger again ('' = connected). Gives up at once when `stop` is set. Every
+        BLE_RESET_AFTER failures in a row the whole BLE link is rebuilt."""
+        address = self._ble_address or load_settings()["auto"].get("ble_address", "")
+        if not address:
+            return "The charger's BLE address is not known: connect it by hand."
+        if self.ble is None or (self._ble_fails and self._ble_fails % BLE_RESET_AFTER == 0):
+            self._reset_ble()
+        if self.ble is None:
+            return self.ble_error
+        future = self.ble.connect(address)
+        deadline = time.monotonic() + ble_link.ble_config.CONNECT_TIMEOUT_S + 15
+        while True:
+            if stop.is_set() or time.monotonic() > deadline:
+                future.cancel()
+                self._ble_fails += 1
+                return "stopped" if stop.is_set() else f"The BLE connection to {address} timed out."
+            try:
+                future.result(0.1)
+                self._ble_fails = 0
+                return ""
+            except concurrent.futures.TimeoutError as exc:
+                if future.done():                      # bleak's own timeout, not ours
+                    self._ble_fails += 1
+                    return f"The charger {address} was not found over BLE ({exc or 'timeout'})."
+            except Exception as exc:
+                self._ble_fails += 1
+                return f"BLE connection to {address} failed: {exc or type(exc).__name__}."
+
+    def ble_drop(self) -> None:
+        """Close a link that is connected but does not answer."""
+        try:
+            self.ble.disconnect().result(15)
+        except Exception:
+            pass
+
+    def _reset_ble(self) -> None:
+        self.events.write("app", "", f"BLE: {self._ble_fails} failed connections in a row, rebuilding the BLE link.")
+        old, self.ble = self.ble, None
+        try:
+            if old is not None:
+                old.close()
+            self.ble = self._ble_factory(on_state=self._ble_state)
+            self.ble_error = ""
+        except Exception as exc:
+            self.ble_error = f"BLE unavailable: {exc}"
+
+    # -- the session file: checkpoints, restart, repeat ---------------------------
+    def _run(self) -> Any:
+        """The run that is active now, or None."""
+        return next((r for r in (self.test, self.auto, self.ev) if r is not None and r.active), None)
+
+    def _begin_session(self, run: Any, raw: Dict[str, Any], session_no: int = 1) -> None:
+        self._last_raw[run.session_kind] = dict(raw)
+        with self._session_lock:
+            self._pending = None
+            self._session = {"kind": run.session_kind, "raw": dict(raw), "session_no": session_no,
+                             "started": (self._session or {}).get("started", time.time()) if run.restore else time.time()}
+        self.checkpoint()
+
+    def checkpoint(self, status: str = "", run: Any = None, reason: str = "") -> None:
+        """Write the session file: the run, its settings, its last committed point."""
+        with self._session_lock:
+            run = run or self._run()
+            if self._session is None or run is None or run.session_kind != self._session["kind"]:
+                return
+            rec = run.recovery
+            latched = rec.holding and rec.latched
+            self._session.update(
+                status=status or ("latched" if latched else "running"), saved_at=time.time(),
+                reason=reason or (rec.fault.text if latched and rec.fault else ""), where=run.where(),
+                can=list(self._can_args) if self._can_args else None, ble_address=self._ble_address,
+                recorder_s=self.recorder.interval_s if self.recorder is not None and self.recorder.active else None,
+                progress=run.progress())
+            self.store.write(self._session)
+
+    def checkpoint_soon(self) -> None:
+        self._checkpoint_due.set()
+
+    def run_ended(self, run: Any) -> None:
+        """Called by every run, on its own thread, after the module was switched off."""
+        if run is not self._run_of(run.session_kind):
+            return                                     # replaced meanwhile
+        text = f"{run.message} {run.outcome}".strip()
+        if run.recovery.latched and (run.suspending or run.state == "aborted"):      # a latch outlives everything
+            self.checkpoint("latched", run, run.recovery.fault.text)
+        elif run.suspending:
+            self.checkpoint("interrupted", run, text)
+        elif run.state in ("complete", "done"):
+            if run.session_kind == "ev" and self._session and self._session["raw"].get("repeat") is True:
+                self.checkpoint("next", run, text)
+                with self._session_lock:
+                    self._session.update(session_no=self._session["session_no"] + 1, progress=None)
+                    self.store.write(self._session)
+                    self._pending = {"at": time.monotonic(), "why": "Repeat until stopped: the next session starts now."}
+            else:
+                self.checkpoint("finished", run, text)
+        elif run.state == "stopped":
+            self.checkpoint("stopped", run, text)
+        else:                                          # aborted: an error inside the recovery itself
+            self.checkpoint("interrupted", run, text)
+            with self._session_lock:
+                if self._session is not None:
+                    self._pending = {"at": time.monotonic() + self.policy.retry_max_s, "why": text}
+
+    def recover_on_start(self) -> None:
+        """The app has started: was a run cut off (crash, power cut, Windows restart)?"""
+        rec = self.store.read()
+        if rec is None or rec.get("kind") not in KIND_NAMES:
+            return
+        with self._session_lock:
+            self._session = rec
+            self._can_args = tuple(rec["can"]) if rec.get("can") else self._can_args
+            self._ble_address = rec.get("ble_address") or self._ble_address
+            status, age_h = rec.get("status"), (time.time() - float(rec.get("saved_at") or 0)) / 3600
+            who = KIND_NAMES[rec["kind"]]
+            if status in session_store.AUTO:
+                text = f"{who} was cut off ({rec.get('where')}), last saved {age_h * 60:.0f} min ago."
+                if not self.policy.auto_resume_start or age_h > self.policy.resume_max_age_h:
+                    rec["status"] = "stopped"
+                    text += " Not resumed by itself: " + ("switched off in the settings." if not self.policy.auto_resume_start
+                                                          else f"older than {self.policy.resume_max_age_h:g} h.")
+                else:
+                    self._pending = {"at": time.monotonic() + self.policy.resume_delay_s, "why": text}
+                    text += f" Resuming in {self.policy.resume_delay_s:g} s."
+                self.events.write("app", str(rec.get("where") or ""), text)
+            elif status == "latched":
+                self.events.write("app", str(rec.get("where") or ""), f"{who} is still latched: {rec.get('reason')}")
+
+    def session_resume(self) -> Tuple[bool, str]:
+        """Resume the saved run: now instead of after the countdown, one the operator stopped, or
+        (= the acknowledgement) one that was latched by a critical fault."""
+        run = self._run()
+        if run is not None and run.held:
+            return run.recovery.request_resume(run)
+        with self._session_lock:
+            rec = self._session
+            if self._run() is not None:
+                return False, "A run is already active."
+            if rec is None or rec.get("status") == "finished":
+                return False, "There is no run to resume."
+            if rec.get("status") == "latched":
+                self.events.write(rec["kind"], str(rec.get("where") or ""), f"Acknowledged by the operator: {rec.get('reason')}")
+            self._pending = {"at": time.monotonic(), "why": "Asked by the operator."}
+        return True, (f"Resuming {KIND_NAMES[rec['kind']][4:]}: it connects the module and the charger first, then goes on "
+                      "from the last saved point.")
+
+    def session_discard(self) -> Tuple[bool, str]:
+        """Don't resume: the saved run stays stopped."""
+        with self._session_lock:
+            if self._run() is not None:
+                return False, "A run is active. Stop it instead."
+            self._cancel_pending("Not resumed: cancelled by the operator.")
+        return True, "Not resumed. Its data files are kept."
+
+    def _cancel_pending(self, text: str) -> bool:
+        with self._session_lock:
+            had, self._pending = self._pending is not None, None
+            rec = self._session
+            if rec is not None and self._run() is None and rec.get("status") in (*session_store.AUTO, "latched"):
+                rec["status"], rec["reason"] = "stopped", text
+                self.store.write(rec)
+                self.events.write(rec["kind"], str(rec.get("where") or ""), text)
+        return had
+
+    def _resume_session(self) -> Tuple[bool, str]:
+        """Start the saved run again from its last committed point. It begins HELD: it connects
+        the module and the charger itself and only then switches ON (recovery.py)."""
+        rec = self._session
+        if rec is None:
+            return False, "There is no run to resume."
+        kind, raw = rec["kind"], dict(rec["raw"])
+        self._can_wanted = True
+        if not self.bus.connected:
+            self.reopen_can()                          # a failure here is retried by the held run
+        if rec.get("recorder_s") and not (self.recorder is not None and self.recorder.active):
+            try:
+                self.rec_start(rec["recorder_s"])
+            except Exception as exc:
+                self.events.write("app", "", f"The data recording could not be started again: {exc}")
+        start = {"test": self.test_start, "auto": self.auto_start, "ev": self.ev_start}[kind]
+        return start(raw, restore=dict(rec.get("progress") or {}), session_no=int(rec.get("session_no") or 1))
+
+    def _supervise(self) -> None:
+        """Checkpoints, the restart countdown, the next session, and keeping Windows awake."""
+        next_checkpoint, awake = 0.0, False
+        while not self._closing.is_set():
+            due = self._checkpoint_due.wait(0.25)
+            try:
+                run, now = self._run(), time.monotonic()
+                if run is not None and (due or now >= next_checkpoint):
+                    self._checkpoint_due.clear()
+                    next_checkpoint = now + self.policy.checkpoint_s
+                    self.checkpoint()
+                elif run is None:
+                    self._checkpoint_due.clear()
+                with self._session_lock:
+                    pending = self._pending
+                    if run is None and pending is not None and now >= pending["at"] and not self._closing.is_set():
+                        old = self._run_of(self._session["kind"])
+                        if old is None or not old._thread.is_alive():      # its report must be finished first
+                            ok, why = self._resume_session()
+                            if not ok:
+                                pending["at"] = time.monotonic() + self.policy.retry_max_s
+                                pending["why"] = f"{why} Trying again."
+                                self.events.write("app", "", f"The run could not be resumed: {why}")
+                if (run is not None or pending is not None) != awake:
+                    awake = not awake
+                    _keep_awake(awake)
+            except Exception:
+                self.events.write("app", "", "Unexpected error in the supervisor (it goes on)", traceback.format_exc())
+                self._closing.wait(1.0)
+        _keep_awake(False)
+
+    def set_recovery(self, raw: Dict[str, Any]) -> Tuple[bool, str]:
+        policy = R.Policy.from_dict(raw, strict=True)
+        self.policy = policy
+        run = self._run()
+        if run is not None:
+            run.recovery.policy = policy
+        save_settings("recovery", **policy.to_dict())
+        return True, "Recovery settings saved; they apply at once."
+
+    def session_snapshot(self) -> Dict[str, Any]:
+        with self._session_lock:
+            rec, pending = self._session, self._pending
+            if rec is None:
+                return {"status": "", "store_error": self.store.error}
+            run = self._run()
+            return {"held": run is not None and run.held, "held_why": run.recovery.fault.text if run is not None and run.held
+                    and run.recovery.fault else "",
+                    "status": rec.get("status", ""), "kind": rec["kind"], "name": KIND_NAMES[rec["kind"]],
+                    "where": rec.get("where", ""), "reason": rec.get("reason", ""), "session_no": rec.get("session_no", 1),
+                    "started": rec.get("started"), "saved_at": rec.get("saved_at"), "store_error": self.store.error,
+                    "active": run is not None, "pending": pending is not None,
+                    "pending_s": max(0, round(pending["at"] - time.monotonic())) if pending else 0,
+                    "pending_why": pending["why"] if pending else ""}
 
     # -- free data recording / log folder -------------------------------------
     def rec_start(self, interval_s: Any) -> Tuple[bool, str]:
@@ -582,8 +937,17 @@ class LoadSim:
             if thread is not None and thread.is_alive():
                 thread.join(timeout=timeout_s)
 
+    def suspend(self) -> None:
+        """The app is closing (or Windows is): module OFF, but the run is not over. The session
+        file says "interrupted", and recover_on_start() goes on with it next time."""
+        self._closing.set()
+        run = self._run()
+        if run is not None:
+            run.suspending = True
+            run.stop()
+
     def stop_all(self) -> None:
-        for fn in (self._end_owners, self._wait_reports,
+        for fn in (self.suspend, self._wait_reports,
                    lambda: self.recorder is not None and self.recorder.active and self.recorder.stop(),
                    self.bus.close,
                    lambda: self.ble is not None and self.ble.close()):
@@ -605,7 +969,7 @@ class LoadSim:
         ble["address"] = self.ble.address if self.ble is not None and self.ble.connected else ""
         if self.ble is not None and not self.ble.connected and ble["state"] == "connected":
             ble["state"] = "disconnected"
-        return {"bus": s, "ble": ble,
+        return {"bus": s, "ble": ble, "session": self.session_snapshot(),
                 "auto": self.auto.snapshot() if self.auto is not None else None,
                 "ev": self.ev.snapshot() if self.ev is not None else None,
                 "test": self.test.snapshot() if self.test is not None else None,
@@ -636,7 +1000,8 @@ class Bridge:
                                 "efficiency_pct": AL.EFFICIENCY_PCT, "aux_power_w": AL.AUX_POWER_W,
                                 "current_limit_a": AL.CURRENT_LIMIT_A, "cutoff_v": AL.CUTOFF_V,
                                 "trip_pct": AL.TRIP_PCT},
-                "rated_commands": ble_link.RATED_COMMANDS}
+                "rated_commands": ble_link.RATED_COMMANDS,
+                "recovery_limits": R.POLICY_LIMITS, "autostart": autostart_on()}
 
     def raw_log(self, since=0):
         """Raw serial bytes of the USB-CAN Analyzer, while connected on usbcan."""
@@ -704,7 +1069,20 @@ class Bridge:
     def auto_stop(self):
         return self._wrap(self._sim.auto_stop)
 
-    # CAN lost mid-run (kind: test / auto / ev)
+    # unattended running: the saved session and the recovery settings
+    def session_resume(self):
+        return self._wrap(self._sim.session_resume)
+
+    def session_discard(self):
+        return self._wrap(self._sim.session_discard)
+
+    def set_recovery(self, cfg):
+        return self._wrap(self._sim.set_recovery, dict(cfg or {}))
+
+    def set_autostart(self, on):
+        return self._wrap(set_autostart, bool(on))
+
+    # a held run (kind: test / auto / ev)
     def run_resume(self, kind):
         return self._wrap(self._sim.run_resume, str(kind))
 
@@ -791,8 +1169,15 @@ def main() -> None:
         import ctypes
         ctypes.windll.user32.MessageBoxW(None, "Load_Sim is already open. Close it first.", "Load_Sim", 0x30)
         return
+    import faulthandler
     import webview
     sim = LoadSim()
+    crash_log = open(Path(logfile.folder()) / "load_sim_crash.log", "a", encoding="utf-8")   # native crashes
+    faulthandler.enable(crash_log)
+    threading.excepthook = lambda a: sim.events.write("app", a.thread.name if a.thread else "", "Unexpected exception in a thread",
+                                                      "".join(traceback.format_exception(a.exc_type, a.exc_value, a.exc_traceback)))
+    sim.events.write("app", "", "Load_Sim started.")
+    sim.recover_on_start()
     html = (HERE / "ui" / "index.html").read_text(encoding="utf-8")
     window = webview.create_window(APP_TITLE, html=html, js_api=Bridge(sim),
                                    width=1500, height=950, min_size=(1100, 640), maximized=True)
@@ -801,6 +1186,7 @@ def main() -> None:
         webview.start()
     finally:
         sim.stop_all()
+        sim.events.write("app", "", "Load_Sim closed.")
 
 
 if __name__ == "__main__":

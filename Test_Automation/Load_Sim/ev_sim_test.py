@@ -347,8 +347,10 @@ def session_tests():
     try:
         check(_until(lambda: module.on, 10), "running")
         ble.fail = "10AC86"
-        check(_until(lambda: not sim.ev.active, 10) and sim.ev.state == "aborted" and not module.on,
-              f"BLE lost: stopped by a fault, module OFF at once ({sim.ev.message} {sim.ev.outcome})")
+        check(_until(lambda: sim.ev.state == "recovering" and not module.on and "confirmed" in sim.ev.outcome, 10),
+              f"BLE lost: held, module OFF at once ({sim.ev.recovery.fault.text} {sim.ev.outcome})")
+        sim.ev_stop()
+        check(sim.ev.state == "stopped", f"Stop while held: {sim.ev.message}")
         sim.ev._thread.join(30)               # the PDF is written just after the verdict
         check(sim.ev.verdict is not None, "verdict written after a fault")
         check(bool(sim.ev.pdf_path) and Path(sim.ev.pdf_path).is_file(), "PDF summary written after a fault too")
@@ -398,8 +400,8 @@ def can_loss_tests():
         module.unplug()
         check(_until(lambda: sim.ev.state == "can_lost", 8), "pulled a third time: held")
         module.plug()
-        check(_until(lambda: sim.ev.snapshot()["can_hold"]["holding"]
-                     and not sim.ev.snapshot()["can_hold"]["waiting_for"], 8), "module answering again (no auto-resume)")
+        check(_until(lambda: sim.ev.snapshot()["recovery"]["holding"]
+                     and not sim.ev.snapshot()["recovery"]["waiting_for"], 8), "module answering again (no auto-resume)")
         ok, msg = sim.run_resume("ev")
         check(ok and _until(lambda: sim.ev.state == "running" and module.on, 8), f"Resume now: {msg}")
 
@@ -425,7 +427,7 @@ def can_loss_tests():
         module.unplug()
         check(_until(lambda: first.state == "can_lost", 8), "held")
         module.plug()
-        check(_until(lambda: not first.snapshot()["can_hold"]["waiting_for"] and first.snapshot()["can_hold"]["holding"], 8),
+        check(_until(lambda: not first.snapshot()["recovery"]["waiting_for"] and first.snapshot()["recovery"]["holding"], 8),
               "answering again")
         ok, msg = sim.run_restart("ev")
         check(ok and sim.ev is not first and first.state == "stopped" and _until(lambda: sim.ev.state == "running" and module.on, 10),

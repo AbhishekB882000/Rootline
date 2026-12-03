@@ -9,7 +9,8 @@ the charger over BLE (the offered/dynamic rated current, voltages, measured AC c
 updates the simulated battery, works out the EV's current from the profile (ev_profile.py) and
 sends the equivalent DC current to the module, which must confirm it. All of the automatic
 load's checks still apply (stale/invalid readings, BLE retries, module alarms, confirmations,
-AC and DC over-current trips, OFF on any fault).
+AC and DC over-current trips, OFF on any fault), and so does its recovery: after a fault, or a
+restart of the app, the session goes on from the same SOC with a soft start (recovery.py).
 
   I_target   min(charger offer [10AC86 or the chosen rated-current command], vehicle limit,
              load hardware maximum); every command is clamped to it (decreases act at once)
@@ -41,6 +42,7 @@ import ble_link  # noqa: E402
 import ev_data  # noqa: E402
 import ev_profile as P  # noqa: E402
 import logfile  # noqa: E402
+import recovery as R  # noqa: E402
 
 STOP_RAMP_S = 2.0          # Pause / Stop / session end: to 0 A over this
 FOLLOW_RAMP_S = 3.0        # a full-scale increase takes this long (spec: within 5 s)
@@ -58,6 +60,7 @@ CHARGER_STATES = {1: "AVAILABLE", 2: "GUN_CONNECTED", 3: "PREPARING", 4: "CHARGI
 #: before CHARGING. An unknown value is logged and does not pause.
 STATE_CHARGE_OK = {2, 3, 4, 9}
 STATE_PAUSE = {1, 5, 6, 7, 10, 11, 12}
+STATE_RETRY_S = 10.0       # the charger state could not be read: try again after this
 PLOT_POINTS = 600
 CSV_COLUMNS = ["timestamp", "elapsed_real_s", "elapsed_sim_s", "soc_pct", "phase", "i_cmd_A",
                "i_meas_R_A", "i_meas_Y_A", "i_meas_B_A", "v_V", "kW", "kWh", "limiting_factor",
@@ -116,11 +119,14 @@ class EvSimLoad(AL.AutoLoad):
     ac_trip_extra_a = 0.5                            # an EV at 0-1 A: don't trip on noise
     _ac_ref_name = "commanded"
     log_prefix = "EV simulator: "
+    session_kind = "ev"
 
     def __init__(self, sim: Any, settings: AL.AutoSettings, ble: Any, definitions: Dict[str, Any],
                  vehicle: ev_data.Vehicle, ev: EvSettings, state_def: Any = None,
-                 folder: Optional[Path] = None) -> None:
-        super().__init__(sim, settings, ble, definitions)
+                 folder: Optional[Path] = None, restore: Optional[Dict[str, Any]] = None,
+                 session_no: int = 1) -> None:
+        super().__init__(sim, settings, ble, definitions, restore)
+        self.session_no = session_no        # counts up with "repeat until stopped"
         self.vehicle, self.ev, self.state_def = vehicle, ev, state_def
         self.folder = Path(folder) if folder else logfile.sub("tests")
         self.n_phases = P.phases_used(vehicle.obc_phases, ev.charger_phases)
@@ -162,6 +168,43 @@ class EvSimLoad(AL.AutoLoad):
         self.pdf_error = ""
         self._csv: Optional[TextIO] = None
         self._writer: Any = None
+        self._state_retry_at = 0.0
+        self._committed: Dict[str, Any] = {}
+        if restore:
+            self._restore(restore)
+
+    # -- after a restart of the app ---------------------------------------------
+    def _commit(self) -> None:
+        """The battery, the clock and the files as of this completed tick, in one piece."""
+        self._committed = {
+            "soc": self.soc, "kwh": self.kwh, "elapsed_real_s": self.elapsed_real_s, "elapsed_sim_s": self.elapsed_sim_s,
+            "phase": self.phase, "offer_a": self.offer_a, "offer_start_a": self.offer_start_a,
+            "i_target_a": self.i_target_a, "limiting": self.limiting, "csv_path": self.csv_path,
+            "summary_path": self.summary_path, "cycles": self.cycles, "overruns": self.overruns,
+            "ble_retries": self.ble_retries}
+
+    def progress(self) -> Dict[str, Any]:
+        out = {**self._committed, "paused": self.paused, "recovery": self.recovery.export()}
+        if self._committed:
+            out.update(tracker=self.tracker.export(), points=[list(p) for p in self.points])
+        return out
+
+    def _restore(self, d: Dict[str, Any]) -> None:
+        self.paused = bool(d.get("paused"))
+        if "soc" not in d:                            # it had not got to its first tick
+            return
+        self.soc, self.kwh = float(d["soc"]), float(d["kwh"])
+        self.elapsed_real_s, self.elapsed_sim_s = float(d["elapsed_real_s"]), float(d["elapsed_sim_s"])
+        self.phase = str(d["phase"])
+        self.offer_a, self.offer_start_a = d["offer_a"], d["offer_start_a"]
+        self.i_target_a, self.limiting = d["i_target_a"], str(d["limiting"])
+        self.csv_path, self.summary_path = str(d["csv_path"]), str(d["summary_path"])
+        self.tracker.restore(d["tracker"])
+        self.points = [list(p) for p in d["points"]]
+        self._commit()
+
+    def where(self) -> str:
+        return f"session {self.session_no}, SOC {self.soc:.2f} %, {self.phase}"
 
     # -- operator controls (any thread) ---------------------------------------
     def pause(self) -> str:
@@ -204,15 +247,25 @@ class EvSimLoad(AL.AutoLoad):
             self._stop.set()
         return sample
 
-    def _on_can_lost(self, why: str) -> None:
-        self._event(f"CAN lost ({why}): module OFF, session held at 0 A (SOC frozen) until the module "
-                    "answers again.")
+    def _ending(self, fault: R.Fault) -> Optional[tuple]:
+        if self.stop_requested:
+            return "stopped", self._stopped_text()
+        if self.completing and fault.category != R.CRITICAL:
+            return "complete", f"Session complete: {self.soc:.2f} % SOC, {self.kwh:.3f} kWh delivered."
+        return None
+
+    def _on_interrupted(self, fault: R.Fault) -> None:
+        what = {"can": "CAN lost", "restart": "Restarted"}.get(fault.cause, f"Fault, {fault.category}")
+        self.tracker.event(_wall(), f"{what} ({fault.text}): module OFF, session held at 0 A, SOC frozen at "
+                                    f"{self.soc:.2f} %.")
         self.tracker.interrupted()
-        self.cmd_a, self.phase = 0.0, "CAN lost"
+        self.cmd_a, self.phase = 0.0, what
+        self.meas_a, self.power_w = [], 0.0              # the module is OFF: no old readings on screen
         self._zero_ramp, self._was_zero = None, True     # the next tick soft-starts again
 
-    def _on_can_back(self) -> None:
-        self._event(f"CAN back after {self.can.total_s:.0f} s held in total: module re-armed.")
+    def _on_resumed(self, fault: R.Fault) -> None:
+        self.tracker.event(_wall(), f"{'CAN back' if fault.cause == 'can' else 'Recovered'} "
+                                    f"({self.recovery.total_s:.0f} s held in total): module re-armed.")
         self._last_tick = time.monotonic()               # the held time adds no SOC
         self._cmd_changed_at = self._last_tick
 
@@ -225,9 +278,13 @@ class EvSimLoad(AL.AutoLoad):
         n = self.n_phases
         volts, meas = list(phase_volts[:n]), list(ac_amps[:n])
         if self._t0 is None:
-            self._t0 = self._last_tick = self._charge_t0 = now
-            self.offer_start_a = rated_a
-            self._open_csv(rated_a)
+            self._last_tick = self._charge_t0 = now
+            self._t0 = now - self.elapsed_real_s          # 0 s, or where it was before a restart
+            if self.csv_path:
+                self._reopen_csv()
+            else:
+                self.offer_start_a = rated_a
+                self._open_csv(rated_a)
         dt_real = max(0.0, now - self._last_tick)
         self._last_tick = now
         self.elapsed_real_s = now - self._t0
@@ -284,7 +341,8 @@ class EvSimLoad(AL.AutoLoad):
                     self._event("Paused by the operator.")
                     self.tracker.interrupted()
                 if self.stop_requested:
-                    self._event("Stop requested by the operator: ramping to 0 A.")
+                    self._event("The app is closing: ramping to 0 A." if self.suspending else
+                                "Stop requested by the operator: ramping to 0 A.")
             t0, from_a = self._zero_ramp
             amps = min(amps, from_a * max(0.0, 1.0 - (now - t0) / STOP_RAMP_S))
             phase = ("stopping" if self.stop_requested else P.COMPLETE if self.completing
@@ -303,7 +361,8 @@ class EvSimLoad(AL.AutoLoad):
             if self.completing and not self.stop_requested:
                 self._finish("complete", f"Session complete: {self.soc:.2f} % SOC, {self.kwh:.3f} kWh delivered.")
             else:
-                self._finish("stopped", "Stopped by the operator (ramped to 0 A).")
+                self._finish("stopped", self._stopped_text() if self.suspending else
+                             "Stopped by the operator (ramped to 0 A).")
             self._end_after_send = True
         if abs(amps - self.cmd_a) > 0.005:
             self._cmd_changed_at = now
@@ -318,7 +377,8 @@ class EvSimLoad(AL.AutoLoad):
         reasons = []
         if offer < P.IEC_MIN_A:
             reasons.append(f"offer {offer:g} A is below {P.IEC_MIN_A:g} A")
-        if self.state_def is not None and (self.ev.read_state or self.ev.follow_state):
+        if (self.state_def is not None and (self.ev.read_state or self.ev.follow_state)
+                and time.monotonic() >= self._state_retry_at):
             try:
                 state = self.ble.read_int(self.state_def)
                 text = CHARGER_STATES.get(state, f"unknown ({state})")
@@ -328,8 +388,14 @@ class EvSimLoad(AL.AutoLoad):
                                 + f"{state} {text}.")
                 self.charger_state, self.charger_state_text = state, text
             except ble_link.BleError as exc:
-                self._event(f"Charger state ({STATE_HEADER}) could not be read, no longer read this run: {exc}")
-                self.state_def = None
+                # the last known state stays in force (it used to be given up for the rest of the run)
+                if self._state_retry_at == 0.0:
+                    self._event(f"Charger state ({STATE_HEADER}) could not be read; trying again every "
+                                f"{STATE_RETRY_S:g} s: {exc}")
+                self._state_retry_at = time.monotonic() + STATE_RETRY_S
+            else:
+                self._state_retry_at = 0.0
+        if self.state_def is not None:
             if self.ev.follow_state and self.charger_state in STATE_PAUSE:
                 reasons.append(f"charger state {self.charger_state} ({self.charger_state_text})")
         paused = bool(reasons)
@@ -343,7 +409,7 @@ class EvSimLoad(AL.AutoLoad):
     # -- output ----------------------------------------------------------------
     def _event(self, text: str) -> None:
         self.tracker.event(_wall(), text)
-        self._note(text)
+        self._record(text)
 
     def _plot(self, soc: float, cmd: float, meas: float) -> None:
         self.points.append([round(soc, 3), round(cmd, 3), round(meas, 3)])
@@ -367,6 +433,28 @@ class EvSimLoad(AL.AutoLoad):
             self._write_summary()
         except OSError as exc:
             self._event(f"Cannot write the run CSV in {self.folder}: {exc}. The run goes on without it.")
+            self._csv = self._writer = None
+
+    def _reopen_csv(self) -> None:
+        """After a restart: go on in the same CSV (a power cut may have cut its last line short)."""
+        try:
+            path = Path(self.csv_path)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            fresh = not path.is_file() or path.stat().st_size == 0
+            cut = False
+            if not fresh:
+                with open(path, "rb") as f:
+                    f.seek(-1, 2)
+                    cut = f.read(1) != b"\n"
+            self._csv = open(path, "a", newline="", encoding="utf-8")
+            if cut:
+                self._csv.write("\r\n")
+            self._writer = csv.writer(self._csv)
+            if fresh:
+                self._writer.writerow(CSV_COLUMNS)
+            self._csv.flush()
+        except OSError as exc:
+            self._event(f"Cannot go on in {self.csv_path}: {exc}. The run goes on without its CSV.")
             self._csv = self._writer = None
 
     def _write_row(self, sample: Dict[str, Any]) -> None:
@@ -407,7 +495,10 @@ class EvSimLoad(AL.AutoLoad):
             except OSError:
                 pass
         self._write_summary()
-        self._write_pdf()
+        try:
+            self._write_pdf()
+        except Exception as exc:
+            self.pdf_path, self.pdf_error = "", f"PDF summary failed: {type(exc).__name__}: {exc}"
         self._note(f"verdict {self.verdict['overall']}" + (f"; summary {self.summary_path}" if self.summary_path else "")
                    + (f"; PDF {self.pdf_path}" if self.pdf_path else f"; {self.pdf_error}" if self.pdf_error else ""))
 
@@ -443,7 +534,8 @@ class EvSimLoad(AL.AutoLoad):
             ("Elapsed", f"real {self.elapsed_real_s:.1f} s, simulated {self.elapsed_sim_s / 3600:.3f} h"),
             ("Last I_target", f"{self.i_target_a if self.i_target_a is not None else '-'} A ({self.limiting})"),
             ("Cycles / overruns / BLE retries", f"{self.cycles} / {self.overruns} / {self.ble_retries}"),
-            ("CAN", self.can.summary())])
+            ("CAN", self.can.summary()),
+            ("Session no. / interruptions recovered", f"{self.session_no} / {self.recovery.faults_summary()}")])
         rep.table("Vehicle", [
             ("Vehicle", v.display_name), ("Vehicle_ID", v.vehicle_id),
             ("Onboard charger", f"{v.obc_kw:g} kW, {v.obc_phases}-phase ({v.obc_option})"),
@@ -525,6 +617,7 @@ class EvSimLoad(AL.AutoLoad):
                   f"Elapsed               real {self.elapsed_real_s:.1f} s, simulated {self.elapsed_sim_s / 3600:.3f} h",
                   f"Last I_target         {self.i_target_a if self.i_target_a is not None else '-'} A ({self.limiting})",
                   f"CAN                   {self.can.summary()}",
+                  f"Interruptions         {self.recovery.faults_summary()}",
                   "", f"VERDICT              {r['overall']}"]
         a = c["accuracy"]
         lines.append(f"  Bulk accuracy       {a['verdict']}"
@@ -562,6 +655,7 @@ class EvSimLoad(AL.AutoLoad):
                                       else P.phase_power_w(self.volts, [self.cmd_a] * len(self.volts)))
         snap["ev"] = {
             "vehicle_id": v.vehicle_id, "display_name": v.display_name, "charger_phases": ev.charger_phases,
+            "session_no": self.session_no,
             "n_phases": self.n_phases, "vehicle_a": self.vehicle_a, "soc": round(self.soc, 3), "phase": self.phase,
             "cmd_a": round(self.cmd_a, 3), "meas_a": [round(x, 3) for x in self.meas_a],
             "volts": [round(x, 2) for x in self.volts], "kw": round(self.power_w / 1000, 3), "kwh": round(self.kwh, 4),

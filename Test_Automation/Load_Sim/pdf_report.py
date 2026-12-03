@@ -66,9 +66,11 @@ def read_csvs(paths: Iterable[str]) -> List[Dict[str, str]]:
     rows: List[Dict[str, str]] = []
     for p in paths:
         try:
-            with open(p, newline="", encoding="utf-8") as f:
-                rows.extend(csv.DictReader(f))
-        except OSError:
+            # a power cut can leave a garbled last line: keep every row that can be read
+            with open(p, newline="", encoding="utf-8", errors="replace") as f:
+                for row in csv.DictReader(line.replace("\0", "") for line in f):
+                    rows.append(row)
+        except (OSError, csv.Error):
             continue
     return rows
 
@@ -130,17 +132,17 @@ def ac_test_report(test: Any) -> Tuple[str, str]:
     elapsed = max((number(r.get("elapsed_s")) or 0.0 for r in rows), default=0.0)
     rep.table("Result", [
         ("Ended", f"{test.state}: {test.message}"),
-        ("Progress", f"loop {test.loop} of {cfg['loops']}, point {test.step} of {test.points_per_loop}"),
+        ("Progress", f"loop {test.loop} of {'until stopped' if cfg.get('repeat') else cfg['loops']}, point {test.step} of {test.points_per_loop}"),
         ("Samples", f"{test.samples} ({len(rows)} rows in {len(csvf.paths)} CSV part(s))"
                     + (f", {csvf.skipped_rows} skipped (disk low)" if csvf.skipped_rows else "")),
         ("Duration", _duration(elapsed)),
-        ("CAN", test.can.summary() if hasattr(test, "can") else "-"),
+        ("CAN", test.can.summary()), ("Interruptions recovered", test.recovery.faults_summary()),
         ("CSV", "; ".join(csvf.paths))])
     rep.table("Sequence", [
         ("Pattern", "random" if cfg["pattern"] == "random" else "in steps (min -> max)"),
         ("Cut-off voltage", f"{cfg['v_min']:g} - {cfg['v_max']:g} V" + ("" if cfg["pattern"] == "random" else f", step {cfg['v_step']:g}")),
         ("Sink current", f"{cfg['i_min']:g} - {cfg['i_max']:g} A" + ("" if cfg["pattern"] == "random" else f", step {cfg['i_step']:g}")),
-        ("Points per loop / loops", f"{test.points_per_loop} / {cfg['loops']}"),
+        ("Points per loop / loops", f"{test.points_per_loop} / {'until stopped' if cfg.get('repeat') else cfg['loops']}"),
         ("Hold each point / log every", f"{cfg['dwell_s']:g} s / {cfg['sample_s']:g} s")])
     rep.table("Measured (min / mean / max)", stats_rows(
         [{**r, "dc_a": str(abs(number(r.get("dc_a")) or 0.0)) if number(r.get("dc_a")) is not None else ""} for r in rows],

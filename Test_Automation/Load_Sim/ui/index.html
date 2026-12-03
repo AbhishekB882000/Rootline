@@ -71,9 +71,12 @@ main { max-width:1600px; margin:0 auto; padding:24px; display:flex; flex-directi
 .btn-danger { background:var(--color-critical-bg); color:var(--color-critical); border-color:#FECACA; }
 .btn-danger:hover:not(:disabled) { background:#FEE2E2; }
 .btn-sm { padding:5px 12px; font-size:12px; }
+[hidden] { display:none !important; }
 .canhold { margin-top:10px; padding:10px 12px; border:1px solid #FCD34D; border-radius:var(--radius-md);
            background:var(--color-warning-bg); font-size:12px; }
 .canhold b { color:var(--color-warning); }
+.canhold.latched { border-color:#FECACA; background:var(--color-critical-bg); }
+.canhold.latched b { color:var(--color-critical); }
 .canhold .row { display:flex; gap:8px; flex-wrap:wrap; margin-top:8px; }
 
 label.field { display:flex; flex-direction:column; gap:6px; font-size:13px; font-weight:500; color:var(--color-body); }
@@ -164,6 +167,35 @@ input[type=radio] { height:auto; }
     <div class="page-sub">Load-test jig: one Infy BEG1K075G bidirectional 22 kW module on CAN bus 1 (125 kbit/s), always in load (grid-inverter) mode. Control it by hand, run the AC charger test, or let the automatic load follow the charger's rated current over BLE.</div>
   </div>
   <div class="banner" id="no-can">python-can is not installed for this Python. Run: py -m pip install python-can</div>
+
+  <!-- ── unattended running ──────────────────────────────────────────── -->
+  <section class="card" id="sess" aria-label="Unattended running">
+    <div class="card-head"><div class="card-title">Unattended running &middot; recovers by itself until you press Stop</div><span class="badge neutral" data-s="badge">No run</span></div>
+    <div class="help" data-s="text"></div>
+    <div class="row" data-s="buttons" style="margin-top:10px" hidden>
+      <button class="btn btn-primary btn-sm" data-sact="resume" type="button">Resume now</button>
+      <button class="btn btn-danger btn-sm" data-sact="discard" type="button">Don't resume</button>
+    </div>
+    <div class="row" style="margin-top:12px">
+      <label class="switch" title="After a crash, a power cut or a Windows restart: go on with the interrupted run when Load_Sim starts"><input type="checkbox" data-p="auto_resume_start"><span class="track"></span>Resume an interrupted run when Load_Sim starts</label>
+      <label class="switch" title="Puts Load_Sim.cmd in your Windows Startup folder. After a power cut the PC must also switch on and sign in by itself."><input type="checkbox" data-s="autostart"><span class="track"></span>Start Load_Sim when Windows starts</label>
+      <button class="btn btn-ghost btn-sm" data-sact="toggle" type="button">Recovery settings</button>
+    </div>
+    <div data-s="settings" hidden style="margin-top:12px">
+      <div class="form3">
+        <label class="field" title="The pause before the first recovery attempt. It doubles after each failed attempt."><span>First retry after (s)</span><input type="number" step="1" data-p="retry_min_s"></label>
+        <label class="field"><span>Longest pause between retries (s)</span><input type="number" step="5" data-p="retry_max_s"></label>
+        <label class="field" title="The module stays silent this long: close and reopen the CAN adapter"><span>Reopen a silent CAN adapter after (s)</span><input type="number" step="5" data-p="can_reopen_s"></label>
+        <label class="field" title="Over-temperature, fan fault, module protection...: the alarm must be gone this long"><span>Hardware alarm must be gone for (s)</span><input type="number" step="5" data-p="hw_stable_s"></label>
+        <label class="field" title="More hardware faults than this within an hour: stays OFF until you acknowledge it"><span>Hardware faults allowed per hour</span><input type="number" step="1" data-p="hw_max_per_hour"></label>
+        <label class="field"><span>Save the state every (s)</span><input type="number" step="1" data-p="checkpoint_s"></label>
+        <label class="field"><span>Countdown before resuming at start (s)</span><input type="number" step="5" data-p="resume_delay_s"></label>
+        <label class="field" title="Interrupted longer ago than this: it waits for you instead"><span>Don't resume after (hours)</span><input type="number" step="1" data-p="resume_max_age_h"></label>
+      </div>
+      <div class="row" style="margin-top:12px"><button class="btn btn-secondary btn-sm" data-sact="save" type="button">Save recovery settings</button></div>
+    </div>
+    <div class="msg" data-s="msg"></div>
+  </section>
 
   <!-- ── the module ──────────────────────────────────────────────────── -->
   <section id="bus" aria-label="Load_Sim on CAN bus 1">
@@ -272,7 +304,7 @@ input[type=radio] { height:auto; }
           <button class="btn btn-primary" data-aact="start" type="button">Start automatic load</button>
           <button class="btn btn-danger" data-aact="stop" type="button" disabled>Stop</button>
         </div>
-        <div class="help" style="margin-top:10px">Every interval: read the rated current (the command chosen above; 10 AC 86 00 = the dynamic rated current, which falls as the charger heats up), AC voltage (10 AC 0A 00; three-phase also 0B, 0C) and measured AC current (10 AC 14 00; three-phase also A7, A9) from the charger, take the module's DC voltage, set the DC current that makes the same power, and wait for the module to confirm it. The load follows the rated current only; nothing cuts it back. The module switches ON after the first confirmed current. It stops (module OFF) if the AC current stays above rated, or the DC current above its set-point, by more than the trip margin for 3 cycles, and on any missing, stale or invalid value (rated current outside 1-80 A included), a BLE command unanswered after 2 retries, a module alarm or an unconfirmed current. Set the cut-off a little below the DC source voltage.</div>
+        <div class="help" style="margin-top:10px">Every interval: read the rated current (the command chosen above; 10 AC 86 00 = the dynamic rated current, which falls as the charger heats up), AC voltage (10 AC 0A 00; three-phase also 0B, 0C) and measured AC current (10 AC 14 00; three-phase also A7, A9) from the charger, take the module's DC voltage, set the DC current that makes the same power, and wait for the module to confirm it. The load follows the rated current only; nothing cuts it back. The module switches ON after the first confirmed current. The module is switched OFF and the run held on any missing, stale or invalid value (rated current outside 1-80 A included), a BLE command unanswered after 2 retries, a lost link, a module alarm or an unconfirmed current; it resumes by itself once the cause is gone. If the AC current stays above rated, or the DC current above its set-point, by more than the trip margin for 3 cycles, it stays OFF until you acknowledge it. Set the cut-off a little below the DC source voltage.</div>
         <div class="msg" data-a="msg"></div>
       </div>
       <div>
@@ -344,6 +376,7 @@ input[type=radio] { height:auto; }
           <label class="switch" title="Off: linear ramp-down from 99 % to 0 A at 100 %. On: linear taper from 95 % down to the end fraction at 100 %."><input type="checkbox" data-g="taper"><span class="track"></span>Realistic taper</label>
           <label class="switch" title="Read the IEC 61851 state 10AC67 every tick and log it"><input type="checkbox" data-g="read_state"><span class="track"></span>Read charger state (10AC67)</label>
           <label class="switch" title="Pause (ramp to 0 A, hold) while 10AC67 is 1 AVAILABLE, 5 FAULT, 6 FINISHING, 7 EVSE_SUSPENDED, 10 BOOTING, 11 CHARGER_UNAVAILABLE or 12 RESERVE; charge in 2 GUN_CONNECTED, 3 PREPARING, 4 CHARGING, 9 EV_SUSPENDED."><input type="checkbox" data-g="follow_state"><span class="track"></span>Follow charger state</label>
+          <label class="switch" title="When the battery is full, start the next session from the start SOC (each with its own CSV and PDF), until you press Stop"><input type="checkbox" data-g="repeat"><span class="track"></span>Repeat until stopped</label>
         </div>
         <div class="row" style="margin-top:14px">
           <button class="btn btn-primary" data-eact="start" type="button">Start EV simulator</button>
@@ -351,7 +384,7 @@ input[type=radio] { height:auto; }
           <button class="btn btn-danger" data-eact="stop" type="button" disabled>Stop</button>
           <button class="btn btn-ghost" data-eact="folder" type="button">Open data folder</button>
         </div>
-        <div class="help" style="margin-top:10px">Uses the Automatic load settings above (charger BLE, configuration, rated current command, interval, PF, efficiency, limits, cut-off, trip). I_target = min(charger rated current, vehicle limit, load hardware maximum); no command ever exceeds it. Ramp-up, bulk, then ramp-down from 99 % (or taper from 95 %), then the session ends. A raised offer is followed within 5 s; an offer below 6 A pauses the EV until it is offered again. Pause and Stop ramp to 0 A over 2 s; Power OFF and any fault switch the module off at once. The load module has one current set-point: it cannot draw on L1 only; a single-phase OBC is simulated with the R phase.</div>
+        <div class="help" style="margin-top:10px">Uses the Automatic load settings above (charger BLE, configuration, rated current command, interval, PF, efficiency, limits, cut-off, trip). I_target = min(charger rated current, vehicle limit, load hardware maximum); no command ever exceeds it. Ramp-up, bulk, then ramp-down from 99 % (or taper from 95 %), then the session ends. A raised offer is followed within 5 s; an offer below 6 A pauses the EV until it is offered again. Pause and Stop ramp to 0 A over 2 s; Power OFF and any fault switch the module off at once; after a fault the session goes on from the same SOC once the cause is gone. The load module has one current set-point: it cannot draw on L1 only; a single-phase OBC is simulated with the R phase.</div>
         <div class="msg" data-e="msg"></div>
       </div>
       <div>
@@ -399,12 +432,13 @@ input[type=radio] { height:auto; }
           <label class="field"><span>Hold each point (s)</span><input type="number" min="1" step="1" data-k="dwell_s"></label>
           <label class="field"><span>Log every (s)</span><input type="number" min="0.2" step="0.1" data-k="sample_s"></label>
         </div>
+        <div class="row" style="margin-top:12px"><label class="switch" title="Ignore the number of loops: go on until you press Stop test"><input type="checkbox" data-k="repeat"><span class="track"></span>Repeat until stopped</label></div>
         <div class="row" style="margin-top:14px">
           <button class="btn btn-primary" data-tact="start" type="button">Start test</button>
           <button class="btn btn-danger" data-tact="stop" type="button" disabled>Stop test</button>
           <button class="btn btn-ghost" data-tact="folder" type="button">Open data folder</button>
         </div>
-        <div class="help" style="margin-top:10px">A DC source feeds the module's DC side; the module turns it into AC on the bus that feeds the charger's AC input (keep the grid connected). Each point sets the cut-off voltage (a little below the DC source's voltage) and the sink current. The module must be OFF to start; it is switched OFF at the end, on Stop or on any alarm.</div>
+        <div class="help" style="margin-top:10px">A DC source feeds the module's DC side; the module turns it into AC on the bus that feeds the charger's AC input (keep the grid connected). Each point sets the cut-off voltage (a little below the DC source's voltage) and the sink current. The module must be OFF to start; it is switched OFF at the end, on Stop and on any alarm. After an alarm or a lost link the same point is held again in full once the cause is gone.</div>
         <div class="msg" data-t="msg"></div>
       </div>
       <div>
@@ -609,7 +643,11 @@ function buildAuto(cfg) {
   buildHold('auto', auto.q('msg'));
 }
 
-const ASTATE = { starting: ['info', 'Starting'], running: ['teal', 'Running'], can_lost: ['warning', 'CAN lost · held'], stopped: ['neutral', 'Stopped'], aborted: ['critical', 'Stopped by a fault'] };
+const HELD = { can_lost: ['warning', 'CAN lost · held'], recovering: ['warning', 'Recovering · module OFF'], latched: ['critical', 'Latched · needs you'] };
+const pendingKind = k => !!(ST && ST.session && ST.session.pending && ST.session.kind === k);    // about to start again: Stop cancels it
+const isHeld = s => !!s && (s.state === 'can_lost' || s.state === 'recovering');
+const badgeOf = (s, states) => !s ? ['neutral', 'Idle'] : isHeld(s) ? HELD[s.recovery && s.recovery.latched ? 'latched' : s.state] : states[s.state] || ['neutral', s.state];
+const ASTATE = { starting: ['info', 'Starting'], running: ['teal', 'Running'], stopped: ['neutral', 'Stopped'], aborted: ['critical', 'Stopped by a fault'] };
 
 function paintAuto() {
   if (!ST) return;
@@ -626,8 +664,8 @@ function paintAuto() {
   for (const k of AUTO_KEYS) auto.f(k).disabled = act || evAct;
   document.querySelectorAll('input[name="phases"]').forEach(x => x.disabled = act || evAct);
   auto.act('start').disabled = act || auto.busy || testAct;
-  auto.act('stop').disabled = !act || auto.busy;
-  const [cls, txt] = a ? (ASTATE[a.state] || ['neutral', a.state]) : ['neutral', 'Idle'];
+  auto.act('stop').disabled = !(act || pendingKind('auto')) || auto.busy;
+  const [cls, txt] = badgeOf(a, ASTATE);
   auto.q('badge').className = 'badge ' + cls; auto.q('badge').textContent = txt;
   const last = (a && a.last) || {}, cfg = (a && a.cfg) || {};
   const ph = a ? cfg.phases : phases();
@@ -654,7 +692,7 @@ function paintAuto() {
   auto.o('cycle').textContent = last.cycle_ms === undefined ? '—' : `${last.cycle_ms} ms / ${last.period_ms == null ? '—' : last.period_ms + ' ms'}`;
   auto.o('cycle').className = 'v' + (last.cycle_ms > (cfg.interval_ms || 1e9) ? ' lim' : '');
   auto.o('count').textContent = a ? `${a.cycles} · ${a.overruns} · ${a.ble_retries || 0}` : '—';
-  auto.q('status').textContent = !a ? '' : (a.message || (act ? 'Running.' : '')) + (a.outcome ? ' ' + a.outcome : '');
+  auto.q('status').textContent = !a ? '' : (a.message || (isHeld(a) ? 'Held.' : act ? 'Running.' : '')) + (a.outcome ? ' ' + a.outcome : '');
   auto.q('status').style.color = a && a.state === 'aborted' ? 'var(--color-critical)' : 'var(--color-secondary)';
   paintHold('auto', a);
 }
@@ -663,7 +701,7 @@ function paintAuto() {
 const EV_NUM = ['start_soc', 'rampup_time_s', 'rampup_end_soc', 'rampdown_start_soc', 'taper_start_soc', 'taper_end_fraction',
                 'efficiency', 'accuracy_pct', 'accuracy_min_a', 'rampup_margin_s'];
 const EV_SEL = ['time_factor', 'soc_source', 'rampup_mode'];
-const EV_SW = ['taper', 'read_state', 'follow_state'];
+const EV_SW = ['taper', 'read_state', 'follow_state', 'repeat'];
 const EV_SHEET = { rampup_time_s: 'Rampup_Time_s', rampup_end_soc: 'Rampup_End_SOC', rampdown_start_soc: 'Rampdown_Start_SOC',
                    taper_start_soc: 'Taper_Start_SOC', taper_end_fraction: 'Taper_End_Fraction', efficiency: 'Charge_Efficiency' };
 const ev = { busy: false, cat: null, q: k => $('#ev').querySelector(`[data-e="${k}"]`), g: k => $('#ev').querySelector(`[data-g="${k}"]`),
@@ -720,6 +758,7 @@ async function buildEv(saved) {
   for (const k of ['start_soc', 'accuracy_pct', 'accuracy_min_a', 'rampup_margin_s']) if (s[k] !== undefined) ev.g(k).value = s[k];
   for (const k of EV_SEL) if (s[k] !== undefined) ev.g(k).value = String(s[k]);
   ev.g('taper').checked = !!s.taper; ev.g('read_state').checked = s.read_state !== false; ev.g('follow_state').checked = s.follow_state !== false;
+  ev.g('repeat').checked = s.repeat !== false;
   await loadCatalogue();
   fillVehicles(s.vehicle_id);
   ev.q('search').addEventListener('input', () => fillVehicles());
@@ -747,7 +786,7 @@ async function buildEv(saved) {
   buildHold('ev', ev.q('msg'));
 }
 
-const ESTATE = { starting: ['info', 'Starting'], running: ['teal', 'Running'], can_lost: ['warning', 'CAN lost · held'], complete: ['healthy', 'Session complete'],
+const ESTATE = { starting: ['info', 'Starting'], running: ['teal', 'Running'], complete: ['healthy', 'Session complete'],
                  stopped: ['neutral', 'Stopped'], aborted: ['critical', 'Stopped by a fault'] };
 
 function plotEv(e) {
@@ -780,15 +819,14 @@ function paintEv() {
   if (!ST) return;
   const snap = ST.ev, e = snap && snap.ev, act = !!(snap && snap.active);
   const other = !!((ST.auto && ST.auto.active) || (ST.test && ST.test.active));
-  const [cls, txt] = snap ? (ESTATE[snap.state] || ['neutral', snap.state]) : ['neutral', 'Idle'];
-  const held = !!(snap && snap.state === 'can_lost');
+  const [cls, txt] = badgeOf(snap, ESTATE), held = isHeld(snap);
   paintHold('ev', snap);
-  ev.q('badge').className = 'badge ' + (act && e && (e.paused || e.charger_paused) ? 'warning' : cls);
+  ev.q('badge').className = 'badge ' + (!held && act && e && (e.paused || e.charger_paused) ? 'warning' : cls);
   ev.q('badge').textContent = held ? txt : act && e && e.paused ? 'Paused' : act && e && e.charger_paused ? 'Paused by charger' : txt;
   ev.act('start').disabled = act || ev.busy || other || !ev.cat || !!ev.cat.error;
   ev.act('pause').disabled = !act || ev.busy;
   ev.act('pause').textContent = act && e && e.paused ? 'Resume' : 'Pause';
-  ev.act('stop').disabled = !act || ev.busy;
+  ev.act('stop').disabled = !(act || pendingKind('ev')) || ev.busy;
   ev.act('reload').disabled = act || ev.busy;
   ev.act('detect').disabled = act || ev.busy || other;
   for (const k of [...EV_NUM, ...EV_SEL]) ev.g(k).disabled = act;
@@ -798,7 +836,7 @@ function paintEv() {
   if (!e) { plotEv(null); return; }
   const nameOf = { 'ramp-up': 'Ramp-up', bulk: 'Bulk', taper: 'Taper', 'ramp-down': 'Ramp-down', complete: 'Complete' };
   ev.q('soc').textContent = fmt(e.soc, 2, '%');
-  ev.q('phase').textContent = (nameOf[e.phase] || e.phase) + ' · ' + e.display_name;
+  ev.q('phase').textContent = (nameOf[e.phase] || e.phase) + (e.session_no > 1 ? ` · session ${e.session_no}` : '') + ' · ' + e.display_name;
   ev.q('cmd').textContent = fmt(e.cmd_a, 2, 'A');
   ev.q('target').textContent = typeof e.i_target_a === 'number' ? `I_target ${fmt(e.i_target_a, 2, 'A')}` : '';
   ev.q('meas').textContent = e.meas_a.length ? fmt(Math.max(...e.meas_a), 2, 'A') : '—';
@@ -813,7 +851,7 @@ function paintEv() {
   ev.q('remain').textContent = e.remaining_sim_s == null ? '—' : `${hms(e.remaining_sim_s)} / ${hms(e.remaining_real_s)}`;
   ev.q('factor').textContent = `${e.time_factor}× · ${e.soc_source}`;
   ev.q('hw').textContent = fmt(e.hw_max_a, 1, 'A');
-  ev.q('status').textContent = (snap.message || (act ? 'Running.' : '')) + (snap.outcome ? ' ' + snap.outcome : '')
+  ev.q('status').textContent = (snap.message || (held ? 'Held.' : act ? 'Running.' : '')) + (snap.outcome ? ' ' + snap.outcome : '')
     + (snap.ble_retries ? ` · BLE retries ${snap.ble_retries}` : '');
   ev.q('status').style.color = snap.state === 'aborted' ? 'var(--color-critical)' : 'var(--color-secondary)';
   ev.q('verdict').innerHTML = verdictHtml(e.verdict);
@@ -830,12 +868,13 @@ const tst = { busy: false, q: k => $('#test').querySelector(`[data-t="${k}"]`), 
 
 function buildTest(saved) {
   for (const k of T_KEYS) if (saved.test_ac[k] !== undefined) tst.f(k).value = saved.test_ac[k];
+  tst.f('repeat').checked = !!saved.test_ac.repeat;
   const run = async (fn, args) => {
     tst.busy = true;
     try { say(tst.q('msg'), await api()[fn](...args)); } catch (e) { say(tst.q('msg'), { ok: false, message: String(e) }); }
     tst.busy = false;
   };
-  tst.act('start').addEventListener('click', () => { const o = {}; for (const k of T_KEYS) o[k] = tst.f(k).value; run('test_start', [o]); });
+  tst.act('start').addEventListener('click', () => { const o = { repeat: tst.f('repeat').checked }; for (const k of T_KEYS) o[k] = tst.f(k).value; run('test_start', [o]); });
   tst.act('stop').addEventListener('click', () => run('test_stop', []));
   tst.act('folder').addEventListener('click', () => api().open_test_folder());
   tst.f('pattern').addEventListener('change', patternFields);
@@ -849,34 +888,34 @@ function patternFields() {
   tst.f('random_points').closest('label').style.opacity = rnd ? 1 : .45;
 }
 
-const TSTATE = { starting: ['info', 'Starting'], running: ['teal', 'Running'], can_lost: ['warning', 'CAN lost · held'], done: ['healthy', 'Finished'],
+const TSTATE = { starting: ['info', 'Starting'], running: ['teal', 'Running'], done: ['healthy', 'Finished'],
                  stopped: ['neutral', 'Stopped'], aborted: ['critical', 'Aborted'] };
 
 function paintTest() {
   if (!ST) return;
   const t = ST.test, act = !!(t && t.active), autoAct = !!(ST.auto && ST.auto.active) || !!(ST.ev && ST.ev.active);
-  const [cls, txt] = t ? (TSTATE[t.state] || ['neutral', t.state]) : ['neutral', 'Idle'];
+  const [cls, txt] = badgeOf(t, TSTATE);
   tst.q('badge').className = 'badge ' + cls; tst.q('badge').textContent = txt;
   tst.act('start').disabled = act || tst.busy || autoAct;
-  tst.act('stop').disabled = !act || tst.busy;
-  for (const k of T_KEYS) tst.f(k).disabled = act;
+  tst.act('stop').disabled = !(act || pendingKind('test')) || tst.busy;
+  for (const k of [...T_KEYS, 'repeat']) tst.f(k).disabled = act;
   paintHold('test', t);
   if (!t) return;
-  tst.q('loop').textContent = `${t.loop || 0} / ${t.loops}`;
+  tst.q('loop').textContent = `${t.loop || 0} / ${t.repeat ? 'until stopped' : t.loops}`;
   tst.q('point').textContent = `${t.point || 0} / ${t.points}`;
   tst.q('set').textContent = t.set_v == null ? '—' : `${fmt(t.set_v, 1, 'V')} · ${fmt(t.set_a, 1, 'A')}`;
   tst.q('elapsed').textContent = t.elapsed_s >= 60 ? dur(t.elapsed_s) : `${t.elapsed_s} s`;
   tst.q('samples').textContent = t.samples;
-  tst.q('pct').textContent = t.progress + ' %';
+  tst.q('pct').textContent = t.repeat ? '—' : t.progress + ' %';
   tst.q('bar').style.width = t.progress + '%';
-  tst.q('status').textContent = t.message || '';
+  tst.q('status').textContent = [t.message, t.csv_error && 'CSV not written: ' + t.csv_error].filter(Boolean).join(' · ');
   tst.q('csv').textContent = t.csv ? 'Data: ' + t.csv + (t.pdf ? '  ·  PDF: ' + t.pdf : '') + (t.pdf_error ? '  ·  ' + t.pdf_error : '') : '';
   tst.q('rows').innerHTML = (t.recent || []).map(r => `<tr><td>${esc(r.t)}</td><td>${r.loop}</td><td>${r.point}</td>`
     + `<td>${fmt(r.set_v, 1)}</td><td>${fmt(r.set_a, 1)}</td><td>${fmt(r.meas_v, 1)}</td><td>${fmt(r.meas_a, 2)}</td>`
     + `<td>${kw(r.power_w)}</td><td>${esc(r.extra || '')}</td></tr>`).join('');
 }
 
-/* ── CAN lost mid-run: the run holds, then resumes (can_hold.py) ───── */
+/* ── a fault mid-run: the run holds, then resumes (recovery.py) ──────── */
 const HOLD_WHAT = { test: 'The AC test', auto: 'The automatic load', ev: 'The EV simulator' };
 
 function buildHold(kind, msgEl) {
@@ -902,19 +941,75 @@ function buildHold(kind, msgEl) {
 function paintHold(kind, snap) {
   const box = document.querySelector(`.canhold[data-hold="${kind}"]`);
   if (!box) return;
-  const h = snap && snap.state === 'can_lost' && snap.can_hold;
+  const h = isHeld(snap) && snap.recovery;
   box.hidden = !h;
   if (!h) return;
-  const wait = h.waiting_for ? `Waiting: ${esc(h.waiting_for)}.` : 'The module is answering again.';
+  box.className = 'canhold' + (h.latched ? ' latched' : '');
+  const wait = h.waiting_for ? `Waiting for: ${esc(h.waiting_for)}.` : 'The module is answering again.';
+  const title = { can: 'CAN lost', ble: 'Charger (BLE) lost', reading: 'No usable reading', alarm: 'Module alarm', supply: 'DC supply',
+                  trip: 'Over-current trip', software: 'Software error', restart: 'Going on after a restart' }[h.cause] || 'Fault';
   box.querySelector('[data-h="text"]').innerHTML =
-    `<b>CAN lost at ${esc(h.since)}</b> (${hms(h.held_s)} ago) · ${esc(h.reason)}<br>`
-    + `${HOLD_WHAT[kind]} is <b>held, not ended</b>: module OFF, no data logged meanwhile. ${wait} `
-    + `It resumes by itself once the module answers for ${h.stable_s} s. Reconnect the adapter or cable `
-    + `(or Disconnect / Connect at the top), then wait, or choose:`;
-  const ready = h.holding && !h.waiting_for;
-  box.querySelector('[data-h="resume"]').disabled = !ready;
-  box.querySelector('[data-h="restart"]').disabled = !ready;
+    `<b>${title}${h.since ? ' · ' + esc(h.since) : ''}</b> (${hms(h.held_s)} ago) · ${esc(h.category)} · ${esc(h.reason)}<br>`
+    + `${HOLD_WHAT[kind]} is <b>held, not ended</b>: module OFF. ${wait} `
+    + (h.latched ? 'This is a critical fault: <b>check the setup first</b>. It stays OFF until the alarm is gone and you acknowledge it.'
+      : `It resumes by itself${h.next_try_s ? ` (next attempt in ${h.next_try_s} s)` : ''}`
+        + `${h.attempts ? `; ${h.attempts} attempt(s) so far` : ''}. `
+        + (h.cause === 'can' ? 'Reconnect the adapter or cable (or Disconnect / Connect at the top), then wait, or choose:' : 'Or choose:'));
+  const resume = box.querySelector('[data-h="resume"]');
+  resume.textContent = h.latched ? 'Acknowledge and resume' : 'Resume now';
+  resume.disabled = !h.holding;                     // the app answers why when it is too early
+  box.querySelector('[data-h="restart"]').disabled = !h.holding;
   box.querySelector('[data-h="end"]').disabled = false;
+}
+
+/* ── unattended running: the saved session, recovery settings ───────── */
+const sess = { q: k => $('#sess').querySelector(`[data-s="${k}"]`), p: k => $('#sess').querySelector(`[data-p="${k}"]`),
+               act: k => $('#sess').querySelector(`[data-sact="${k}"]`) };
+
+function buildSess(cfg) {
+  const lim = cfg.recovery_limits || {}, saved = cfg.saved.recovery || {};
+  for (const k of Object.keys(lim)) { const el = sess.p(k); el.min = lim[k][0]; el.max = lim[k][1]; el.value = saved[k]; }
+  sess.p('auto_resume_start').checked = saved.auto_resume_start !== false;
+  sess.q('autostart').checked = !!cfg.autostart;
+  const call = async (fn, args) => {
+    let r;
+    try { r = await api()[fn](...args); } catch (e) { r = { ok: false, message: String(e) }; }
+    say(sess.q('msg'), r);
+    return r;
+  };
+  const save = () => {
+    const o = { auto_resume_start: sess.p('auto_resume_start').checked };
+    for (const k of Object.keys(lim)) o[k] = sess.p(k).value;
+    return call('set_recovery', [o]);
+  };
+  sess.act('resume').addEventListener('click', () => call('session_resume', []));
+  sess.act('discard').addEventListener('click', () => call('session_discard', []));
+  sess.act('save').addEventListener('click', save);
+  sess.p('auto_resume_start').addEventListener('change', save);
+  sess.act('toggle').addEventListener('click', () => { sess.q('settings').hidden = !sess.q('settings').hidden; });
+  sess.q('autostart').addEventListener('change', async () => {
+    const want = sess.q('autostart').checked, r = await call('set_autostart', [want]);
+    if (!r.ok) sess.q('autostart').checked = !want;
+  });
+}
+
+function paintSess() {
+  const s = ST && ST.session; if (!s) return;
+  const when = t => t ? new Date(t * 1000).toLocaleString() : '—';
+  const latched = s.status === 'latched', waiting = s.held || !s.active && (s.pending || latched || s.status === 'stopped' || s.status === 'interrupted');
+  const badge = latched ? ['critical', 'Latched · needs you'] : s.held ? ['warning', 'Recovering · module OFF'] : s.active ? ['teal', 'Run active'] : s.pending ? ['warning', `Resuming in ${s.pending_s} s`]
+    : s.status === 'stopped' ? ['neutral', 'Stopped'] : s.status === 'finished' ? ['healthy', 'Finished'] : ['neutral', 'No run'];
+  sess.q('badge').className = 'badge ' + badge[0]; sess.q('badge').textContent = badge[1];
+  sess.q('text').textContent = (!s.status ? 'The state of a run is saved every few seconds, so it goes on after a crash, a power cut or a Windows restart.'
+    : s.pending ? `${s.pending_why}`
+    : s.held ? `${s.name} is held, module OFF: ${s.held_why}` + (latched ? ' Critical: check the setup, then acknowledge it.' : ' It resumes by itself.')
+    : s.active ? `${s.name}: ${s.where}. Started ${when(s.started)}, state saved ${when(s.saved_at)}.`
+    : `${s.name} (${s.where}), ${s.status}, saved ${when(s.saved_at)}. ${s.reason || ''}`)
+    + (s.store_error ? ' · ' + s.store_error : '');
+  sess.q('text').style.color = s.store_error || latched ? 'var(--color-critical)' : '';
+  sess.q('buttons').hidden = !waiting;
+  sess.act('resume').textContent = latched ? 'Acknowledge and resume' : s.pending || s.held ? 'Resume now' : 'Resume this run';
+  sess.act('discard').hidden = s.active || !(s.pending || latched);
 }
 
 /* ── data & logs ───────────────────────────────────────────────────── */
@@ -1014,7 +1109,7 @@ async function poll() {
     const rows = ST.bus.log;
     if (!log.q('raw').checked) appendLog(rows);
     if (rows && rows.length) log.since = rows[rows.length - 1].seq;
-    paintBus(); paintAuto(); paintEv(); paintTest(); paintRec();
+    paintSess(); paintBus(); paintAuto(); paintEv(); paintTest(); paintRec();
     await pollRaw();
   } catch (e) {}
   setTimeout(poll, 500);
@@ -1027,6 +1122,7 @@ async function poll() {
   $('#hdr-logs').textContent = 'Logs: ' + (cfg.log_dir || '');
   $('#hdr-open-logs').addEventListener('click', () => api().open_log_folder());
   document.querySelectorAll('input[name="phases"]').forEach(x => x.addEventListener('change', paintAuto));
+  buildSess(cfg);
   buildBus(cfg.saved);
   buildAuto(cfg);
   try { await buildEv(cfg.saved); } catch (e) { say($('#ev [data-e="msg"]'), { ok: false, message: 'EV simulator: ' + e }); }

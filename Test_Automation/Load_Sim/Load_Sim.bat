@@ -4,8 +4,15 @@ rem rebuilt when it doesn't work here (a .venv copied from another PC points at 
 title Load_Sim
 cd /d "%~dp0"
 ".venv\Scripts\python.exe" -c "import can, webview, serial, bleak, openpyxl, reportlab" >nul 2>nul || call :setup || goto :failed
-".venv\Scripts\python.exe" load_sim.py || goto :failed
-exit /b 0
+
+rem A crash with a run active: start again, and the run goes on (README, Unattended running).
+:run
+".venv\Scripts\python.exe" load_sim.py
+if "%errorlevel%"=="0" exit /b 0
+".venv\Scripts\python.exe" session_store.py --pending || goto :failed
+echo Load_Sim stopped unexpectedly while a run was active. Starting it again in 10 s...
+ping -n 11 127.0.0.1 >nul
+goto :run
 
 :setup
 set "PY="

@@ -10,7 +10,8 @@ The load-test jig. It drives **one Infy BEG1K075G bidirectional 22 kW module** (
 | **EV Simulator** | Draws current the way a real EV does over a whole charge (soft start, bulk, ramp-down or taper), for a vehicle from `EV_Sim.xlsx`, with a CSV and a PASS / FAIL verdict |
 | **AC charger test** | Step / random (cut-off, current) sequences, held and looped, logged to CSV |
 
-Plus free recording of every live value, bus logs, and a choice of log folder.
+Plus free recording of every live value, bus logs, and a choice of log folder. A run goes on
+unattended until **Stop**: see [Unattended running](#unattended-running).
 
 ## Run
 
@@ -22,7 +23,8 @@ Plus free recording of every live value, bus logs, and a choice of log folder.
 One window, no web server and no port. Only one Load_Sim can be open at a time.
 
 Self-tests, no hardware needed: `py load_sim_test.py`, `py ev_sim_test.py` (`--quick` = unit
-tests only) and `py usbcan_analyzer.py`.
+tests only), `py recovery_test.py` (faults, crashes, restarts; `--soak 30` adds 30 minutes of
+random faults) and `py usbcan_analyzer.py`.
 
 ## Files
 
@@ -39,13 +41,15 @@ tests only) and `py usbcan_analyzer.py`.
 | `test_sequencer.py` | The AC charger test and its CSV |
 | `recorder.py`, `datafiles.py`, `logfile.py` | Free recording, CSV parts, log files |
 | `pdf_report.py` | The PDF summary at the end of each logged run |
-| `can_hold.py` | CAN lost mid-run: hold, then resume by itself (or Resume now / Start again / End) |
+| `recovery.py` | The fail-safe: fault categories, hold → repair → resume, the latch, the event log |
+| `session_store.py` | The saved state of a run (`load_sim_session.json` + `.bak`), safe against a power cut |
+| `can_hold.py` | Is the module reachable and may a run drive it? |
 | `can_health.py` | Turns a dead CAN link ("no ACK", error floods) into one clear log line |
 | `usbcan_analyzer.py` | Driver for the CH340 USB-CAN Analyzer stick |
 | `simple_discharge.py` | Standalone: one module ON in load mode from the command line (no app) |
 | `ui/index.html` | The screen |
 | `load_sim_settings.json` | Remembered connection, options, test, automatic-load settings, log folder |
-| `load_sim_test.py`, `ev_sim_test.py` | Hardware-free tests |
+| `load_sim_test.py`, `ev_sim_test.py`, `recovery_test.py` | Hardware-free tests |
 | `sim_fakes.py` | The fake module and fake charger used by the tests and the dry run |
 | `CAN_CONNECTIVITY.md`, `HARDWARE_GUIDE.md` | Wiring, adapters, logs, troubleshooting, bring-up |
 
@@ -95,12 +99,12 @@ tests only) and `py usbcan_analyzer.py`.
    The module switches **ON** after the first confirmed current. The current is sent when it
    changes, and at least every 5 s.
 
-**The load follows the rated current only: nothing cuts it back.** The measured currents are safety checks that can only stop the run (while ON):
+**The load follows the rated current only: nothing cuts it back.** The measured currents are safety checks that can only switch the module OFF (while ON), and it stays OFF until you acknowledge it:
 
 | Check | What happens |
 |---|---|
-| **AC trip** | Measured AC current above rated by more than the **over-current trip** margin (default 10 %) for 3 cycles: stop, module OFF |
-| **DC trip** | The module's measured DC current above its confirmed set-point by more than the margin (at least 0.5 A) for 3 cycles: stop, module OFF |
+| **AC trip** | Measured AC current above rated by more than the **over-current trip** margin (default 10 %) for 3 cycles: module OFF, latched |
+| **DC trip** | The module's measured DC current above its confirmed set-point by more than the margin (at least 0.5 A) for 3 cycles: module OFF, latched |
 
 The AC current is judged only 1.5 s after the set-point or the rated current last changed, so
 the charger has time to follow (a rated drop from 32 to 16 A is not an over-current). These
@@ -116,12 +120,13 @@ times and margins are first values, to tune on the bench.
 
 Example: 242.313 V × 32 A × 0.99 = 7676.5 W; at 300 V DC → 25.588 A → **25.58 A** sent.
 
-**It stops and switches the module OFF** (and waits for the module to confirm OFF) on: Stop or
-Power OFF; a BLE timeout, error reply or disconnect; a missing, stale, non-numeric or
-out-of-range value (rated current 1-80 A, phase voltage 80-300 V, DC voltage within the
-module's range); the module not answering, a critical alarm, or a current it does not confirm
-within 1.5 s; a cut-off not below the DC voltage. An unconfirmed OFF is reported as such.
-While it runs, manual Apply / ON and the AC test are locked; Power OFF always works.
+**It switches the module OFF** (and waits for the module to confirm OFF) on: Stop or Power OFF; a
+BLE timeout, error reply or disconnect; a missing, stale, non-numeric or out-of-range value (rated
+current 1-80 A, phase voltage 80-300 V, DC voltage within the module's range); the module not
+answering, a critical alarm, or a current it does not confirm within 1.5 s; a cut-off not below the
+DC voltage. Only Stop and Power OFF **end** the run; after anything else it is held and goes on
+(see [Unattended running](#unattended-running)). While it runs, manual Apply / ON and the AC test
+are locked; Power OFF always works.
 
 ## EV Simulator
 
@@ -197,7 +202,10 @@ hardware maximum)`. No command ever exceeds it.
 - **Pause** and **Stop** ramp to 0 A over 2 s. Pause then holds; Stop then switches OFF.
 - Closing the window and Disconnect also ramp first.
 - **Power OFF**, and any fault (BLE, CAN, alarm, stale or invalid value, unconfirmed current),
-  switch the module OFF at once, as in the automatic load.
+  switch the module OFF at once, as in the automatic load. After a fault the session goes on from
+  the same SOC, with a soft start.
+- **Repeat until stopped** (on by default): when the battery is full, the next session starts from
+  the start SOC, each with its own CSV, summary and PDF. Off: the run ends at 100 %.
 
 **Output** (in `<log folder>\tests\`):
 - `EVSim_<Vehicle_ID>_<RatedA>A_<YYYYmmdd_HHMMSS>.csv`, one row per tick: time, real and
@@ -240,8 +248,8 @@ A sequence of (cut-off V, sink A) points, each held for a while, repeated in loo
   bus (grid connected) that feeds the charger's AC input.
 - **Before starting:** connect the module and keep it **OFF**. Set the cut-off a little
   **below** the DC source's voltage.
-- **Start:** load mode → first point → ON. **Stops early** on an alarm or a lost reply, or Stop
-  test. **After it ends:** OFF; manual Power ON needs a fresh Apply.
+- **Start:** load mode → first point → ON. After an alarm or a lost reply the same point is held
+  again for its full time. **Repeat until stopped** ignores the number of loops. **After it ends:** OFF; manual Power ON needs a fresh Apply.
 
 | Field | Meaning |
 |---|---|
@@ -257,36 +265,48 @@ A sequence of (cut-off V, sink A) points, each held for a while, repeated in loo
 measured DC V / A, AC power, on, alarms. In the AC test the current is the **smaller** of the
 sink current and what the DC source can give.
 
-## CAN lost during a run: hold, then resume
+## Unattended running
 
-If the CAN adapter is unplugged or the cable pulled while the **AC test**, the **automatic
-load** or the **EV Simulator** runs, the run is **held, not ended** (`can_hold.py`):
+A run (AC test, automatic load, EV Simulator) goes on until **Stop**, **End** or **Power OFF**. A
+fault switches the module **OFF** and **holds** the run; SOC, simulated time and the AC test point
+stop. Load_Sim repairs the cause, checks that the module confirmed OFF, has no alarm and answers,
+and that the charger answers with a plausible rated current. Then it re-arms the run exactly like a
+start: load mode, cut-off, current, ON.
 
-1. The badge says **CAN lost · held**. Module OFF is queued, and if it can't get out, the
-   module switches itself off within 10 s without CAN frames. Nothing is logged while the run
-   is held. In the EV Simulator the SOC and the simulated time stop.
-2. The app keeps reopening a lost adapter by itself. You can also **Disconnect** and
-   **Connect** again: Disconnect no longer ends a held run.
-3. Once the module answers again (fresh replies and DC voltage, no module alarm) for **2 s**,
-   the run **resumes by itself**, re-armed like a start: load mode, cut-off, current, then ON.
-   - The EV soft-starts back to its current.
-   - The AC test holds the current point for its full time again.
-4. The yellow box in the panel offers three buttons:
+| Category | What | What happens |
+|---|---|---|
+| **Communication** | CAN cable / adapter lost, module silent, BLE lost or not answering, stale or invalid readings | Resumes by itself, no limit. Reopens the CAN adapter; reconnects BLE, and rebuilds the BLE link after 5 failures in a row |
+| **Recoverable** | Mains under-voltage, phase lost, grid fail, PLL fault; DC source off; a current or ON not confirmed; the module off although it should be ON (10 s); a software exception | Resumes by itself once it is gone, no limit |
+| **Hardware** | Module fault / protection, fan, over-temperature, discharge abnormal, AC over-voltage, islanding | Resumes after the alarm stayed away for 60 s, at most 3 times an hour. Then latched |
+| **Critical** | AC or DC over-current trip, DC short circuit, DC over-voltage, emergency stop, module ID repeated, off-grid faults, OFF not confirmed, any unknown alarm | **Latched:** OFF until the alarm is gone **and** you press **Acknowledge and resume**. Restarting the app or the PC does not clear it |
 
-   | Button | What it does |
-   |---|---|
-   | **Resume now** | Resumes without the 2 s wait |
-   | **Start again** | Ends this run, keeping its CSV and PDF, and starts a new one from the beginning with the same settings |
-   | **End** | Ends the run; its CSV and PDF are written |
+- **Retries are paced:** the first after 5 s (CAN: as soon as the module answered for 2 s), then
+  twice as long each time, up to 60 s. Five minutes without a fault starts again at 5 s.
+- The yellow (critical: red) box offers **Resume now** / **Acknowledge and resume**, **Start again**
+  (ends this run, keeps its files, starts a new one) and **End**. **Disconnect** does not end a held
+  run; after it, Load_Sim waits for you to **Connect**.
+- **Recovery settings** (top card) change the times and limits.
 
-   **Resume now** and **Start again** only work while the module is answering.
+**Crash, power cut, Windows restart.** Every 5 s, and at every change, the run's settings and
+progress go to `load_sim_session.json` (written to disk, then swapped in; the previous one is kept).
 
-- **CAN loss** means the channel is closed or no frame has come from the module for 1 s.
-- **Every other fault still stops the run and switches the module OFF:** a module alarm, a
-  current the module (still answering) does not confirm, an over-current trip, a BLE failure,
-  or bad readings.
-- The **Power OFF** button and closing the window end a held run.
-- The EV and AC test summaries record how many times CAN was lost and for how long.
+1. When Load_Sim starts and finds a run that was cut off, it counts down 15 s (**Don't resume**
+   cancels), then starts the run **held**: it opens CAN, connects the charger, and switches ON only
+   when both are ready. A run cut off more than 72 h ago waits for you.
+2. The EV Simulator goes on from the saved SOC in the same CSV. The AC test goes on with the first
+   point that was not completed (random points keep their values), in the next CSV part. A data
+   recording that was running starts again in a new file.
+3. Closing the window counts as an interruption, not as Stop. A **stopped** run can also be resumed
+   later: **Resume this run**.
+4. `Load_Sim.bat` starts the app again 10 s after a crash if a run was active.
+
+For power cuts the PC itself must come back: set **restore on AC power loss** in the BIOS, let
+Windows sign in by itself, and switch on **Start Load_Sim when Windows starts** (top card). Load_Sim
+keeps Windows from sleeping while a run is active; updates can still restart it.
+
+**Event log:** `load_sim_events_YYYY-MM.log` in the log folder: starts, stops and why, every alarm
+and exception (with traceback), recovery attempts and resumes, each with the time and the step. It
+is never deleted. Native crashes go to `load_sim_crash.log`.
 
 ## Data & logs
 
@@ -331,11 +351,14 @@ load** or the **EV Simulator** runs, the run is **held, not ended** (`can_hold.p
 ## Not verified yet
 
 - Tested on a python-can **virtual** bus against a fake module and a fake charger
-  (`load_sim_test.py`). **Not yet run on a real BEG module and charger.**
+  (`load_sim_test.py`).
+  **The recovery (`recovery_test.py`) has not yet run on a real BEG module and charger:** before a
+  long run, pull the CAN cable, switch the charger off and on, and kill the app once each.
 - Register `11 08` read 0.902 A on the bench while a 10 A limit was confirmed: its meaning is
   unclear. The real limit is the one the module confirms.
 - The status-bit table in the PDF did not extract cleanly; the alarm names in `smr_can.py`
-  follow the PDF's order. Check them the first time a real alarm shows up.
+  follow the PDF's order. Check them the first time a real alarm shows up: the category of an alarm
+  (`ALARM_CATEGORY` in `recovery.py`) depends on its name being right.
 - In inverter mode the module may report DC current as negative; the page shows the magnitude
   where it compares currents.
 - `10AC86` (library: "Dynamic Charging Current Setpoint (Volatile)", float) is the **dynamic**

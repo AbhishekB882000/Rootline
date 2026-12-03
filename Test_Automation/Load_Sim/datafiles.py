@@ -14,7 +14,7 @@ import csv
 import shutil
 import time
 from pathlib import Path
-from typing import Any, List, Optional, TextIO
+from typing import Any, Dict, List, Optional, TextIO
 
 import logfile
 
@@ -23,7 +23,9 @@ DISK_CHECK_EVERY_S = 30.0
 
 
 class RotatingCsv:
-    def __init__(self, folder: Path, stem: str, header: List[str], max_rows: Optional[int] = None) -> None:
+    def __init__(self, folder: Path, stem: str, header: List[str], max_rows: Optional[int] = None,
+                 resume: Optional[Dict[str, Any]] = None) -> None:
+        # `resume` (from state(), after a restart): go on with the next part of the same series
         # read MAX_ROWS now, not when the module loaded, so a changed setting applies
         self.folder, self.stem, self.header = Path(folder), stem, list(header)
         self.max_rows = max_rows if max_rows is not None else MAX_ROWS
@@ -36,7 +38,18 @@ class RotatingCsv:
         self._w: Any = None
         self._low_disk = False
         self._next_disk_check = 0.0
+        if resume:
+            self.part = int(resume["part"])
+            self.total_rows, self.skipped_rows = int(resume["total_rows"]), int(resume["skipped_rows"])
+            self.paths = [str(p) for p in resume["paths"]]
+            while (self.folder / f"{stem}_{self.part + 1:03d}.csv").exists():    # never overwrite data
+                self.part += 1
+                self.paths.append(str(self.folder / f"{stem}_{self.part:03d}.csv"))
         self._open_next()
+
+    def state(self) -> Dict[str, Any]:
+        return {"folder": str(self.folder), "stem": self.stem, "part": self.part, "paths": list(self.paths),
+                "total_rows": self.total_rows, "skipped_rows": self.skipped_rows}
 
     @property
     def path(self) -> str:
@@ -69,7 +82,7 @@ class RotatingCsv:
         if self._low_disk:
             self.skipped_rows += 1
             return False
-        if self.rows >= self.max_rows:
+        if self.rows >= self.max_rows or self._f is None:      # None: the last part could not be opened
             self._open_next()
         self._w.writerow(row)
         self._f.flush()

@@ -30,11 +30,11 @@ DC current
   The set-point is I_DC rounded down to 10 mA and capped at the limit (and the module's maximum).
 
 Like the AC test, the automatic load owns the module while it runs: load mode and the cut-off
-first, the first current, then ON. Stop, or any missing / stale / invalid reading, a BLE
-failure, a module alarm or an unconfirmed current, switches it OFF and waits for the module
-to confirm OFF. The current is sent when it changes, and at least every REFRESH_S.
-Exception: when the failure is CAN itself (adapter or cable gone, the module silent), the run
-HOLDS instead of ending and resumes once CAN is back (can_hold.py).
+first, the first current, then ON. The current is sent when it changes, and at least every
+REFRESH_S. Any missing / stale / invalid reading, a BLE or CAN failure, a module alarm, an
+unconfirmed current or an unexpected exception switches the module OFF (confirmed) and HOLDS the
+run; recovery.py repairs the cause and resumes it, or latches it when the fault is critical (the
+over-current trips are). Only the operator ends the run.
 """
 from __future__ import annotations
 
@@ -43,9 +43,11 @@ from decimal import Decimal, ROUND_DOWN
 import math
 import threading
 import time
+import traceback
 from typing import Any, Dict, List, Optional
 
 import can_hold
+import recovery as R
 import smr_can as SMR
 from ble_link import (DEFAULT_RATED, PHASE_CURRENTS, PHASE_VOLTAGES, RATED_COMMANDS, REQUEST_RETRIES,
                       REQUEST_TIMEOUT_S, BleError)
@@ -75,7 +77,7 @@ CURRENT_LIMIT_A = (0.0, 90.0, 73.0)
 CUTOFF_V = (1.0, 1000.0, 200.0)
 TRIP_PCT = (1.0, 50.0, 10.0)
 
-CONFIRM_S = 1.5           # the module must confirm a current / ON / OFF within this
+CONFIRM_S = R.CONFIRM_S   # the module must confirm a current / ON / OFF within this
 # The real module (bench, 2026-11-13) works in 10 mA steps and may answer 1 count low:
 # asked 25.335 A -> confirmed 25.330 A; 10 02 25.335 -> 25.334 A; cut-off 200 V -> 199.999 V.
 SETPOINT_STEP = Decimal("0.01")   # A: set-points go out in the module's 10 mA steps (rounded down)
@@ -86,9 +88,11 @@ REFRESH_S = 5.0           # resend an unchanged current at least this often
 class MeasurementError(ValueError):
     """A reading or result is missing, stale or out of range: the load must not be updated."""
 
+    category, cause = R.COMMUNICATION, "reading"     # for recovery.classify()
 
-class AutoFault(RuntimeError):
-    """The automatic load must stop (and switch the module OFF)."""
+
+class AutoFault(R.RunFault):
+    """The module must be switched OFF; `category` says how the run may go on (recovery.py)."""
 
 
 @dataclass(frozen=True)
@@ -204,7 +208,7 @@ def module_dc_range(values: Dict[str, Any]):
     return lo, hi
 
 
-class AutoLoad:
+class AutoLoad(R.HeldRun):
     """One running (or finished) automatic load. The app keeps the last one for the screen.
 
     Hooks for a subclass (the EV simulator, ev_sim.py); the defaults are this class's own
@@ -216,16 +220,18 @@ class AutoLoad:
     ac_trip_extra_a = 0.0               # absolute margin added to the AC trip limit
     _ac_ref_name = "rated"              # how the AC trip message names its reference
     log_prefix = "Automatic load: "
+    session_kind = "auto"
 
-    def __init__(self, sim: Any, settings: AutoSettings, ble: Any, definitions: Dict[str, Any]) -> None:
+    def __init__(self, sim: Any, settings: AutoSettings, ble: Any, definitions: Dict[str, Any],
+                 restore: Optional[Dict[str, Any]] = None) -> None:
         self.sim, self.settings, self.ble, self.definitions = sim, settings, ble, definitions
-        self.state = "starting"          # starting / running / can_lost / stopped / aborted
-        self.can = can_hold.CanHold()    # CAN lost mid-run: hold, then resume (can_hold.py)
+        self.state = "starting"          # starting / running / can_lost / recovering / stopped / aborted
+        self._init_recovery(restore)
         self.message = ""
-        self.outcome = ""                # how the switch-off went
-        self.cycles = 0
-        self.overruns = 0
-        self.ble_retries = 0             # GETs that needed to be sent again
+        saved = restore or {}
+        self.cycles = int(saved.get("cycles", 0))
+        self.overruns = int(saved.get("overruns", 0))
+        self.ble_retries = int(saved.get("ble_retries", 0))    # GETs that needed to be sent again
         self.last: Dict[str, Any] = {}
         self.powered = False
         self._ac_over = self._dc_over = 0
@@ -234,13 +240,8 @@ class AutoLoad:
         self._sent_at = 0.0              # last send (changes and refreshes)
         self._changed_at = 0.0           # last time the set-point (or the rated current) CHANGED
         self._rated_seen: Optional[float] = None
-        self._result: Optional[tuple] = None
         self._stop = threading.Event()
         self._thread = threading.Thread(target=self._run, name="auto-load", daemon=True)
-
-    @property
-    def active(self) -> bool:
-        return self.state in ("starting", "running", "can_lost")
 
     def start(self) -> None:
         self._thread.start()
@@ -251,16 +252,17 @@ class AutoLoad:
 
     # -- the run ------------------------------------------------------------
     def _run(self) -> None:
-        bus, s = self.sim.bus, self.settings
+        s = self.settings
+        armed, next_due, last_start = False, time.monotonic(), None
         try:
-            bus.set_mode(SMR.MODE_INVERTER)          # load mode and cut-off first, while OFF
-            bus.set_cutoff(s.cutoff_v)
-            self._note(f"started: {PHASE_NAMES[s.phases]}, every {s.interval_s * 1000:g} ms, PF {s.power_factor:g}, "
-                       f"efficiency {s.efficiency * 100:g} %, aux {s.aux_power_w:g} W, limit {s.current_limit_a:g} A, "
-                       f"cut-off {s.cutoff_v:g} V, over-current trip {s.trip_pct:g} %, rated current from {s.rated_cmd}")
+            self._record(f"{'resumed' if self.restore is not None else 'started'}: {PHASE_NAMES[s.phases]}, "
+                         f"every {s.interval_s * 1000:g} ms, PF {s.power_factor:g}, "
+                         f"efficiency {s.efficiency * 100:g} %, aux {s.aux_power_w:g} W, limit {s.current_limit_a:g} A, "
+                         f"cut-off {s.cutoff_v:g} V, over-current trip {s.trip_pct:g} %, rated current from {s.rated_cmd}")
+            if self.restore is not None and not self._hold(R.Fault(R.COMMUNICATION, "restart", "Going on after a restart.")):
+                return
             self.state = "running"
             next_due = time.monotonic()
-            last_start = None
             while not self._stop.is_set():
                 if self._stop.wait(max(0.0, next_due - time.monotonic())):
                     break
@@ -268,18 +270,27 @@ class AutoLoad:
                 # fixed rate; an overrun is followed straight away by the next cycle, never a burst
                 next_due = max(next_due + s.interval_s, started)
                 try:
+                    if not armed:                    # load mode and cut-off first, while OFF
+                        self._arm()
+                        armed = True
                     sample = self._cycle()
                     if sample is None:               # Stop pressed mid-cycle: nothing was sent
                         break
                     if not self.powered:             # first current confirmed: now ON, once
                         self._switch(True)
                         self.powered = True
-                except (AutoFault, MeasurementError, BleError) as exc:
-                    if not can_hold.down(bus):       # the module still answers: a real fault
-                        raise
-                    if not self._hold_for_can(str(exc)):
+                except Exception as exc:             # ANY failure: OFF, repair, go on (recovery.py)
+                    if self._stop.is_set():
+                        break
+                    fault = R.classify(exc, can_hold.down(self.sim.bus))
+                    end = self._ending(fault)
+                    if end is not None:              # it was finishing anyway: OFF is all that is left
+                        self._record(f"FAULT ({fault.category}) while ending: {fault.text}", fault.detail)
+                        self._finish(*end)
+                        break
+                    if not self._hold(fault):
                         break                        # ended by the operator while held
-                    next_due, last_start = time.monotonic(), None
+                    armed, next_due, last_start = False, time.monotonic(), None
                     continue
                 sample["cycle_ms"] = round((time.monotonic() - started) * 1000)
                 sample["period_ms"] = round((started - last_start) * 1000) if last_start is not None else None
@@ -288,19 +299,70 @@ class AutoLoad:
                 last_start = started
                 self.cycles += 1
                 self.last = sample
-            self._finish("stopped", "Stopped by the operator.")
-        except (AutoFault, MeasurementError, BleError) as exc:
-            self._finish("aborted", str(exc))
-        except Exception as exc:
+                self._commit()
+            self._finish("stopped", self._stopped_text())
+        except Exception as exc:                     # a bug in the recovery itself: the app starts the run again
             self._finish("aborted", f"{type(exc).__name__}: {exc}")
+            self.sim.events.write(self.session_kind, self.where(), "Unexpected exception", traceback.format_exc())
         finally:
             # Switch off FIRST, then publish the end: the screen never shows "stopped"
             # while the module is still on.
             self.outcome = self._safe_off()
             self._back_to_load()
-            state, msg = self._result or ("aborted", "ended without a result")
-            self.state, self.message = state, msg
-            self._note(f"{state}: {msg} {self.outcome}")
+            self._publish_end()
+
+    def _arm(self) -> None:
+        """Load mode and cut-off, module OFF; the next current is sent as if it were the first."""
+        self.powered = False
+        self._sent_a = self._sent_prev = None
+        self._ac_over = self._dc_over = 0
+        self._rated_seen = None
+        self.sim.bus.set_mode(SMR.MODE_INVERTER)
+        self.sim.bus.set_cutoff(self.settings.cutoff_v)
+        self._changed_at = time.monotonic()
+
+    def _ending(self, fault: R.Fault) -> Optional[tuple]:
+        """Hook: (state, message) when the run was already ending as the fault came, else None."""
+        return None
+
+    def _commit(self) -> None:
+        """Hook: a cycle is complete; remember the point a restart goes on from."""
+
+    def _hold(self, fault: R.Fault) -> bool:
+        self.powered = False                         # before the OFF: no soft stop on a dead module
+        return super()._hold(fault)
+
+    def _not_ready(self) -> str:
+        dc_v = self.sim.bus.values.get("dc_v")
+        low, high = module_dc_range(self.sim.bus.values)
+        if not isinstance(dc_v, float) or not low <= dc_v <= high:
+            return f"the DC voltage ({dc_v} V) is outside {low:g}-{high:g} V"
+        if dc_v <= self.settings.cutoff_v:
+            return f"the DC voltage {dc_v:g} V is not above the cut-off {self.settings.cutoff_v:g} V (DC source off?)"
+        return ""
+
+    def repair_link(self, stop: threading.Event) -> tuple:
+        """The charger must answer with a plausible rated current; if not, reconnect BLE once."""
+        why = ""
+        for _ in range(2):
+            self.ble = self.sim.ble
+            if self.ble is None or not self.ble.connected:
+                why = self.sim.ble_reconnect(stop)
+                if why:
+                    return False, why
+                self.ble = self.sim.ble
+            if stop.is_set():
+                return False, "stopped"
+            try:
+                reading = Reading(self.ble.read_float(self.definitions["rated"]), time.monotonic())
+                _checked("Rated current", reading, *self.rated_range, "A", reading.at, self.settings.stale_after_s)
+                return True, ""
+            except MeasurementError as exc:          # it answers, but is not ready to charge
+                return False, str(exc)
+            except BleError as exc:                  # connected, but silent: start the link afresh
+                why = str(exc)
+                self.sim.ble_drop()
+        return False, why
 
     def _cycle(self) -> Optional[Dict[str, Any]]:
         s, bus, defs = self.settings, self.sim.bus, self.definitions
@@ -330,6 +392,8 @@ class AutoLoad:
                                    Reading(values.get("dc_a"), bus.values_at.get("dc_a", 0.0)) if "dc_a" in values else None,
                                    *DC_CURRENT_RANGE, "A", now, s.stale_after_s))
         self._check_currents(self._trip_reference(rated_a), max(amps), dc_meas, now)
+        if self.powered:
+            self._check_load_on(self._sent_a)
         dc = Reading(values.get("dc_v"), bus.values_at.get("dc_v", 0.0)) if "dc_v" in values else None
         module_max = values.get("max_a") if isinstance(values.get("max_a"), float) and values["max_a"] > 0 else None
         phase_v = [_checked(f"{p}-phase voltage", r, *PHASE_VOLTAGE_RANGE, "V", now, s.stale_after_s)
@@ -339,7 +403,8 @@ class AutoLoad:
                            target_a=target, rated_range=self.rated_range)
         if dc is not None and s.cutoff_v >= dc.value:
             raise AutoFault(f"Cut-off {s.cutoff_v:g} V is not below the DC voltage {dc.value:g} V: "
-                            "the module would sink nothing. Set the cut-off a little below the DC source.")
+                            "the module would sink nothing. Set the cut-off a little below the DC source.",
+                            cause="supply")
         sample = {"rated_a": rated.value, "volts": [r.value for r in volts], "dc_v": dc.value,
                   "ac_currents": amps, "ac_max_a": max(amps), "rated_cmd": s.rated_cmd,
                   "ac_power_w": round(result.ac_power_w, 1), "dc_power_w": round(result.dc_power_w, 1),
@@ -350,38 +415,6 @@ class AutoLoad:
         self.last = dict(sample)          # on screen even if the confirmation below fails
         sample["confirmed_a"] = self._send_current(result.setpoint_a)
         return sample
-
-    def _hold_for_can(self, why: str) -> bool:
-        """CAN is down: module OFF (queued), forget what was sent, wait (can_hold). True = CAN
-        is back and the module is re-armed (mode, cut-off; the next cycle sends the current
-        and switches ON, as at the start). False = ended by the operator while waiting."""
-        bus = self.sim.bus
-        self.state = "can_lost"
-        try:
-            if bus.connected:
-                bus.off_now()
-        except Exception:
-            pass
-        self.powered = False
-        self._sent_a = self._sent_prev = None
-        self._ac_over = self._dc_over = 0
-        self._rated_seen = None
-        self._on_can_lost(why)
-        if not self.can.wait(bus, self._stop, why, self._note):
-            self._finish("stopped", f"Ended by the operator while waiting for CAN ({why})")
-            return False
-        bus.set_mode(SMR.MODE_INVERTER)
-        bus.set_cutoff(self.settings.cutoff_v)
-        self._changed_at = time.monotonic()
-        self.state = "running"
-        self._on_can_back()
-        return True
-
-    def _on_can_lost(self, why: str) -> None:
-        """Hook: CAN went down (the module is being switched OFF)."""
-
-    def _on_can_back(self) -> None:
-        """Hook: CAN is back, the module re-armed; the next cycle starts it again."""
 
     # -- hooks (see the class docstring) ------------------------------------
     def _target(self, rated_a: float, ac_amps: List[float], phase_volts: List[float],
@@ -410,7 +443,7 @@ class AutoLoad:
                 self._ac_over = self._ac_over + 1 if ac_a > rated * (1 + margin) + self.ac_trip_extra_a else 0
                 if self._ac_over >= TRIP_CYCLES:
                     raise AutoFault(f"AC current {ac_a:.2f} A stayed above the {self._ac_ref_name} {rated:g} A by "
-                                    f"more than {s.trip_pct:g} % for {TRIP_CYCLES} cycles.")
+                                    f"more than {s.trip_pct:g} % for {TRIP_CYCLES} cycles.", R.CRITICAL, "trip")
         if dc_meas is not None and self._sent_a is not None:
             # just after the set-point dropped, the module may still carry the previous value
             recent = now - self._changed_at < 2.0 and self._sent_prev is not None
@@ -419,11 +452,11 @@ class AutoLoad:
             self._dc_over = self._dc_over + 1 if dc_meas > allowed else 0
             if self._dc_over >= TRIP_CYCLES:
                 raise AutoFault(f"Measured DC current {dc_meas:.2f} A stayed above the set-point {ref:.3f} A "
-                                f"(allowed {allowed:.2f} A) for {TRIP_CYCLES} cycles.")
+                                f"(allowed {allowed:.2f} A) for {TRIP_CYCLES} cycles.", R.CRITICAL, "trip")
 
     def _read(self, definition) -> float:
         """One BLE GET (one at a time), retried by the link when no reply comes; each retry is
-        logged and counted. Only a GET that fails every attempt stops the load."""
+        logged and counted. Only a GET that fails every attempt interrupts the load."""
         def retried(attempt: int, error: Exception) -> None:
             self.ble_retries += 1
             self._note(f"BLE: {error} Retry {attempt}/{REQUEST_RETRIES} ({definition.name}).")
@@ -437,7 +470,7 @@ class AutoLoad:
             raise AutoFault("The module stopped answering on CAN.")
         bad = [f["label"] for f in snap["flags"] if f["sev"] == "critical"]
         if bad:
-            raise AutoFault(f"Module alarm: {', '.join(bad)}.")
+            raise AutoFault(f"Module alarm: {', '.join(bad)}.", R.alarm_category(bad), "alarm")
 
     def _send_current(self, amps: float) -> Optional[float]:
         """Send when changed (or every REFRESH_S) and wait for the module's confirmation."""
@@ -474,42 +507,11 @@ class AutoLoad:
         if not self._confirmed_onoff("ON" if on else "OFF", seen):
             raise AutoFault(f"The module did not confirm {'ON' if on else 'OFF'} within {CONFIRM_S:g} s.")
 
-    def _confirmed_onoff(self, want: str, seen: int) -> bool:
-        """True once a NEW on/off confirmation (count above `seen`) says `want`."""
-        bus = self.sim.bus
-        deadline = time.monotonic() + CONFIRM_S
-        while time.monotonic() < deadline:
-            if bus.replies.get("onoff_set", 0) > seen and bus.values.get("onoff_set") == want:
-                return True
-            time.sleep(0.02)
-        return False
-
-    def _safe_off(self) -> str:
-        bus = self.sim.bus
-        if not bus.connected:
-            return ("OFF could not be sent: the CAN channel is closed. The module switches itself off "
-                    "within 10 s without CAN frames.")
-        seen = bus.replies.get("onoff_set", 0)
-        try:
-            bus.off_now()
-        except Exception as exc:
-            return f"OFF NOT sent ({exc}). Check the module before touching the setup."
-        if can_hold.down(bus):
-            return ("CAN is down: OFF is queued for when it returns, and the module switches itself "
-                    "off within 10 s without CAN frames. Check the module before touching the setup.")
-        if self._confirmed_onoff("OFF", seen):
-            return "Module OFF confirmed."
-        return "Module OFF NOT confirmed within 1.5 s. Check the module before touching the setup."
-
     def _back_to_load(self) -> None:
         """Forget the set-points, so a later manual Power ON needs a fresh Apply."""
         bus = self.sim.bus
         bus.commanded_mode = None
         bus.setpoints = {}
-
-    def _finish(self, state: str, msg: str) -> None:
-        if self._result is None:
-            self._result = (state, msg)
 
     def _note(self, text: str) -> None:
         try:
@@ -518,11 +520,17 @@ class AutoLoad:
             pass
 
     # -- state --------------------------------------------------------------
+    def where(self) -> str:
+        return f"cycle {self.cycles}"
+
+    def progress(self) -> Dict[str, Any]:
+        return {**super().progress(), "cycles": self.cycles, "overruns": self.overruns, "ble_retries": self.ble_retries}
+
     def snapshot(self) -> Dict[str, Any]:
         s = self.settings
         return {"state": self.state, "active": self.active, "message": self.message, "outcome": self.outcome,
                 "cycles": self.cycles, "overruns": self.overruns, "ble_retries": self.ble_retries,
-                "last": dict(self.last), "can_hold": self.can.snapshot(),
+                "last": dict(self.last), "recovery": self.recovery.snapshot(),
                 "cfg": {"phases": s.phases, "interval_ms": round(s.interval_s * 1000), "power_factor": s.power_factor,
                         "efficiency_pct": round(s.efficiency * 100, 1), "aux_power_w": s.aux_power_w,
                         "current_limit_a": s.current_limit_a, "cutoff_v": s.cutoff_v, "trip_pct": s.trip_pct,

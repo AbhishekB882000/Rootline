@@ -170,12 +170,17 @@ class Tolerances:
         return max(abs(commanded_a) * self.accuracy_pct / 100.0, self.accuracy_min_a)
 
 
+MAX_EVENTS = 1000
+
+
 @dataclass
 class VerdictTracker:
     """Collects what the verdict needs, one call per control tick."""
     tol: Tolerances
     rampup_expected_s: Optional[float]           # time mode: 0.95 x ramp time; SOC mode: None
-    deviations: List[float] = field(default_factory=list)
+    samples: int = 0                              # settled bulk-phase deviations: count, sum, largest
+    dev_sum: float = 0.0
+    dev_max: float = 0.0
     worst_excess_a: float = float("-inf")         # max(deviation - allowed); > 0 = a failure
     worst: Tuple[float, float, float] = (0.0, 0.0, 0.0)   # (deviation, commanded, allowed)
     t_cmd95: Optional[float] = None
@@ -196,7 +201,9 @@ class VerdictTracker:
         if phase == BULK and settled and measured_a:
             deviation = max(abs(m - commanded_a) for m in measured_a)
             allowed = self.tol.allowed_a(commanded_a)
-            self.deviations.append(deviation)
+            self.samples += 1
+            self.dev_sum += deviation
+            self.dev_max = max(self.dev_max, deviation)
             if deviation - allowed > self.worst_excess_a:
                 self.worst_excess_a, self.worst = deviation - allowed, (deviation, commanded_a, allowed)
 
@@ -207,18 +214,34 @@ class VerdictTracker:
 
     def event(self, wall_time: str, text: str) -> None:
         self.events.append((wall_time, text))
+        if len(self.events) > MAX_EVENTS:             # weeks of recoveries: keep the first and the newest
+            del self.events[50:50 + MAX_EVENTS // 4]
+
+    def export(self) -> Dict[str, Any]:
+        """Everything judged so far, for the session file."""
+        return {"samples": self.samples, "dev_sum": self.dev_sum, "dev_max": self.dev_max,
+                "worst": [self.worst_excess_a if self.samples else None, *self.worst],
+                "t_cmd95": self.t_cmd95, "t_meas95": self.t_meas95, "first_ramp_open": self.first_ramp_open,
+                "events": [list(e) for e in self.events]}
+
+    def restore(self, d: Dict[str, Any]) -> None:
+        self.samples, self.dev_sum, self.dev_max = int(d["samples"]), float(d["dev_sum"]), float(d["dev_max"])
+        if d["worst"][0] is not None:
+            self.worst_excess_a, self.worst = d["worst"][0], tuple(d["worst"][1:])
+        self.t_cmd95, self.t_meas95, self.first_ramp_open = d["t_cmd95"], d["t_meas95"], bool(d["first_ramp_open"])
+        self.events = [(t, x) for t, x in d["events"]]
 
     def result(self, complete: bool, start_soc: float, end_soc: float, delivered_kwh: float,
                usable_kwh: float, efficiency: float, time_factor: float, est_full_h: float,
                elapsed_real_s: float, i_target_a: float) -> Dict[str, Any]:
         checks: Dict[str, Any] = {}
-        if self.deviations:
+        if self.samples:
             ok = self.worst_excess_a <= 1e-9
             dev, cmd, allowed = self.worst
             checks["accuracy"] = {
-                "verdict": "PASS" if ok else "FAIL", "samples": len(self.deviations),
-                "max_dev_a": round(max(self.deviations), 3),
-                "mean_dev_a": round(sum(self.deviations) / len(self.deviations), 3),
+                "verdict": "PASS" if ok else "FAIL", "samples": self.samples,
+                "max_dev_a": round(self.dev_max, 3),
+                "mean_dev_a": round(self.dev_sum / self.samples, 3),
                 "tolerance": f"±{self.tol.accuracy_pct:g} % or ±{self.tol.accuracy_min_a:g} A, whichever is larger "
                              f"(±{self.tol.allowed_a(i_target_a):.2f} A at {i_target_a:.2f} A)",
                 "worst": f"{dev:.3f} A off at {cmd:.2f} A commanded (allowed {allowed:.2f} A)"}
