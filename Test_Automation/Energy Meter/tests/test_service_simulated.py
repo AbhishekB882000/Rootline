@@ -92,6 +92,86 @@ class Reading(unittest.TestCase):
             svc.stop()
 
 
+class BusyMeter(SimulatedMeter):
+    """Ignores a request that comes too soon after its last answer, as the real EM340 does."""
+    needs_s = 0.02
+    answered = 0.0
+    ignored = 0
+
+    def write(self, data: bytes) -> None:
+        super().write(data)
+        if time.monotonic() - self.answered < self.needs_s:
+            self.ignored += 1
+            self._out.clear()
+
+    def read(self, size: int, deadline: float) -> bytes:
+        out = super().read(size, deadline)
+        if out:
+            self.answered = time.monotonic()
+        return out
+
+
+class DroppingMeter(SimulatedMeter):
+    """Loses the first answer to ``drop`` consecutive requests for one address, when armed."""
+    drop = 0
+
+    def write(self, data: bytes) -> None:
+        super().write(data)
+        if self.drop and data[2:4] == b"\x00\x14":
+            self.drop -= 1
+            self._out.clear()
+
+
+class Pacing(unittest.TestCase):
+    def service(self, sim: SimulatedMeter, cfg) -> MeterService:
+        comm = replace(cfg.communication, polling_interval_ms=100, timeout=0.1)
+        return MeterService(cfg, comm, "SIM", transport_factory=sim.reopen, policy=FAST)
+
+    def test_the_em340_gets_its_pause(self) -> None:
+        cfg = CONFIGS["carlo_gavazzi/EM340"]
+        self.assertGreaterEqual(cfg.request_pause_ms, 20)
+        for pause, all_answered in ((cfg.request_pause_ms, True), (0, False)):
+            sim = BusyMeter(cfg)
+            svc = self.service(sim, replace(cfg, request_pause_ms=pause))
+            svc.start()
+            try:
+                self.assertTrue(until(lambda: svc.cycles >= 4, 8))
+                self.assertEqual(sim.ignored == 0, all_answered, pause)
+            finally:
+                svc.stop()
+
+    def test_one_lost_answer_is_asked_for_again_but_two_are_not_hidden(self) -> None:
+        cfg = replace(CONFIGS["carlo_gavazzi/EM340"], request_pause_ms=0)
+        sim = DroppingMeter(cfg)
+        svc = self.service(sim, cfg)
+        svc.start()
+        seen: list[str] = []
+        svc._on_update = lambda snap: seen.append(snap.measurements["active_power_y"].validity)
+        try:
+            self.assertTrue(until(lambda: "valid" in seen))
+            sim.drop = 1
+            self.assertTrue(until(lambda: svc.log.stats()["failures"] == 1))        # counted, not hidden
+            done = svc.cycles
+            self.assertTrue(until(lambda: svc.cycles >= done + 2))
+            self.assertNotIn("invalid", seen)
+            sim.drop = 2
+            self.assertTrue(until(lambda: "invalid" in seen))
+        finally:
+            svc.stop()
+
+    def test_a_silent_meter_is_not_asked_twice(self) -> None:
+        cfg = CONFIGS["carlo_gavazzi/EM340"]
+        sim = SimulatedMeter(cfg)
+        sim.fault = "silent"
+        svc = self.service(sim, cfg)
+        svc.start()
+        try:
+            self.assertTrue(until(lambda: svc.cycles >= 1))
+            self.assertEqual(len({bytes(r) for r in sim.requests[:len(svc.blocks)]}), len(svc.blocks))
+        finally:
+            svc.stop()
+
+
 class Faults(unittest.TestCase):
     def test_wrong_slave_id_times_out_and_values_never_show_as_current(self) -> None:
         sim, svc = make("carlo_gavazzi/EM540", slave=7, policy=RecoveryPolicy((0.05,), 50, 1000))

@@ -7,7 +7,7 @@
 
 One thread owns the port, so requests never overlap. Each cycle reads every block of the plan
 (config -> planner); a block that fails marks only its own parameters invalid, the rest carry
-on. Nothing here knows about the window or about which parameters are shown: hiding a
+on. A single lost or damaged answer is asked for once more before that. Nothing here knows about the window or about which parameters are shown: hiding a
 parameter never changes what is polled.
 
 Recovery (controlled, never an endless tight loop):
@@ -36,6 +36,7 @@ from .measurement import INVALID, NO_DATA, STALE, UNSUPPORTED, VALID, Measuremen
 
 CONNECTED, CONNECTING, COMM_ERROR, RECOVERING, STOPPED, DISCONNECTED = (
     "connected", "connecting", "comm_error", "recovering", "stopped", "disconnected")
+RETRY_RESULTS = ("timeout", "crc", "invalid")
 FAIL_CYCLES_ERROR = 2          # this many all-failed cycles in a row -> "Communication error"
 
 
@@ -82,6 +83,7 @@ class MeterService:
         self._readings: dict[str, _Reading] = {r.parameter: _Reading() for r in config.registers
                                                if r.enabled and r.available}
         self.status = DISCONNECTED
+        self._last_exchange = 0.0          # monotonic time the last one ended
         self.message = ""
         self.cycles = 0
         self.overruns = 0
@@ -189,17 +191,31 @@ class MeterService:
             next_due = max(next_due + interval, time.monotonic())
             self._stop.wait(max(0.0, next_due - time.monotonic()))
 
+    def _ask(self, block: planner.Block) -> rtu.Exchange:
+        transport = self._transport
+        if transport is None:
+            raise OSError("port closed")
+        pause = self._last_exchange + self.config.request_pause_ms / 1000 - time.monotonic()
+        if pause > 0:
+            time.sleep(pause)
+        try:
+            ex = rtu.transact(transport, self.comm.slave_id, block.function_code, block.address, block.count,
+                              self.comm.timeout)
+        finally:
+            self._last_exchange = time.monotonic()
+        self.log.record(ex)
+        return ex
+
     def _cycle(self) -> bool:
         any_ok = False
+        may_retry = self.status == CONNECTED        # a meter that doesn't answer at all isn't asked twice
         for block in list(self._blocks):
             if self._stop.is_set():
                 break
-            transport = self._transport
-            if transport is None:
-                raise OSError("port closed")
-            ex = rtu.transact(transport, self.comm.slave_id, block.function_code, block.address, block.count,
-                              self.comm.timeout)
-            self.log.record(ex)
+            ex = self._ask(block)
+            if ex.result in RETRY_RESULTS and may_retry and not self._stop.is_set():
+                ex = self._ask(block)
+                may_retry = ex.result not in RETRY_RESULTS      # still nothing: no more retries this cycle
             if ex.result == "ok":
                 any_ok = True
                 self._store_block(block, ex.registers, ex.time)

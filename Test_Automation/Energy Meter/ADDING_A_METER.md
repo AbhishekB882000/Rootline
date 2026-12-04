@@ -80,6 +80,7 @@ From it you need, for every value you want:
 | `limits.supported_function_codes` | Read functions the meter supports (3 and/or 4). |
 | `limits.max_registers_per_read` | Largest read the meter accepts (Modbus maximum 125). |
 | `limits.max_gap_registers` | How many unlisted registers a merged read may span. Use 0 unless the document says every address in the range is readable. |
+| `limits.request_pause_ms` | Optional, 0 to 1000, default 0. The silence the meter needs between its answer and the next request. Set it when some groups of readings show "No response" while others are valid (the EM340 needs it). |
 | `invalid_markers` | Optional. `overflow_msw`: a 32-bit value whose most significant word equals this is shown invalid (overflow). `overflow_value`: the same for a whole 32-bit value. |
 | `parameter` | One of the standard identifiers in `energy_meter/parameters.py` (e.g. `voltage_r`, `current_n`, `active_power`, `energy_active_import`). Each may appear once. |
 | `display_name` | The meter's own name for the value (shown as the source of the reading). |

@@ -94,6 +94,8 @@ model default makes the simulated meter stay silent, like a wrong ID on a real b
 | Port used by another program | "COMx is in use by another program" |
 | Meter off, wrong slave ID, baud rate or parity | Timeouts or CRC errors in the monitor; after 2 failed cycles "Communication error"; values turn stale |
 | CRC error, short frame, answer from another slave, wrong byte count | Rejected; shown in the monitor with the reason |
+| One lost or damaged answer while the meter is otherwise answering | That request is sent once more; both attempts are in the monitor and the counters. If the second fails too, its readings turn invalid |
+| Some groups of readings valid, others "No response" | The meter may need a pause between requests: `limits.request_pause_ms` in its JSON (set for the EM340) |
 | Register the meter refuses (exception 02) | That read is split into single-register reads, so the other values keep working |
 | Converter unplugged while polling | "Reconnecting…"; the port is reopened after 1, 2, 5, 10, 30 s (then every 30 s) |
 

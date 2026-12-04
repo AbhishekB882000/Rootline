@@ -28,7 +28,8 @@
     ],
     "max_registers_per_read": 20,
     "max_gap_registers": 4,
-    "notes": "FC 03 and 04 read the same values. The request tables allow 1 to 14h (20) registers per read. Every address 0000h-00DAh is listed in the table ('n.a.' rows read 0), so small gaps may be read across."
+    "request_pause_ms": 50,
+    "notes": "FC 03 and 04 read the same values. The request tables allow 1 to 14h (20) registers per read. Every address 0000h-00DAh is listed in the table ('n.a.' rows read 0), so small gaps may be read across. request_pause_ms was measured on a real EM340 on 2026-12-04 at 9600 baud: without a pause the meter ignored 29 of 80 requests; with 5 to 250 ms it answered all 360. 50 leaves a margin."
   },
   "invalid_markers": {
     "overflow_value": "0x7FFFFFFF",

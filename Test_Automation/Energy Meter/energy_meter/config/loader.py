@@ -99,6 +99,7 @@ class MeterConfig:
     registers: tuple[Register, ...]
     errors: tuple[str, ...] = ()
     raw: dict[str, Any] = field(default_factory=dict, repr=False)
+    request_pause_ms: int = 0       # silence this meter needs between its answer and the next request
 
     @property
     def usable(self) -> bool:
@@ -174,6 +175,9 @@ def parse(raw: Any, key: str = "", path: Path = Path()) -> MeterConfig:
     max_gap = _int(limits.get("max_gap_registers", 0), "limits.max_gap_registers", errors)
     if not 0 <= max_gap <= 32:
         errors.append("limits.max_gap_registers must be 0 to 32.")
+    pause = _int(limits.get("request_pause_ms", 0), "limits.request_pause_ms", errors)
+    if not 0 <= pause <= 1000:
+        errors.append("limits.request_pause_ms must be 0 to 1000.")
     supported_fc = limits.get("supported_function_codes", [3, 4])
     if not isinstance(supported_fc, list) or not set(supported_fc) <= set(FUNCTION_CODES):
         errors.append("limits.supported_function_codes may only contain 3 and 4.")
@@ -247,7 +251,7 @@ def parse(raw: Any, key: str = "", path: Path = Path()) -> MeterConfig:
         key=key, path=path, manufacturer=str(raw.get("manufacturer", "?")), model=str(raw.get("model", "?")),
         verified=verified, verification=verification, communication=comm, max_registers_per_read=max_read,
         max_gap_registers=max_gap, overflow_msw=overflow_msw, overflow_value=overflow_value,
-        registers=tuple(registers), errors=tuple(errors), raw=raw)
+        registers=tuple(registers), errors=tuple(errors), raw=raw, request_pause_ms=pause)
 
 
 def load_file(path: Path, root: Path = METERS_DIR) -> MeterConfig:
