@@ -118,6 +118,34 @@ class States(unittest.TestCase):
         self.assertTrue(a.rise.valid, a.rise.reason)
         self.assertAlmostEqual(a.rise.mean, 0.8e-6, delta=0.15e-6)
 
+    @staticmethod
+    def slow_edges(noise: float = 0.0, hum: float = 0.0):  # type: ignore[no-untyped-def]
+        """The shape of a real charger's CP on a DSOX1204A (2026-12-03): 11 / 18 us edges, then a creep of
+        about 0.8 V with a 60 us time constant. 8.7 V, -12.3 V, 1006 Hz, 26.7 %, 0.2 V per ADC step."""
+        import numpy as np
+        wf = capture(noise_v=0.0, v_high=8.7, v_low=-12.3, frequency_hz=1006.0, duty_pct=26.7)
+        t = wf.times()
+        x = np.mod(t, 1 / 1006.0)
+        high = 0.267 / 1006.0
+        settle = lambda s: 1 - 0.96 * np.exp(-s / 5e-6) - 0.04 * np.exp(-s / 60e-6)   # noqa: E731
+        v = np.where(x < high, -12.3 + 21.0 * settle(x), 8.7 - 21.0 * settle(np.maximum(x - high, 0)))
+        v = v + np.random.default_rng(1).normal(0, noise, v.size) + hum * np.sin(2 * np.pi * 150 * t)
+        wf.samples = np.round(v / 0.2) * 0.2
+        return analyse(wf, LIMITS)
+
+    def test_slow_edges_are_not_noise(self) -> None:
+        a = self.slow_edges(noise=0.05)
+        self.assertTrue(a.quality.ok, a.quality.reasons)
+        self.assertEqual(detect_state(a, LIMITS).state, "B")
+        self.assertGreater(a.rise.mean, LIMITS.limits["cp_rise_time"].max)       # still judged by the edge tests
+
+    def test_real_noise_and_hum_on_slow_edges_still_fail(self) -> None:
+        for bad in (dict(noise=0.3), dict(hum=0.5)):
+            with self.subTest(bad=bad):
+                a = self.slow_edges(**bad)
+                self.assertTrue(any("noise" in r for r in a.quality.reasons), a.noise_v)
+                self.assertEqual(detect_state(a, LIMITS).state, "UNKNOWN")
+
     def test_interruption_detected(self) -> None:
         import numpy as np
         wf = capture(noise_v=0.0)

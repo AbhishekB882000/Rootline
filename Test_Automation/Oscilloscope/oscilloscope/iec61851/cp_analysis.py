@@ -55,10 +55,31 @@ class CpAnalysis:
     quality: Quality
 
 
-def _plateau_noise(v: np.ndarray, lv: Levels) -> float:
+#: The part of each plateau (mid crossing to mid crossing) where noise is measured: after the signal
+#: has settled, and before the next edge begins.
+SETTLED_FROM, SETTLED_TO = 0.5, 0.95
+
+
+def _settled(t: np.ndarray, v: np.ndarray, lv: Levels, cfg: MeasurementConfig) -> np.ndarray:
+    """Mask of the settled samples of every complete plateau."""
+    mask = np.zeros(v.size, dtype=bool)
+    edges = find_edges(t, v, lv, cfg)
+    for a, b in zip(edges[:-1], edges[1:]):
+        width = b.t_mid - a.t_mid
+        i, j = np.searchsorted(t, (a.t_mid + SETTLED_FROM * width, a.t_mid + SETTLED_TO * width))
+        mask[i:j] = True
+    return mask
+
+
+def _plateau_noise(t: np.ndarray, v: np.ndarray, lv: Levels, cfg: MeasurementConfig) -> float:
+    """RMS around the mean level, the worse of high and low. Slow edges and the creep after them (cable
+    capacitance, probe compensation) are the signal's shape, not noise, so only settled samples count.
+    All plateaus of a side are pooled: hum that moves the level from period to period still counts."""
     amp = lv.amplitude
-    near_top = v[np.abs(v - lv.top) < 0.15 * amp]
-    near_base = v[np.abs(v - lv.base) < 0.15 * amp]
+    mask = _settled(t, v, lv, cfg)
+    flat = v[mask] if mask.any() else v
+    near_top = flat[np.abs(flat - lv.top) < 0.15 * amp]
+    near_base = flat[np.abs(flat - lv.base) < 0.15 * amp]
     parts = [float(np.std(x)) for x in (near_top, near_base) if x.size > 10]
     return max(parts) if parts else 0.0
 
@@ -103,7 +124,7 @@ def analyse(wf: Waveform, limits: LimitSet) -> CpAnalysis:
             reasons.append(f"period jitter {p.jitter:.2%} above {eng.get('jitter_max', 0.01):.0%}")
         if not lv.bimodal:
             reasons.append("no clear high and low levels (histogram not bimodal)")
-        noise = _plateau_noise(v, lv)
+        noise = _plateau_noise(t, v, lv, cfg)
         v_high, v_low, dc = lv.top, lv.base, None
     else:
         dc = float(np.median(v))

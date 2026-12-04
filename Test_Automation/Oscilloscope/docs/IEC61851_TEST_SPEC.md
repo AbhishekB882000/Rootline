@@ -123,7 +123,9 @@ second channel on contactor or coil feedback.
   timing is `NOT_TESTED: insufficient sampling rate`.
 - No clipping: samples within the ADC range and not pinned at the rail for more than 1 %
   of the record.
-- Noise: RMS on the plateaus ≤ `noise_max_v` (default 0.2 V).
+- Noise: RMS on the plateaus ≤ `noise_max_v` (default 0.2 V). Measured on the settled part of each
+  plateau (50–95 % of its width), so slow edges and the creep after them don't count as noise. The
+  rise and fall time tests judge the edges.
 - Bimodal histogram with clear high and low levels.
 - Period jitter (std/mean) ≤ `jitter_max` (default 1 %).
 
