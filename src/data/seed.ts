@@ -203,4 +203,20 @@ export const builtInTools: Tool[] = [
     updatedAt: at(0, 9),
     links: [],
   },
+  {
+    id: 'tool-thermal-logger',
+    name: 'MW100 Thermal Logger',
+    category: 'test_automation',
+    purpose:
+      'Logs the live temperatures of the Yokogawa MW100 thermal logger (the values on its Lite Monitor page) into an Excel workbook while a test runs: one row per sample with the channel tags and units from the MW100 (e.g. phase in, phase out, neutral in, Rack Bottom), plus an Alarms column for active channel alarms.',
+    usage:
+      'Launch, then enter the logger IP (default 192.168.1.100), the display group (1) and the sampling interval in seconds (1); Enter keeps the last values. Values are printed in the console and saved every 5 s to Test_Automation\\Thermal_Logger\\logs\\thermal_log_YYYY-MM-DD.xlsx (a new workbook each day). Stop with Ctrl+C. While the workbook is open in Excel new rows wait in memory, so open a copy to watch mid-run. Read-only: it never starts or stops recording on the MW100. The first launch creates the virtual environment.',
+    integration: 'integrated',
+    location: 'Test_Automation\\Thermal_Logger',
+    quickAccess: true,
+    launcher: 'Thermal_Logger.bat',
+    createdAt: at(0, 9),
+    updatedAt: at(0, 9),
+    links: [],
+  },
 ]
