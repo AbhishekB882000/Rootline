@@ -14,6 +14,7 @@ from typing import Any, ClassVar, Literal
 from oscilloscope.drivers.errors import UnsupportedFeature
 from oscilloscope.models.instrument import Capabilities, InstrumentInfo
 from oscilloscope.models.measurement import MeasurementResult
+from oscilloscope.models.settings import FrontPanel
 from oscilloscope.models.waveform import Waveform
 
 
@@ -139,6 +140,11 @@ class BaseOscilloscopeDriver(ABC):
     @abstractmethod
     def read_errors(self) -> list[str]:
         """Drain the instrument's error queue (``SYST:ERR?`` or equivalent). Empty list when clean."""
+
+    def read_front_panel(self) -> FrontPanel | None:
+        """The instrument's present channel, timebase and trigger settings, so the screen can show them
+        after connecting. None when the adapter can't read them."""
+        return None
 
     def get_settings(self) -> dict[str, Any]:
         """Current instrument settings, for "Save instrument settings"."""

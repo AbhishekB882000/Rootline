@@ -26,6 +26,10 @@ class MeasurementConfig:
             raise ValueError("thresholds must satisfy 0 < low < mid < high < 100")
 
 
+#: A record less high than this many ADC steps has no measurable top, base, frequency or duty.
+MIN_SIGNAL_STEPS = 8
+
+
 # ---- levels ---------------------------------------------------------------------------------
 
 @dataclass(frozen=True)
@@ -39,13 +43,16 @@ class Levels:
         return self.top - self.base
 
 
-def levels(v: np.ndarray, bins: int = 256) -> Levels:
+def levels(v: np.ndarray, bins: int = 256, resolution: float = 0.0) -> Levels:
     """Top/base as the histogram modes of the upper/lower half (robust to overshoot), refined to the
     mean of the samples around each mode. Falls back to the 95th/5th percentiles when the histogram
-    has no clear peak in both halves."""
+    has no clear peak in both halves, or when the whole record is only a few ADC steps high
+    (``resolution`` = volts per step): that is a flat line whose last digit flickers, not a signal."""
     vmin, vmax = float(np.min(v)), float(np.max(v))
     if vmax - vmin < 1e-12:
         return Levels(vmax, vmin, False)
+    if vmax - vmin < MIN_SIGNAL_STEPS * resolution:
+        return Levels(float(np.percentile(v, 95)), float(np.percentile(v, 5)), False)
     hist, edges = np.histogram(v, bins=bins, range=(vmin, vmax))
     centers = (edges[:-1] + edges[1:]) / 2
     width = edges[1] - edges[0]

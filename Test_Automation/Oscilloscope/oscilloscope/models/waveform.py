@@ -68,6 +68,15 @@ class Waveform:
         return self.origin == "SIMULATED" or self.instrument.simulated
 
     @property
+    def resolution(self) -> float:
+        """Volts per ADC step, from the stored codes (0 when unknown or the record has one code only)."""
+        if self.raw is None:
+            return 0.0
+        low, high = int(np.argmin(self.raw)), int(np.argmax(self.raw))
+        codes = float(self.raw[high]) - float(self.raw[low])
+        return abs(float(self.samples[high] - self.samples[low])) / codes if codes > 0 else 0.0
+
+    @property
     def n(self) -> int:
         return int(self.samples.size)
 

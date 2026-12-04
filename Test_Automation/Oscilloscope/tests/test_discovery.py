@@ -9,6 +9,7 @@ from helpers import ScriptedTransport
 from oscilloscope.communication import discovery
 from oscilloscope.communication import transport as transport_module
 from oscilloscope.communication.transport import VI_ERROR_TMO, VisaTransport
+from oscilloscope.communication.usb_presence import UsbDevice, usb_devices
 from oscilloscope.drivers.errors import CommunicationError, InstrumentTimeout
 from oscilloscope.drivers.manufacturer_adapters import RigolDriver
 from oscilloscope.drivers.registry import driver_factory, probe_idn
@@ -29,6 +30,7 @@ def fake_factory(resource: str, timeout_ms: int) -> ScriptedTransport:
 
 class Discovery(unittest.TestCase):
     def scan(self, resources: list[str], **kwargs) -> discovery.DiscoveryResult:  # type: ignore[no-untyped-def]
+        kwargs.setdefault("list_usb", lambda: [])
         return discovery.discover(list_resources=lambda q: resources, transport_factory=fake_factory,
                                   mdns=lambda: [], **kwargs)
 
@@ -49,19 +51,48 @@ class Discovery(unittest.TestCase):
     def test_warnings(self) -> None:
         result = self.scan([])
         self.assertTrue(any("No oscilloscopes detected" in w for w in result.warnings))
-        self.assertTrue(any("Pico" in w for w in result.warnings))
+        self.assertFalse(any("Pico" in w for w in result.warnings))      # no Pico plugged in: not a word about it
+
+    def test_pico_is_mentioned_when_plugged_in(self) -> None:
+        pico = UsbDevice("USB\\VID_0CE9&PID_1018\\X1", "PicoScope", usbtmc=False, problem=0)
+        self.assertTrue(any("Pico" in w for w in self.scan([], list_usb=lambda: [pico]).warnings))
+
+    def test_scope_without_a_driver_is_named(self) -> None:
+        keysight = UsbDevice("USB\\VID_2A8D&PID_0386\\CN64016121", "DSOX1204A", usbtmc=True, problem=28)
+        mouse = UsbDevice("USB\\VID_046D&PID_C077\\1", "Mouse", usbtmc=False, problem=0)
+        result = self.scan([], list_usb=lambda: [mouse, keysight])
+        self.assertEqual(len(result.instruments), 2)
+        scope = result.instruments[1]
+        self.assertEqual((scope.model, scope.serial, scope.status, scope.connectable),
+                         ("DSOX1204A", "CN64016121", "UNAVAILABLE", False))
+        self.assertTrue(any("no driver" in w and "NI-VISA" in w for w in result.warnings))
+        self.assertFalse(any("No oscilloscopes detected" in w for w in result.warnings))
+
+    def test_usb_device_that_does_not_answer_is_mentioned(self) -> None:
+        dead = UsbDevice("USB/VID_0000&PID_0002/5&352FD79&0&5", "", usbtmc=False, problem=43)
+        self.assertTrue(any("does not answer" in w for w in self.scan([], list_usb=lambda: [dead]).warnings))
+        self.assertFalse(self.scan([RIGOL], list_usb=lambda: [dead]).warnings)       # a scope works: not our business
+
+    def test_working_usb_scope_is_listed_once(self) -> None:
+        rigol = UsbDevice("USB\\VID_1AB1&PID_04CE\\DS1ZA000000000", "DS1104Z", usbtmc=True, problem=0)
+        result = self.scan([RIGOL], list_usb=lambda: [rigol])
+        self.assertEqual((len(result.instruments), result.warnings), (2, []))
+
+    def test_listing_the_usb_devices_never_raises(self) -> None:
+        self.assertIsInstance(usb_devices(), list)
 
     def test_mdns_failure_is_reported_not_fatal(self) -> None:
         def broken() -> list[str]:
             raise OSError("no multicast")
 
-        result = discovery.discover(list_resources=lambda q: [RIGOL], transport_factory=fake_factory, mdns=broken)
+        result = discovery.discover(list_resources=lambda q: [RIGOL], transport_factory=fake_factory, mdns=broken,
+                                    list_usb=lambda: [])
         self.assertTrue(any("mDNS" in w for w in result.warnings))
         self.assertEqual(len(result.instruments), 2)
 
     def test_mdns_results_are_identified(self) -> None:
         result = discovery.discover(list_resources=lambda q: [], transport_factory=fake_factory,
-                                    mdns=lambda: ["TCPIP0::10.0.0.7::inst0::INSTR"])
+                                    mdns=lambda: ["TCPIP0::10.0.0.7::inst0::INSTR"], list_usb=lambda: [])
         self.assertEqual(result.instruments[1].status, "OK")
 
 
@@ -131,6 +162,32 @@ class FakeInstrument:
 
     def close(self) -> None:
         self.closed = True
+
+
+class BrokenVisa(unittest.TestCase):
+    def test_installed_but_broken_visa_falls_back_and_is_reported(self) -> None:
+        import pyvisa
+
+        opened = mock.Mock(visalib="py")
+
+        def manager(backend: str) -> mock.Mock:
+            if backend == "":
+                raise pyvisa.errors.VisaIOError(-1073807202)        # VI_ERROR_LIBRARY_NFOUND, as seen with Keysight
+            return opened
+
+        self.addCleanup(setattr, transport_module.VisaBackend, "problem", "")
+        with mock.patch.object(pyvisa, "ResourceManager", side_effect=manager):
+            rm, _ = transport_module.VisaBackend._open()
+        self.assertIs(rm, opened)
+        self.assertIn("VI_ERROR_LIBRARY_NFOUND", transport_module.VisaBackend.problem)
+        opened.list_resources.return_value = ()
+        usb = "USB0::0x2A8D::0x0386::CN64016121::INSTR"
+        with mock.patch.object(transport_module.VisaBackend, "acquire", return_value=opened), \
+                mock.patch.object(transport_module.VisaBackend, "release"), \
+                mock.patch.object(discovery, "list_usbtmc", return_value=[usb]):
+            result = discovery.discover(mdns=lambda: [], list_usb=lambda: [], transport_factory=fake_factory)
+        self.assertEqual([i.resource for i in result.instruments], ["SIM", usb])       # through the Windows driver
+        self.assertEqual(result.warnings, [])
 
 
 class VisaTransportTests(unittest.TestCase):

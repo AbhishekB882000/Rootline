@@ -3,7 +3,9 @@
 * VISA (``?*::INSTR``): USB-TMC, GPIB and VXI-11 resources the backend lists.
 * LAN mDNS/LXI (``_lxi._tcp`` / ``_vxi-11._tcp`` / ``_hislip._tcp``) via zeroconf, if installed.
 * Serial ports only when the user enables it: probing unknown serial devices can have side effects.
-* Pico devices: reported as unavailable with the reason (SDK missing / adapter pending).
+* Pico devices: reported as unavailable with the reason (SDK missing / adapter pending), only when one is plugged in.
+* Without a working VISA library, USB instruments come from the Windows driver (usbtmc_windows.py).
+* USB instruments Windows sees but VISA does not (no driver) are listed as UNAVAILABLE with what to install.
 * The simulator is always listed, clearly labelled.
 
 Each candidate is asked ``*IDN?`` with a short timeout. Silent ones are listed as UNRESPONSIVE.
@@ -17,7 +19,9 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
-from oscilloscope.communication.transport import TransportFactory, VisaBackend, VisaTransport
+from oscilloscope.communication.transport import TransportFactory, VisaBackend, open_transport
+from oscilloscope.communication.usb_presence import UsbDevice, usb_devices
+from oscilloscope.communication.usbtmc_windows import list_usbtmc
 from oscilloscope.drivers.errors import BackendUnavailable, CommunicationError
 from oscilloscope.drivers.registry import adapter_for
 from oscilloscope.drivers.scpi_driver import GenericScpiDriver, interface_of
@@ -128,11 +132,28 @@ def mdns_resources(timeout_s: float = 2.0, services: Iterable[str] = ("_lxi._tcp
     return sorted(found)
 
 
+def _without_driver(devices: list[UsbDevice], resources: list[str]) -> list[DiscoveredInstrument]:
+    """USB test instruments that are plugged in but that VISA does not list."""
+    if any(r.upper().startswith("USB") for r in resources):
+        devices = [d for d in devices if d.problem]             # VISA works for USB: only the broken ones
+    out = []
+    for device in devices:
+        if not device.usbtmc:
+            continue
+        reason = ("Windows has no driver for it" if device.problem == 28 else
+                  f"its Windows driver reports problem {device.problem}" if device.problem else
+                  "the installed VISA does not list it")
+        out.append(DiscoveredInstrument(device.instance_id, "USB", "UNAVAILABLE", idn=f"?,{device.name or 'USB instrument'},"
+                                        f"{device.instance_id.rsplit(chr(92), 1)[-1]},", message=f"plugged in, but {reason}"))
+    return out
+
+
 def discover(*, idn_timeout_ms: int = 500, probe_serial: bool = False, use_mdns: bool = True,
-             visa_query: str = "?*::INSTR", transport_factory: TransportFactory = VisaTransport,
+             visa_query: str = "?*::INSTR", transport_factory: TransportFactory = open_transport,
              list_resources: Callable[[str], Iterable[str]] | None = None,
-             mdns: Callable[[], list[str]] | None = None) -> DiscoveryResult:
-    """Scan for instruments. ``list_resources`` and ``mdns`` can be replaced in tests."""
+             mdns: Callable[[], list[str]] | None = None,
+             list_usb: Callable[[], list[UsbDevice]] = usb_devices) -> DiscoveryResult:
+    """Scan for instruments. ``list_resources``, ``mdns`` and ``list_usb`` can be replaced in tests."""
     result = DiscoveryResult()
     sim = SimulatedOscilloscopeDriver
     result.instruments.append(DiscoveredInstrument(SIM_RESOURCE, "SIM", "OK", idn=SIM_IDN, driver_name=sim.display_name,
@@ -152,6 +173,8 @@ def discover(*, idn_timeout_ms: int = 500, probe_serial: bool = False, use_mdns:
                 result.warnings.append(f"VISA scan failed: {exc}")
             finally:
                 VisaBackend.release()
+        if not VisaBackend.native():
+            resources += [r for r in list_usbtmc() if r not in resources]
     else:
         resources = list(list_resources(visa_query))
     if use_mdns:
@@ -165,9 +188,22 @@ def discover(*, idn_timeout_ms: int = 500, probe_serial: bool = False, use_mdns:
         if resource.upper().startswith("ASRL") and not probe_serial:
             continue
         result.instruments.append(_identify(resource, transport_factory, idn_timeout_ms))
-    available, message = picosdk_status()
-    if not available:
-        result.warnings.append(message)
-    if not any(i.connectable and not i.simulated for i in result.instruments):
+    usb = list_usb()
+    missing = _without_driver(usb, resources)
+    for inst in missing:
+        result.instruments.append(inst)
+        advice = ("Install NI-VISA (or Keysight IO Libraries): close this window and run Install_USB_Driver.bat in the "
+                  "Oscilloscope folder, then scan again." if "no driver" in inst.message else
+                  "Unplug its USB cable, plug it in again and scan again; if that does not help, restart Windows.")
+        result.warnings.append(f"{inst.model} is {inst.message}. {advice}")
+    if any(d.is_pico for d in usb):
+        available, message = picosdk_status()
+        if not available:
+            result.warnings.append(message)
+    if not missing and not any(i.connectable and not i.simulated for i in result.instruments):
         result.warnings.append("No oscilloscopes detected. Check cable/power, or enter a VISA/IP address manually.")
+        if any(d.unreadable for d in usb):
+            result.warnings.append("Windows sees a USB device that does not answer (\"USB device not recognized\"). If that is the "
+                                   "scope: unplug its USB cable, pull its mains plug for 30 s, start it again and plug it directly "
+                                   "into the PC, with another USB cable if needed.")
     return result

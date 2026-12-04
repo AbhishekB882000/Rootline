@@ -298,17 +298,18 @@ class OscilloscopeWindow(QMainWindow):
         self.freeze_check = QCheckBox("Freeze display")
         self.freeze_check.toggled.connect(lambda on: setattr(self, "frozen", on))
         self.save_wf_btn = QPushButton("Save waveform…")
-        self.save_wf_btn.clicked.connect(self.save_waveforms)
+        # lambdas: clicked sends checked=False, which these would take for their optional path
+        self.save_wf_btn.clicked.connect(lambda: self.save_waveforms())
         self.load_wf_btn = QPushButton("Load / compare…")
-        self.load_wf_btn.clicked.connect(self.load_waveform_overlay)
+        self.load_wf_btn.clicked.connect(lambda: self.load_waveform_overlay())
         self.csv_btn = QPushButton("Export CSV…")
-        self.csv_btn.clicked.connect(self.export_csv)
+        self.csv_btn.clicked.connect(lambda: self.export_csv())
         self.png_btn = QPushButton("Export PNG…")
-        self.png_btn.clicked.connect(self.export_png)
+        self.png_btn.clicked.connect(lambda: self.export_png())
         self.shot_btn = QPushButton("Instrument screenshot…")
-        self.shot_btn.clicked.connect(self.instrument_screenshot)
+        self.shot_btn.clicked.connect(lambda: self.instrument_screenshot())
         self.settings_btn = QPushButton("Save instrument settings…")
-        self.settings_btn.clicked.connect(self.save_instrument_settings)
+        self.settings_btn.clicked.connect(lambda: self.save_instrument_settings())
         buttons = (self.run_btn, self.stop_btn, self.single_btn, self.autoscale_btn, self.save_wf_btn,
                    self.load_wf_btn, self.csv_btn, self.png_btn, self.shot_btn, self.settings_btn)
         for i, b in enumerate(buttons):
@@ -594,8 +595,9 @@ class OscilloscopeWindow(QMainWindow):
                           inst.interface, inst.status if not inst.message else f"{inst.status}: {inst.message}")
                 for col, value in enumerate(values):
                     self.instrument_table.setItem(row, col, _item(value))
-            if result.instruments:
-                self.instrument_table.selectRow(0)
+            if result.instruments:                       # a real instrument before the simulator
+                self.instrument_table.selectRow(next((i for i, inst in enumerate(result.instruments)
+                                                      if inst.connectable and not inst.simulated), 0))
             for warning in result.warnings:
                 self._append_log(f"Scan: {warning}")
             if result.warnings:
@@ -614,7 +616,12 @@ class OscilloscopeWindow(QMainWindow):
                     raise ValueError("Select an instrument from the list or enter its address")
                 inst = self.discovered[rows[0].row()]
                 if not inst.connectable:
-                    raise ValueError(f"{inst.resource} is {inst.status}: {inst.message}")
+                    # expected, not a fault of the tool: say what to do, no traceback
+                    hint = (" Install the USB driver first (Install_USB_Driver.bat in the Oscilloscope folder), or connect "
+                            "the scope by LAN and enter its IP address." if "no driver" in inst.message else
+                            " Check that it is switched on and that no other program is using it, then scan again.")
+                    self._show_error("Cannot connect", f"{inst.model or inst.resource}: {inst.message or inst.status}.{hint}")
+                    return
                 resource, idn = inst.resource, inst.idn
             factory = driver_factory(resource, idn, simulator=self._simulator_factory)
             policy = ReconnectPolicy.from_config(self.config)
@@ -634,6 +641,7 @@ class OscilloscopeWindow(QMainWindow):
                                          + ("#ffd6d6" if self.info.simulated else "#d6f5dd"))
             self._append_log(f"Connected: {self.info.label}")
             self._sync_from_simulator()
+            self._sync_from_instrument()
         self._guard("Connect", work)
         self._refresh_enabled()
 
@@ -767,6 +775,34 @@ class OscilloscopeWindow(QMainWindow):
         self.trig_level.setValue(driver.trigger.level)
         self.trigger_line.setPos(driver.trigger.level)
 
+    def _sync_from_instrument(self) -> None:
+        """Show what the scope is really set to, instead of this window's defaults."""
+        assert self.connection is not None
+        panel = self.connection.comms.call("read_front_panel")
+        if panel is None:
+            return
+        for ch, s in panel.channels.items():
+            w = self.ch_widgets.get(ch)
+            if w is None:
+                continue
+            w["enabled"].setChecked(s.enabled)
+            w["vdiv"].setValue(s.volts_per_div)
+            w["offset"].setValue(s.offset)
+            w["coupling"].setCurrentText(s.coupling)
+            index = next((i for i in range(w["probe"].count()) if abs(w["probe"].itemData(i) - s.probe_atten) < 1e-6), -1)
+            if index < 0:
+                w["probe"].addItem(f"{s.probe_atten:g}×", s.probe_atten)
+                index = w["probe"].count() - 1
+            w["probe"].setCurrentIndex(index)
+        self.tdiv_spin.setValue(panel.sec_per_div * 1e6)
+        self.hpos_spin.setValue(panel.position * 1e6)
+        if panel.trigger_source:
+            self.trig_source.setCurrentText(panel.trigger_source)
+        self.trig_level.setValue(panel.trigger_level)
+        self.trig_slope.setCurrentText(panel.trigger_slope)
+        self.trig_mode.setCurrentText(panel.trigger_mode)
+        self.trigger_line.setPos(panel.trigger_level)
+
     # ================================================================ acquisition
 
     def _enabled_channels(self) -> list[str]:
@@ -806,6 +842,7 @@ class OscilloscopeWindow(QMainWindow):
             assert self.connection is not None
             self.connection.comms.call("autoscale")
             self._sync_from_simulator()
+            self._sync_from_instrument()
             self.sessions.log(EventLevel.INFO, EventCategory.CONFIG_CHANGE, "Autoscale")
         self._guard("Autoscale", work)
 

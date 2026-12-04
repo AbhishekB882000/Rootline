@@ -133,5 +133,37 @@ class Panel(unittest.TestCase):
             MeasurementConfig(low_pct=60, mid_pct=50)
 
 
+class FlatLine(unittest.TestCase):
+    """CH1 of the real DSOX1204A, 2026-12-03: 5.8 V DC, the last digit flickering between ADC codes 219 and 222."""
+
+    def record(self, codes: np.ndarray) -> "Waveform":
+        import dataclasses
+
+        from helpers import make_waveform
+
+        step = 0.201005
+        return dataclasses.replace(make_waveform(n=codes.size), raw=codes, samples=(codes - 128.0) * step - 12.85, dt=3.2e-8)
+
+    def test_flicker_is_not_a_frequency(self) -> None:
+        from oscilloscope.measurements.panel import software_measurements
+
+        wf = self.record(np.random.default_rng(1).choice([219, 220, 221, 222], size=20_000, p=[0.02, 0.48, 0.48, 0.02]).astype(np.uint8))
+        self.assertAlmostEqual(wf.resolution, 0.201005, places=6)
+        got = {m.name: m for m in software_measurements(wf)}
+        for name in ("FREQ", "PERIOD", "DUTY", "PWIDTH", "NWIDTH", "RISE", "FALL", "AMPL"):
+            self.assertEqual(got[name].status.name, "INVALID", name)
+        self.assertEqual(got["VAVG"].status.name, "VALID")
+        self.assertAlmostEqual(got["VAVG"].value, 5.75, delta=0.05)
+
+    def test_a_small_real_square_wave_is_still_measured(self) -> None:
+        from oscilloscope.measurements.panel import software_measurements
+
+        t = np.arange(20_000) * 3.2e-8
+        wf = self.record(np.where((t * 10_000) % 1 < 0.25, 215, 200).astype(np.uint8))       # 15 steps
+        got = {m.name: m for m in software_measurements(wf)}
+        self.assertAlmostEqual(got["FREQ"].value, 10_000, delta=20)
+        self.assertAlmostEqual(got["DUTY"].value, 25, delta=0.2)
+
+
 if __name__ == "__main__":
     unittest.main()

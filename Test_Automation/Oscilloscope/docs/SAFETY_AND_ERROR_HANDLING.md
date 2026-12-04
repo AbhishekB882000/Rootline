@@ -28,9 +28,10 @@
 | Condition | Detection | User message (example) | Session log | Test effect |
 |---|---|---|---|---|
 | No instrument found | empty scan | "No oscilloscopes detected. Check cable/power, or enter a VISA/IP address manually." | WARNING | — |
+| USB driver missing | Windows lists a USB-TMC device, VISA does not | "DSOX1204A is plugged in, but Windows has no driver for it. Install NI-VISA…" | WARNING | — |
 | Unsupported model | no adapter matched | "Model X not fully supported; generic SCPI mode with limited features." | WARNING | unsupported features → NOT_TESTED |
 | VISA backend missing | `ValueError`/`OSError` on `ResourceManager()` | "No VISA backend. Install NI-VISA/Keysight IO or pyvisa-py." | ERROR | — |
-| Vendor SDK missing | import/DLL failure | "PicoSDK not installed; Pico devices unavailable." | WARNING | — |
+| Vendor SDK missing (Pico plugged in) | import/DLL failure | "PicoSDK not installed; Pico devices unavailable." | WARNING | — |
 | USB/LAN disconnection | `VisaIOError`, heartbeat fail | "Connection lost. Reconnecting (1/3)…" | COMM_ERROR | running test → ERROR |
 | SCPI timeout | `VI_ERROR_TMO` | "Instrument did not respond to '<cmd>' within N ms." | COMM_ERROR | retry, then ERROR |
 | Invalid response | parse failure | "Unexpected response to '<cmd>': '<resp>'." | COMM_ERROR | ERROR |

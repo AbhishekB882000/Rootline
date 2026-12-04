@@ -6,6 +6,7 @@ import os
 import tempfile
 import time
 import unittest
+from unittest import mock
 from pathlib import Path
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -27,6 +28,55 @@ def wait(app, predicate, timeout: float = 30.0) -> bool:  # type: ignore[no-unty
 
 
 class WindowFlow(unittest.TestCase):
+    def test_connect_to_a_scope_without_driver_explains_itself(self) -> None:
+        from PySide6.QtWidgets import QApplication
+
+        from oscilloscope.communication.usb_presence import UsbDevice
+        from oscilloscope.ui.window import OscilloscopeWindow
+
+        app = QApplication.instance() or QApplication([])
+        scope = UsbDevice("USB/VID_2A8D&PID_0386/CN64016121", "DSOX1204A", usbtmc=True, problem=28)
+        with tempfile.TemporaryDirectory() as tmp:
+            w = OscilloscopeWindow(sessions_dir=Path(tmp) / "sessions", settings_file=Path(tmp) / "settings.json",
+                                   discover_fn=lambda **kw: discover(list_resources=lambda q: [], mdns=lambda: [],
+                                                                     list_usb=lambda: [scope], **kw),
+                                   ask_on_start=False)
+            try:
+                w.scan()
+                w.instrument_table.selectRow(1)
+                with self.assertNoLogs("oscilloscope", level="ERROR"):      # no traceback: it is not a fault of the tool
+                    w.connect_selected()
+                self.assertIsNone(w.info)
+                self.assertIn("DSOX1204A", w.banner.text())
+                self.assertIn("Install_USB_Driver.bat", w.banner.text())
+            finally:
+                w.close()
+                app.processEvents()
+
+    def test_file_buttons_do_not_take_the_click_for_a_path(self) -> None:
+        from PySide6.QtWidgets import QApplication
+
+        from oscilloscope.ui.window import OscilloscopeWindow
+
+        app = QApplication.instance() or QApplication([])
+        methods = {"save_wf_btn": "save_waveforms", "load_wf_btn": "load_waveform_overlay", "csv_btn": "export_csv",
+                   "png_btn": "export_png", "shot_btn": "instrument_screenshot", "settings_btn": "save_instrument_settings"}
+        with tempfile.TemporaryDirectory() as tmp:
+            calls: dict[str, tuple] = {}
+            stubs = {m: (lambda self, *args, _m=m: calls.__setitem__(_m, args)) for m in methods.values()}
+            with mock.patch.multiple(OscilloscopeWindow, **stubs):
+                w = OscilloscopeWindow(sessions_dir=Path(tmp) / "sessions", settings_file=Path(tmp) / "settings.json",
+                                       discover_fn=lambda **kw: discover(list_resources=lambda q: [], mdns=lambda: [],
+                                                                         list_usb=lambda: [], **kw), ask_on_start=False)
+                try:
+                    for button in methods:
+                        getattr(w, button).setEnabled(True)
+                        getattr(w, button).click()
+                finally:
+                    w.close()
+                    app.processEvents()
+        self.assertEqual(calls, {m: () for m in methods.values()})
+
     def test_full_flow(self) -> None:
         from PySide6.QtWidgets import QApplication
 
@@ -36,7 +86,7 @@ class WindowFlow(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
             w = OscilloscopeWindow(sessions_dir=tmp_path / "sessions", settings_file=tmp_path / "settings.json",
-                                   discover_fn=lambda **kw: discover(list_resources=lambda q: [], mdns=lambda: [], **kw),
+                                   discover_fn=lambda **kw: discover(list_resources=lambda q: [], mdns=lambda: [], list_usb=lambda: [], **kw),
                                    ask_on_start=False,
                                    simulator_factory=lambda: SimulatedOscilloscopeDriver(seed=3, record_length=20_000))
             try:

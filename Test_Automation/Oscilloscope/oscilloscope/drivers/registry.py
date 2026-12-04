@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
-from oscilloscope.communication.transport import TransportFactory, VisaTransport
+from oscilloscope.communication.transport import TransportFactory, open_transport
 from oscilloscope.drivers.base_driver import BaseOscilloscopeDriver
 from oscilloscope.drivers.manufacturer_adapters import (
     GwInstekLimitedDriver,
@@ -36,7 +36,7 @@ def adapter_for(idn: str) -> type[ScpiOscilloscopeDriver]:
     return GenericScpiDriver
 
 
-def driver_factory(resource: str, idn: str | None, *, transport_factory: TransportFactory = VisaTransport,
+def driver_factory(resource: str, idn: str | None, *, transport_factory: TransportFactory = open_transport,
                    simulator: Callable[[], SimulatedOscilloscopeDriver] | None = None,
                    ) -> Callable[[], BaseOscilloscopeDriver]:
     """Factory for the ConnectionManager. ``idn`` comes from discovery; for a manually typed address
@@ -48,7 +48,7 @@ def driver_factory(resource: str, idn: str | None, *, transport_factory: Transpo
     return lambda: cls(transport_factory=transport_factory)
 
 
-def probe_idn(resource: str, transport_factory: TransportFactory = VisaTransport, timeout_ms: int = 1000) -> str:
+def probe_idn(resource: str, transport_factory: TransportFactory = open_transport, timeout_ms: int = 1000) -> str:
     """Open ``resource`` briefly and return its ``*IDN?`` reply."""
     transport = transport_factory(resource, timeout_ms)
     try:

@@ -14,7 +14,7 @@ import numpy as np
 from helpers import ScriptedTransport
 
 from oscilloscope.communication.ieee488 import block_header, parse_block, parse_error
-from oscilloscope.drivers.errors import InvalidResponse, OscilloscopeError, UnsupportedFeature
+from oscilloscope.drivers.errors import AcquisitionError, InvalidResponse, OscilloscopeError, UnsupportedFeature
 from oscilloscope.drivers.manufacturer_adapters import (
     KeysightInfiniiVisionDriver,
     RigolDriver,
@@ -158,7 +158,8 @@ class Keysight(unittest.TestCase):
     def test_acquire_scales_with_infiniivision_formula(self) -> None:
         codes = bytes([0, 128, 255])
         t = ScriptedTransport(queries={"*IDN?": "KEYSIGHT TECHNOLOGIES,DSOX1204G,CN1,2.12",
-                                       ":WAV:PRE?": "+0,+0,+3,+1,+1.0E-06,-1.0E-03,+0,+4.0E-02,+1.0E+00,+128"},
+                                       ":WAV:PRE?": "+0,+0,+3,+1,+1.0E-06,-1.0E-03,+0,+4.0E-02,+1.0E+00,+128", ":CHAN1:DISP?": "1",
+                                       ":CHAN2:DISP?": "0"},
                               blocks={":WAV:DATA?": codes})
         drv = connect(KeysightInfiniiVisionDriver, t)
         w = drv.acquire_waveform("CH1")
@@ -170,9 +171,33 @@ class Keysight(unittest.TestCase):
         self.assertEqual(w.origin, "HARDWARE")
         self.assertIn("wav_pre", w.preamble)
         self.assertIn(":WAV:SOUR CHAN1", t.written)
+        with self.assertRaisesRegex(AcquisitionError, "CH2 is switched off"):
+            drv.acquire_waveform("CH2")
+
+    def test_front_panel(self) -> None:
+        """Replies as the DSOX1204A gave them (2026-12-03); CH2-CH4 off."""
+        q = {"*IDN?": "KEYSIGHT TECHNOLOGIES,DSOX1204A,CN64016121,02.12.2021071625", ":TIM:SCAL?": "+200.0E-06",
+             ":TIM:POS?": "+0.0E+00", ":TRIG:EDGE:SOUR?": "CHAN1", ":TRIG:EDGE:LEV?": "-3.0500E+00", ":TRIG:EDGE:SLOP?": "POS",
+             ":TRIG:SWE?": "AUTO"}
+        for n in range(1, 5):
+            q |= {f":CHAN{n}:DISP?": str(int(n == 1)), f":CHAN{n}:SCAL?": "+5.00E+00", f":CHAN{n}:OFFS?": "-12.8500E+00",
+                  f":CHAN{n}:PROB?": "+10.000000E+00", f":CHAN{n}:COUP?": "DC", f":CHAN{n}:BWL?": "0"}
+        panel = connect(KeysightInfiniiVisionDriver, ScriptedTransport(queries=q)).read_front_panel()
+        self.assertEqual([ch for ch, s in panel.channels.items() if s.enabled], ["CH1"])
+        self.assertEqual((panel.channels["CH1"].volts_per_div, panel.channels["CH1"].offset), (5.0, -12.85))
+        self.assertEqual((panel.trigger_source, panel.trigger_level, panel.trigger_slope, panel.trigger_mode),
+                         ("CH1", -3.05, "RISE", "AUTO"))
+
+    def test_auto_mode_forces_the_trigger_on_a_dc_level(self) -> None:
+        t = ScriptedTransport(queries={":TER?": "+0", ":TRIG:SWE?": "AUTO", ":TIM:RANG?": "+2.0E-03",
+                                       ":OPER:COND?": ["+40", "+40", "+0"]})
+        drv = connect(KeysightInfiniiVisionDriver, t)
+        drv._sleep = lambda s: None
+        self.assertTrue(drv.single(1.0))
+        self.assertEqual(t.written[-2:], [":SING", ":TRIG:FORC"])
 
     def test_single_waits_for_trigger_event(self) -> None:
-        t = ScriptedTransport(queries={":TER?": ["+0", "+0", "+0", "+1"]})
+        t = ScriptedTransport(queries={":TER?": ["+0", "+0", "+0", "+1"], ":TRIG:SWE?": "NORM"})
         drv = connect(KeysightInfiniiVisionDriver, t)
         drv._sleep = lambda s: None
         self.assertTrue(drv.single(1.0))

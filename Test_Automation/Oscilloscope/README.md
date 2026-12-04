@@ -57,8 +57,13 @@ Not used, although the original proposal listed them:
 - **h5py:** waveforms are stored as NPZ with a SHA-256.
 - **pyyaml:** limits are JSON, like the rest of the app.
 
-Pico Technology devices: the PicoSDK adapter is **not implemented yet**. Discovery only reports whether the SDK is
-installed.
+Pico Technology devices: the PicoSDK adapter is **not implemented yet**. When one is plugged in, the scan says so.
+
+**USB scopes need a driver once per PC:** run `Install_USB_Driver.bat` (installs NI-VISA, administrator rights). Windows
+has no driver for USB test instruments and no Python package can replace it. Until then the scan lists the scope as
+UNAVAILABLE, "plugged in, but Windows has no driver for it". A scope on the network needs no driver.
+When the Windows driver is there but the VISA library does not start (company policies can break its installation),
+USB scopes are used through the driver directly, without VISA.
 
 VISA backend. Pick one:
 
@@ -121,6 +126,6 @@ watermarked **SIMULATED**. The **Simulator signal** box changes the CP state, du
 |---|---|
 | **Completed** | Driver interface, discovery and VISA transport; the simulator; per-instrument locking; connection monitoring and reconnect; background acquisition; the viewer and controls; software measurements; CP analysis, states and current advertisement; the CP-001…CP-022 tests and runner; sessions with crash recovery; PDF and CSV reports; history and comparison; the portal card |
 | **Partially implemented** | Siglent, GW Instek and Hantek/Owon/UNI-T are identify-only (adapters pending). Tektronix MSO/DPO 4/5/6 run in generic mode. Pico reports SDK status only. **No IEC limit is verified** (all TBV) |
-| **Awaiting hardware validation** | The Keysight InfiniiVision, Rigol, Tektronix TBS and R&S RTB/RTM/RTA adapters are built from programmer manuals and tested only against synthetic transcripts. Every CP result so far comes from the simulator |
+| **Awaiting hardware validation** | **Keysight DSOX1204A (2026-12-03, USB, without VISA):** connect, front panel, live view, single capture, CH1 waveform, measurements and screenshot work; levels, frequency and duty agree with the scope on a live 1 kHz CP signal. Not yet tried on it: Apply channels, autoscale, the CP test sequence and reports. The Rigol, Tektronix TBS and R&S RTB/RTM/RTA adapters are built from programmer manuals and tested only against synthetic transcripts |
 
 See `docs/IMPLEMENTATION_PLAN.md` for the tracker and `docs/DRIVER_DEVELOPMENT.md` §4 for the capability matrix.

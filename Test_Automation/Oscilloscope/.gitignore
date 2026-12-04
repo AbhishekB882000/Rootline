@@ -6,3 +6,5 @@ __pycache__/
 /reports/
 oscilloscope_settings.json
 *.tmp
+# Vendor installers (hundreds of MB): download them from the manufacturer
+/Drivers/

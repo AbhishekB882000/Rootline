@@ -1,22 +1,29 @@
 """Keysight (Agilent) InfiniiVision: DSO-X / MSO-X / EDUX families.
 
-Commands from the InfiniiVision programmer's guides. **Not yet validated on hardware.**
+Commands from the InfiniiVision programmer's guides. Reading, capturing and measuring are validated on a
+DSOX1204A (firmware 02.12, 2026-12-03); other models are not.
 Scaling (InfiniiVision ``:WAVeform:PREamble``): ``V = (code − yref) · yinc + yorig``,
 ``t = (i − xref) · xinc + xorig``.
 """
 from __future__ import annotations
 
+import time
 from typing import Literal
 
 import numpy as np
 
-from oscilloscope.drivers.errors import InvalidResponse, UnsupportedFeature
+from oscilloscope.drivers.errors import AcquisitionError, InvalidResponse, UnsupportedFeature
 from oscilloscope.drivers.scpi_driver import ScpiOscilloscopeDriver, channel_index
 from oscilloscope.models.measurement import MeasurementResult
+from oscilloscope.models.settings import ChannelSettings, FrontPanel
 from oscilloscope.models.waveform import Waveform
 
 PREAMBLE_FIELDS = ("format", "type", "points", "count", "xincrement", "xorigin", "xreference", "yincrement",
                    "yorigin", "yreference")
+
+
+AUTO_WAIT_S = 0.1           # AUTO mode: wait this long (plus two screens) for a real trigger, then force one
+RUN_BIT = 8                 # operation status condition register: an acquisition is running or armed
 
 
 def parse_preamble(reply: str) -> dict[str, float]:
@@ -82,11 +89,21 @@ class KeysightInfiniiVisionDriver(ScpiOscilloscopeDriver):
         self.write(":STOP")
 
     def single(self, timeout_s: float) -> bool:
+        """``:SING`` waits for a trigger even in AUTO mode (DSOX1204A, 2026-12-03), so a DC level would never
+        be captured. In AUTO the trigger is therefore forced when none came soon."""
+        auto = self.query(":TRIG:SWE?").strip().upper() == "AUTO"
         self.query(":TER?")                         # reading the trigger event register clears it
         self.write(":SING")
-        if self.wait_until(lambda: self.query(":TER?").strip().lstrip("+") == "1", timeout_s):
+        wait_s = min(timeout_s, AUTO_WAIT_S + 2 * self.query_float(":TIM:RANG?")) if auto else timeout_s
+        started = time.monotonic()
+        if self.wait_until(lambda: self.query(":TER?").strip().lstrip("+") == "1", wait_s):
             self.query("*OPC?")                     # acquisition complete before data is read
             return True
+        if auto:
+            self.write(":TRIG:FORC")
+            left = max(1.0, timeout_s - (time.monotonic() - started))
+            if self.wait_until(lambda: not int(self.query_float(":OPER:COND?")) & RUN_BIT, left):
+                return True
         self.write(":STOP")
         return False
 
@@ -94,8 +111,27 @@ class KeysightInfiniiVisionDriver(ScpiOscilloscopeDriver):
         self.write(":AUT")
         self.query("*OPC?")
 
+    def read_front_panel(self) -> FrontPanel:
+        channels = {}
+        for n in range(1, self.channel_count(self.identify().model) + 1):
+            ch, p = f"CH{n}", f":CHAN{n}"
+            s = ChannelSettings(ch, enabled=self.query_float(f"{p}:DISP?") != 0, volts_per_div=self.query_float(f"{p}:SCAL?"),
+                                offset=self.query_float(f"{p}:OFFS?"),
+                                coupling="AC" if self.query(f"{p}:COUP?").strip().upper() == "AC" else "DC",
+                                probe_atten=self.query_float(f"{p}:PROB?"), bw_limit=self.query_float(f"{p}:BWL?") != 0)
+            self.remember_channel(ch, s.enabled, s.volts_per_div, s.offset, s.coupling, s.probe_atten, s.bw_limit)
+            channels[ch] = s
+        source = self.query(":TRIG:EDGE:SOUR?").strip().upper()
+        return FrontPanel(channels, self.query_float(":TIM:SCAL?"), self.query_float(":TIM:POS?"),
+                          "CH" + source[4:] if source.startswith("CHAN") else "", self.query_float(":TRIG:EDGE:LEV?"),
+                          "FALL" if self.query(":TRIG:EDGE:SLOP?").strip().upper().startswith("NEG") else "RISE",
+                          "AUTO" if self.query(":TRIG:SWE?").strip().upper() == "AUTO" else "NORMAL")
+
     def acquire_waveform(self, ch: str) -> Waveform:
         n = channel_index(ch)
+        if self.query_float(f":CHAN{n}:DISP?") == 0:         # it would not answer :WAV:PRE? at all
+            raise AcquisitionError(f"{ch} is switched off on the oscilloscope. Switch it on there, or tick it under Channels "
+                                   "and press Apply channels.")
         self.write(f":WAV:SOUR CHAN{n}")
         self.write(":WAV:FORM BYTE")
         self.write(":WAV:UNS 1")

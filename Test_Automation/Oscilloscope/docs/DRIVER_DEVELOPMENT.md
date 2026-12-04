@@ -137,5 +137,6 @@ Only tick **HW-validated** after you have run the driver test checklist below on
   unknown serial devices can have side effects.
 - Each candidate is queried with `*IDN?` and a short timeout (for example 500 ms). Failures
   are listed as "unresponsive" and never auto-connected.
-- Pico and other SDK devices are enumerated through their SDK if it is installed.
-  Otherwise the UI shows "SDK not installed".
+- USB-TMC devices that Windows sees but VISA does not list (no driver) are shown as UNAVAILABLE with what to install
+  (`communication/usb_presence.py`).
+- Pico: the SDK status is shown only when a Pico device (USB vendor 0CE9) is plugged in.

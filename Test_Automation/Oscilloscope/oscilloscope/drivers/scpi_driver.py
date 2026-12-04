@@ -20,7 +20,7 @@ from typing import Any, ClassVar, Literal
 import numpy as np
 
 from oscilloscope.communication.ieee488 import parse_error
-from oscilloscope.communication.transport import Transport, TransportFactory, VisaTransport
+from oscilloscope.communication.transport import Transport, TransportFactory, open_transport
 from oscilloscope.drivers.base_driver import BaseOscilloscopeDriver
 from oscilloscope.drivers.errors import (
     CommunicationError,
@@ -87,7 +87,7 @@ class ScpiOscilloscopeDriver(BaseOscilloscopeDriver):
 
     def __init__(self, transport_factory: TransportFactory | None = None) -> None:
         super().__init__()
-        self._transport_factory: TransportFactory = transport_factory or VisaTransport
+        self._transport_factory: TransportFactory = transport_factory or open_transport
         self._t: Transport | None = None
         self._channel_count: int | None = None
         self._probe_atten: dict[str, float] = {}

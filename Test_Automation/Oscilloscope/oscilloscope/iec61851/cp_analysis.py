@@ -86,7 +86,7 @@ def analyse(wf: Waveform, limits: LimitSet) -> CpAnalysis:
                             min_periods=int(eng.get("min_periods", 5)))
     t, v = wf.times(), wf.samples
     record = check_record(wf, clip_max_fraction=eng.get("clip_max_fraction", 0.01))
-    lv = levels(v, cfg.histogram_bins) if record.ok or np.all(np.isfinite(v)) else Levels(0.0, 0.0, False)
+    lv = levels(v, cfg.histogram_bins, wf.resolution) if record.ok or np.all(np.isfinite(v)) else Levels(0.0, 0.0, False)
     p = pwm(t, v, lv, cfg) if np.all(np.isfinite(v)) else PwmResult(False, "NaN in record")
     # a PWM is "present" when edges exist at a plausible CP frequency, even if too few periods were captured
     plausible = p.valid and p.frequency is not None and 100.0 <= p.frequency <= 10_000.0

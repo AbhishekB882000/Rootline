@@ -5,6 +5,9 @@ so USB-TMC, VXI-11, HiSLIP, raw sockets, serial and GPIB all look the same to th
 a scripted transport instead (``tests/helpers.py``), so driver logic is tested without hardware.
 
 PyVISA errors are translated into the module's typed errors here and nowhere else.
+
+:func:`open_transport` is what the tool uses: VISA, or for a USB scope on a PC without a working VISA
+library the Windows driver directly (:mod:`~oscilloscope.communication.usbtmc_windows`).
 """
 from __future__ import annotations
 
@@ -49,6 +52,7 @@ class VisaBackend:
     _rm: Any = None
     _users = 0
     description = ""
+    problem = ""             # why the installed VISA is not used although there is one
 
     @classmethod
     def acquire(cls) -> Any:
@@ -69,21 +73,48 @@ class VisaBackend:
                     LOGGER.exception("Closing the VISA resource manager failed")
                 cls._rm = None
 
+    @classmethod
+    def native(cls) -> bool:
+        """True when an installed VISA (NI, Keysight) works; False with pyvisa-py or none."""
+        try:
+            cls.acquire()
+        except BackendUnavailable:
+            return False
+        try:
+            return not cls.problem and not cls.description.rstrip().endswith(" py")
+        finally:
+            cls.release()
+
     @staticmethod
     def _open() -> tuple[Any, str]:
         try:
             import pyvisa
         except ImportError as exc:
             raise BackendUnavailable("PyVISA is not installed in this tool's environment") from exc
+        VisaBackend.problem = ""
         problems = []
         for backend in ("", "@py"):
             try:
                 rm = pyvisa.ResourceManager(backend)
+                if problems:
+                    VisaBackend.problem = problems[0]
+                    LOGGER.info("The installed VISA library does not start (%s). USB scopes are used through the Windows driver, "
+                                "LAN scopes through pyvisa-py.", problems[0])
                 return rm, str(rm.visalib)      # PyVISA picks pyvisa-py itself when no IVI VISA is installed
-            except (ValueError, OSError) as exc:
+            except (ValueError, OSError, pyvisa.errors.VisaIOError) as exc:    # VisaIOError: installed, but broken
                 problems.append(f"{backend or 'system VISA'}: {exc}")
         raise BackendUnavailable("No VISA backend. Install NI-VISA or Keysight IO Libraries, or pyvisa-py. "
                                  + " | ".join(problems))
+
+
+def open_transport(resource: str, timeout_ms: int) -> Transport:
+    """The link to ``resource``; see the module docstring."""
+    from oscilloscope.communication import usbtmc_windows
+
+    if (resource.strip().upper().startswith("USB") and not VisaBackend.native()
+            and resource.strip().upper() in (r.upper() for r in usbtmc_windows.list_usbtmc())):
+        return usbtmc_windows.UsbtmcTransport(resource, timeout_ms)
+    return VisaTransport(resource, timeout_ms)
 
 
 # ---- VISA transport --------------------------------------------------------------------

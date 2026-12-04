@@ -23,6 +23,19 @@ def _finite(name: str, value: float) -> None:
 
 
 @dataclass(frozen=True)
+class FrontPanel:
+    """What the instrument is set to now. ``trigger_source`` is "" when it is not a channel (external, line)."""
+
+    channels: dict[str, ChannelSettings]
+    sec_per_div: float
+    position: float
+    trigger_source: str
+    trigger_level: float
+    trigger_slope: Slope
+    trigger_mode: TriggerMode
+
+
+@dataclass(frozen=True)
 class ChannelSettings:
     """Vertical settings of one channel. ``volts_per_div`` and ``offset`` are at the probe tip."""
 

@@ -37,7 +37,7 @@ def software_measurements(wf: Waveform, names: tuple[str, ...] = MEASUREMENTS,
     v, t, ch = wf.samples, wf.times(), wf.channel
     if not np.all(np.isfinite(v)):
         return [_bad(n, ch, "record contains NaN/inf samples") for n in names]
-    lv = levels(v, cfg.histogram_bins)
+    lv = levels(v, cfg.histogram_bins, wf.resolution)
     p = pwm(t, v, lv, cfg)
     span = integer_period_slice(t, v, lv, cfg) if p.valid else None
     window = v[span] if span is not None else v
