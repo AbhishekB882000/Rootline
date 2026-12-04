@@ -404,6 +404,7 @@ function renderStation(station) {
 
   renderConnectors(station);
   renderTransactions(station);
+  updateQuickActions();
 }
 
 function statusTone(status) {
@@ -549,24 +550,123 @@ async function loadCatalog() {
   $("command-mode").hidden = true;
   $("command-actions").hidden = true;
   $("command-result").replaceChildren();
+  showQuickResult("", "");
   renderCommandList();
+}
+
+// Sections of the Commands tab: [command, label]. A command of the catalog that is missing
+// here still gets a button, under "Other".
+const COMMAND_GROUPS = [
+  ["Charging", [
+    ["RemoteStartTransaction", "Start charging"],
+    ["RemoteStopTransaction", "Stop charging"],
+    ["RequestStartTransaction", "Start charging"],
+    ["RequestStopTransaction", "Stop charging"],
+    ["GetTransactionStatus", "Transaction status"],
+    ["CostUpdated", "Send cost"],
+  ]],
+  ["Connector and reservation", [
+    ["UnlockConnector", "Unlock connector"],
+    ["ChangeAvailability", "Change availability"],
+    ["ReserveNow", "Reserve"],
+    ["CancelReservation", "Cancel reservation"],
+  ]],
+  ["Charger control", [
+    ["Reset", "Reset"],
+    ["TriggerMessage", "Request a message"],
+    ["ExtendedTriggerMessage", "Request a message (security)"],
+    ["DataTransfer", "Vendor data"],
+  ]],
+  ["Configuration", [
+    ["GetConfiguration", "Read configuration"],
+    ["ChangeConfiguration", "Change configuration"],
+    ["GetVariables", "Read variables"],
+    ["SetVariables", "Change variables"],
+    ["GetBaseReport", "Full report"],
+    ["GetReport", "Custom report"],
+    ["SetNetworkProfile", "Network profile"],
+  ]],
+  ["Smart charging", [
+    ["SetChargingProfile", "Set charging profile"],
+    ["GetChargingProfiles", "Read charging profiles"],
+    ["ClearChargingProfile", "Clear charging profile"],
+    ["GetCompositeSchedule", "Read schedule"],
+  ]],
+  ["Tags and local list", [
+    ["SendLocalList", "Send local list"],
+    ["GetLocalListVersion", "Local list version"],
+    ["ClearCache", "Clear tag cache"],
+    ["CustomerInformation", "Customer information"],
+  ]],
+  ["Firmware and logs", [
+    ["UpdateFirmware", "Update firmware"],
+    ["SignedUpdateFirmware", "Update firmware (signed)"],
+    ["PublishFirmware", "Publish firmware"],
+    ["UnpublishFirmware", "Unpublish firmware"],
+    ["GetDiagnostics", "Upload diagnostics"],
+    ["GetLog", "Upload log"],
+  ]],
+  ["Certificates", [
+    ["InstallCertificate", "Install certificate"],
+    ["GetInstalledCertificateIds", "List certificates"],
+    ["DeleteCertificate", "Delete certificate"],
+    ["CertificateSigned", "Send signed certificate"],
+  ]],
+  ["Monitoring", [
+    ["SetVariableMonitoring", "Set monitor"],
+    ["ClearVariableMonitoring", "Clear monitor"],
+    ["GetMonitoringReport", "Monitoring report"],
+    ["SetMonitoringBase", "Monitoring base"],
+    ["SetMonitoringLevel", "Monitoring level"],
+  ]],
+  ["Display messages", [
+    ["SetDisplayMessage", "Show message"],
+    ["GetDisplayMessages", "Read messages"],
+    ["ClearDisplayMessage", "Clear message"],
+  ]],
+];
+
+function commandSections() {
+  const grouped = new Set(COMMAND_GROUPS.flatMap(([, items]) => items.map(([name]) => name)));
+  const other = commandNames.filter((name) => !grouped.has(name)).map((name) => [name, name]);
+  return [...COMMAND_GROUPS, ["Other", other]]
+    .map(([title, items]) => [title, items.filter(([name]) => commandNames.includes(name))]);
 }
 
 function renderCommandList() {
   const filter = $("command-filter").value.trim().toLowerCase();
-  const names = commandNames.filter((name) => name.toLowerCase().includes(filter));
-  $("command-list").replaceChildren(...names.map((name) => el("li", {}, el("button", {
-    type: "button",
-    text: name,
-    class: name === currentCommand ? "selected" : "",
-    onclick: () => chooseCommand(name),
-  }))));
+  const sections = commandSections()
+    .map(([title, items]) => [title, items.filter((item) => [title, ...item].some((text) => text.toLowerCase().includes(filter)))])
+    .filter(([, items]) => items.length);
+  $("command-list").replaceChildren(...sections.map(([title, items]) => el("li", { class: "command-group" },
+    el("h3", { text: title }),
+    el("div", { class: "command-buttons" }, ...items.map(([name, label]) => commandButton(name, label))))));
+  if (!sections.length) $("command-list").append(el("li", { class: "empty", text: "No command matches the filter" }));
+  markCurrentCommand();
+}
+
+function commandButton(name, label) {
+  const button = el("button", { type: "button", class: "command-button", onclick: () => chooseCommand(name) },
+    el("span", { class: "command-label", text: label }),
+    label === name ? null : el("span", { class: "command-name", text: name }));
+  button.dataset.command = name;
+  return button;
+}
+
+function markCurrentCommand() {
+  document.querySelectorAll("#command-list .command-button").forEach((button) => {
+    const current = button.dataset.command === currentCommand;
+    button.classList.toggle("selected", current);
+    button.setAttribute("aria-pressed", String(current));
+  });
 }
 
 async function chooseCommand(name) {
   currentCommand = name;
-  renderCommandList();
-  currentSchema = await api(`/api/schema/${encodeURIComponent(selectedVersion)}/${name}`);
+  markCurrentCommand();
+  const schema = await api(`/api/schema/${encodeURIComponent(selectedVersion)}/${name}`);
+  if (name !== currentCommand) return; // another one was chosen meanwhile
+  currentSchema = schema;
   $("command-title").textContent = name;
   $("command-mode").hidden = false;
   $("command-actions").hidden = false;
@@ -574,6 +674,8 @@ async function chooseCommand(name) {
   $("command-result").replaceChildren();
   $("command-json").value = "{}";
   setCommandMode("form", presetFor(name));
+  // On a narrow window the form is below the buttons.
+  if (window.matchMedia("(max-width: 860px)").matches) $("command-title").scrollIntoView({ block: "center" });
 }
 
 function presetFor(name) {
@@ -582,7 +684,184 @@ function presetFor(name) {
   if (name === "RequestStartTransaction") {
     return { idToken: { idToken: tag, type: "Central" }, remoteStartId: Math.floor(Date.now() / 1000) };
   }
+  if (["RemoteStopTransaction", "RequestStopTransaction"].includes(name)) {
+    const active = activeTransaction();
+    return active ? { transactionId: active.id } : {};
+  }
   return {};
+}
+
+// Quick actions: the everyday commands, sent with one click to the chosen connector. Each
+// entry is [label, message for 1.6, message for 2.0.1, options].
+
+const CONFIRM_MS = 4000;
+let quickBusy = false;
+
+const triggerAction = (message) => [
+  (c) => ["TriggerMessage", { requestedMessage: message, connectorId: c.evse }],
+  (c) => ["TriggerMessage", { requestedMessage: message, evse: { id: c.evse, connectorId: c.connector } }],
+];
+const availabilityAction = (status) => [
+  (c) => ["ChangeAvailability", { connectorId: c.evse, type: status }],
+  (c) => ["ChangeAvailability", { operationalStatus: status, evse: { id: c.evse, connectorId: c.connector } }],
+];
+const quickTag = () => (settings ? settings.values.default_id_tag : "TEST-TAG");
+
+const QUICK_ACTIONS = [
+  ["Charging", [
+    ["Start charging",
+      (c) => ["RemoteStartTransaction", { connectorId: c.evse, idTag: quickTag() }],
+      (c) => ["RequestStartTransaction", {
+        evseId: c.evse,
+        remoteStartId: Math.floor(Date.now() / 1000),
+        idToken: { idToken: quickTag(), type: "Central" },
+      }],
+      { startsTransaction: true }],
+    ["Stop charging",
+      () => ["RemoteStopTransaction", { transactionId: activeTransaction().id }],
+      () => ["RequestStopTransaction", { transactionId: activeTransaction().id }],
+      { needsTransaction: true }],
+  ]],
+  ["Connector", [
+    ["Unlock",
+      (c) => ["UnlockConnector", { connectorId: c.evse }],
+      (c) => ["UnlockConnector", { evseId: c.evse, connectorId: c.connector }]],
+    ["Set available", ...availabilityAction("Operative")],
+    ["Set unavailable", ...availabilityAction("Inoperative")],
+  ]],
+  ["Ask the charger for", [
+    ["Status", ...triggerAction("StatusNotification")],
+    ["Meter values", ...triggerAction("MeterValues")],
+    ["Boot details",
+      () => ["TriggerMessage", { requestedMessage: "BootNotification" }],
+      () => ["TriggerMessage", { requestedMessage: "BootNotification" }]],
+  ]],
+  ["Restart charger", [
+    ["Soft reset", () => ["Reset", { type: "Soft" }], () => ["Reset", { type: "OnIdle" }], { confirm: true }],
+    ["Hard reset", () => ["Reset", { type: "Hard" }], () => ["Reset", { type: "Immediate" }], { confirm: true }],
+  ]],
+];
+
+function buildQuickActions() {
+  const card = el("section", { class: "card quick-card", id: "quick-card" },
+    el("div", { class: "form-head" },
+      el("h2", { text: "Quick actions" }),
+      el("div", { class: "toolbar" },
+        el("span", { class: "quick-state", id: "quick-state" }),
+        el("select", { id: "quick-connector", ariaLabel: "Connector for the quick actions", onchange: updateQuickActions }))),
+    el("div", { class: "quick-groups" }, ...QUICK_ACTIONS.map(([title, actions]) => el("div", { class: "quick-group" },
+      el("h3", { text: title }),
+      el("div", { class: "toolbar" }, ...actions.map(quickActionButton))))),
+    el("p", { class: "quick-result", id: "quick-result", role: "status" }));
+  $("tab-commands").prepend(card);
+}
+
+function quickActionButton([label, build16, build201, options = {}]) {
+  const button = el("button", {
+    class: "btn btn-secondary", type: "button", text: label,
+  });
+  if (options.needsTransaction) button.dataset.needsTransaction = "1";
+  if (options.startsTransaction) button.dataset.startsTransaction = "1";
+  let timer = null;
+  const disarm = () => {
+    clearTimeout(timer);
+    timer = null;
+    button.textContent = label;
+    button.classList.remove("btn-confirm");
+  };
+  button.addEventListener("click", () => {
+    if (options.confirm && timer === null) { // a reset ends a charging session: ask for a second click
+      button.style.minWidth = `${button.offsetWidth}px`; // the second click must hit the same place
+      button.textContent = "Confirm?";
+      button.classList.add("btn-confirm");
+      timer = setTimeout(disarm, CONFIRM_MS);
+      return;
+    }
+    disarm();
+    const build = stationNow.version === "1.6" ? build16 : build201;
+    sendQuick(label, ...build(quickConnector()));
+  });
+  if (options.confirm) button.addEventListener("blur", disarm);
+  return button;
+}
+
+// The connector chosen for the quick actions. On 1.6 "evse" is the connector number.
+function quickConnector() {
+  const [evse, connector] = ($("quick-connector").value || "1:1").split(":").map(Number);
+  return { evse, connector };
+}
+
+function activeTransaction() {
+  if (!stationNow) return undefined;
+  return stationNow.transactions.find((t) => t.active && t.evse === quickConnector().evse);
+}
+
+function quickChoices(station) {
+  const v16 = station.version === "1.6";
+  const choices = new Map();
+  const add = (evse, connector) => {
+    if (evse > 0) choices.set(`${evse}:${connector ?? 1}`, connectorTitle({ evse, connector: connector ?? 1 }, station.version));
+  };
+  for (const c of Object.values(station.connectors)) add(c.evse, c.connector);
+  // A charger that hasn't sent a status yet: what its configuration says, or at least number 1.
+  const count = v16 ? Number((station.config.NumberOfConnectors || {}).value) || 0 : 0;
+  for (let n = 1; n <= Math.min(count, 20); n += 1) add(n, null);
+  if (!choices.size) add(1, 1);
+  return [...choices].sort(([a], [b]) => a.localeCompare(b, undefined, { numeric: true }));
+}
+
+function updateQuickActions() {
+  const station = stationNow;
+  if (!station) return;
+  const select = $("quick-connector");
+  const choices = quickChoices(station);
+  if ([...select.options].map((o) => o.value).join() !== choices.map(([value]) => value).join()) {
+    const previous = select.value;
+    select.replaceChildren(...choices.map(([value, text]) => new Option(text, value)));
+    if (choices.some(([value]) => value === previous)) select.value = previous;
+  }
+  const { evse, connector } = quickConnector();
+  const now = Object.values(station.connectors)
+    .find((c) => c.evse === evse && (station.version === "1.6" || (c.connector ?? 1) === connector));
+  const active = activeTransaction();
+  $("quick-state").textContent = station.connected
+    ? `${(now && now.status) || "Status not reported yet"}, ${active ? `transaction ${active.id}` : "no transaction"}`
+    : "Charger disconnected";
+  document.querySelectorAll("#quick-card button").forEach((button) => {
+    const missing = Boolean(button.dataset.needsTransaction) && !active;
+    button.disabled = quickBusy || !station.connected || missing;
+    // The likely next step stands out: start, or stop while a transaction runs.
+    const next = Boolean(active ? button.dataset.needsTransaction : button.dataset.startsTransaction);
+    button.classList.toggle("btn-primary", next);
+    button.classList.toggle("btn-secondary", !next);
+    button.title = missing && station.connected
+      ? "No running transaction is known on this connector. To stop one by its ID, use Stop charging in the list below." : "";
+  });
+}
+
+function showQuickResult(tone, text) {
+  $("quick-result").className = `quick-result ${tone}`;
+  $("quick-result").textContent = text;
+}
+
+async function sendQuick(label, action, payload) {
+  const id = selectedId;
+  quickBusy = true;
+  updateQuickActions();
+  showQuickResult("", `${label}: waiting for the charger`);
+  let tone = "bad";
+  let text = "could not reach the CSMS";
+  try {
+    const result = await api(stationPath("/commands"), { action, payload });
+    tone = resultTone(result);
+    text = describeResult(result);
+    if (result.problem) text += `. ${result.problem}`;
+  } catch (error) {
+    // The text above already says so.
+  }
+  quickBusy = false;
+  updateQuickActions();
+  if (id === selectedId) showQuickResult(tone, `${label} (${action}): ${text}`);
 }
 
 function setCommandMode(mode, value) {
@@ -780,12 +1059,18 @@ async function sendCommand() {
   button.textContent = "Send";
 }
 
+function resultTone(result) {
+  if (result.outcome !== "result") return "bad";
+  const status = answerStatus(result.payload);
+  const good = !status || ["Accepted", "Unlocked", "Scheduled"].includes(status);
+  return result.problem || !good ? "warn" : "ok";
+}
+
 function renderCommandResult(result) {
   if (result.outcome === "result") {
     const status = answerStatus(result.payload);
-    const good = !status || ["Accepted", "Unlocked", "Scheduled"].includes(status);
     const title = `${status || "Answered"} in ${result.latency_ms} ms`;
-    showResult(result.problem || !good ? "warn" : "ok", title, JSON.stringify(result.payload, null, 2), result.problem);
+    showResult(resultTone(result), title, JSON.stringify(result.payload, null, 2), result.problem);
   } else if (result.outcome === "call_error") {
     showResult("bad", `Charger answered with an error: ${result.error}`, JSON.stringify(result.details || {}, null, 2));
   } else if (result.outcome === "timeout") {
@@ -989,6 +1274,7 @@ async function saveSettings() {
 
 // Wiring
 
+buildQuickActions();
 document.querySelectorAll(".tab").forEach((tab) => {
   tab.addEventListener("click", () => {
     activeTab = tab.dataset.tab;

@@ -4,6 +4,7 @@ mistake in the library can't hide itself by appearing on both ends."""
 import asyncio
 import base64
 import json
+import re
 
 import pytest
 import websockets
@@ -771,6 +772,13 @@ class TestWeb:
     def test_screen_loads(self, rig):
         assert rig.web.get("/").status_code == 200
         assert rig.web.get("/static/app.js").status_code == 200
+
+    def test_every_command_has_a_place_on_the_commands_tab(self, rig):
+        script = rig.web.get("/static/app.js").get_data(as_text=True)
+        groups = script.split("const COMMAND_GROUPS = [", 1)[1].split("\n];", 1)[0]
+        placed = re.findall(r'^ {4}\["(\w+)", "', groups, re.MULTILINE)
+        assert len(placed) == len(set(placed))
+        assert set(placed) == {a for actions in COMMANDS.values() for a in actions}
 
     def test_a_foreign_host_is_refused(self, rig):
         response = rig.web.get("/api/overview", headers={"Host": "evil.example"})

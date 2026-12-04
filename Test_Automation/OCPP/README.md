@@ -60,7 +60,7 @@ The log shows the request path, the subprotocols offered, Host and User-Agent, a
 | Tab | Use |
 |---|---|
 | Overview | Boot details, connector status and errors, live meter values, Remote start, Remote stop, Unlock, transactions and energy |
-| Commands | Every command the CSMS can send, from a form built from the schema or as JSON. A checkbox skips the schema check, to send a wrong message on purpose |
+| Commands | **Quick actions** send the everyday commands to the chosen connector with one click (a reset asks for a second click). Below them, every command the CSMS can send, as buttons grouped by purpose. Each opens a form built from the schema, which can also be edited as JSON. A checkbox skips the schema check, to send a wrong message on purpose |
 | Configuration | Read everything and change values: `GetConfiguration` and `ChangeConfiguration` on 1.6, `GetBaseReport` and `SetVariables` on 2.0.1 |
 | Messages | Every frame with its timing, a filter, and **Problems only** |
 
