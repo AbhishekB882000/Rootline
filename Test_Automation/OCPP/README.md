@@ -17,9 +17,10 @@ Double-click `OCPP_CSMS.bat`, or use **Launch** in the portal. The first run cre
 
 **Connect a charger:**
 
-1. Put the charger and this PC on the same network. If the PC is on more than one (Wi-Fi and its own hotspot, say), pick the charger's network next to the URL at the top.
-2. Set the charger's central system URL to the address at the top of the screen, ending in the charger's ID: `ws://<this PC>:9091/CP001`. A longer path such as `/ocpp/CP001` also works, because the last part is taken as the ID.
-3. Allow Python through the PC's firewall when asked. That may be Windows Firewall or company security software such as Symantec. If the Network log shows no connection at all while the charger retries, this is the first thing to check.
+1. Put the charger and this PC on the same network. On **Connect a charger**, type the charger's ID. If the PC is on more than one network (Wi-Fi and its own hotspot, say), pick the charger's. Both are remembered.
+2. Click **Copy** and enter the address on the charger, then restart it: `ws://<this PC>:9091/CP001`. The server, port and path are also shown separately. A longer path such as `/ocpp/CP001` also works, because the last part is taken as the ID.
+3. The charger's page opens by itself when it connects. If an attempt fails or is refused, the reason shows on the same page.
+4. Allow Python through the PC's firewall when asked. That may be Windows Firewall or company security software such as Symantec. If the Network log shows no connection at all while the charger retries, this is the first thing to check.
 
 **Like the older in-house CSMS**, so a charger set up for it connects here unchanged:
 
@@ -28,11 +29,11 @@ Double-click `OCPP_CSMS.bat`, or use **Launch** in the portal. The first run cre
 - **No ID in the URL** (`ws://<this PC>:9091`): the charger is named after its address, such as `CP-192.168.137.152`, and flagged so the ID gets added. Over the public address an ID is still required.
 - **Unanswered pings don't drop the charger.** The CSMS pings every 30 s to keep the link alive, but some firmware ignores pings, so a charger is never disconnected for not answering.
 
-**Charger on a SIM?** A charger on a mobile network reaches the internet, not this PC's private address (`192.168.x.x`), so its connections time out (`ERROR_TIMEOUT` in the charger log). Click **Open public address** at the top of the screen:
+**Charger on a SIM?** A charger on a mobile network reaches the internet, not this PC's private address (`192.168.x.x`), so its connections time out (`ERROR_TIMEOUT` in the charger log). On **Connect a charger**, choose **Charger on a SIM**:
 
-1. Enter the charge point IDs allowed to connect this way, such as `CP001`, and click **Open**.
-2. The top bar shows `ws://bore.pub:<port>/<ChargePointId>`. On the charger, enter host `bore.pub` and that port, with `ws://`, not `wss://`, and the charger's ID as the path.
-3. Click **Stop public address** when you're done.
+1. Type the charger's ID, such as `CP001`, and click **Open public address**. Only that ID can connect this way. To add another, type its ID and click **Also allow**.
+2. Copy the `ws://bore.pub:<port>/CP001` address to the charger. Use `ws://`, not `wss://`.
+3. Click **Close public address** when you're done. The top bar shows while it's open.
 
 How it works: the CSMS connects out to the free public relay [bore.pub](https://github.com/ekzhang/bore), which forwards connections on that port back to it (`csms/tunnel.py`). Nothing is installed, there's no account, and no firewall change is needed. The relay passes the bytes on without reading them, and only the charger port is forwarded, never the screen. Limits:
 
@@ -41,10 +42,10 @@ How it works: the CSMS connects out to the free public relay [bore.pub](https://
 - **The charger's own IP isn't visible.** Chargers connected this way show as "the public address (bore.pub)".
 - **The port is kept.** The CSMS asks the relay for the same port again after a restart or a network drop, so the charger setting stays valid. If that port has been taken, a new one is given, and a warning at the top says to update the charger.
 - **It reopens on the next start** if it was on when the CSMS closed. Start with `--public` to open it straight away.
-- **bore.pub is a free service with no guarantee.** If it's down, the top bar shows **Reconnecting** with the reason. The CSMS keeps trying.
-- **A SIM locked to the manufacturer's servers** (a private APN) can't reach bore.pub either. If the charger still times out while the top bar shows **Open**, use Wi-Fi or Ethernet instead.
+- **bore.pub is a free service with no guarantee.** If it's down, the top bar shows **Public address reconnecting**, with the reason below it. The CSMS keeps trying.
+- **A SIM locked to the manufacturer's servers** (a private APN) can't reach bore.pub either. If the charger still times out while the top bar shows **Public address open**, use Wi-Fi or Ethernet instead.
 
-**Charger not connecting?** Click **Network log** at the top left. It shows what happens before any OCPP message, newest first, and also writes it to `logs\network <date>.log`:
+**Charger not connecting?** Click **Network log** on the left. It shows what happens before any OCPP message, newest first, and also writes it to `logs\network <date>.log`:
 
 - **Relay:** connecting to bore.pub, the port it gave, drops and retries. Once a minute with no connections it says so.
 - **Public:** each connection to the public address, numbered (`#1`, `#2`, ...), as it arrives. Then what the charger sent, the CSMS's answer, and how long it lasted and who closed it. A charger set to `wss://` shows up here as a TLS handshake.
@@ -53,20 +54,51 @@ How it works: the CSMS connects out to the free public relay [bore.pub](https://
 
 The log shows the request path, the subprotocols offered, Host and User-Agent, and whether an `Authorization` header was sent. It never shows the header's value or any message content.
 
-**Test public address** (shown while it's open) connects to the public address from this PC, out through bore.pub and back. If it passes but no `#` line appears while the charger is retrying, the charger's traffic isn't reaching bore.pub. Check its mobile data and APN, and the host, port and `ws://` set on it.
+**Test public address** (on **Connect a charger**, while it's open) connects to the public address from this PC, out through bore.pub and back. If it passes but no `#` line appears while the charger is retrying, the charger's traffic isn't reaching bore.pub. Check its mobile data and APN, and the host, port and `ws://` set on it.
 
 **What it does:**
 
 | Tab | Use |
 |---|---|
-| Overview | Boot details, connector status and errors, live meter values, Remote start, Remote stop, Unlock, transactions and energy |
-| Commands | **Quick actions** send the everyday commands to the chosen connector with one click (a reset asks for a second click). Below them, every command the CSMS can send, as buttons grouped by purpose. Each opens a form built from the schema, which can also be edited as JSON. A checkbox skips the schema check, to send a wrong message on purpose |
-| Configuration | Read everything and change values: `GetConfiguration` and `ChangeConfiguration` on 1.6, `GetBaseReport` and `SetVariables` on 2.0.1 |
+| Overview | Everyday control on one page: one button to start or stop charging, the tag, a current limit, live readings, unlock, availability, requests and resets (a reset asks for a second click). Then sessions and charger details. If the charger hasn't sent its details, **Get charger details** asks for them, its status and its configuration |
+| All commands | Every command the CSMS can send, grouped by purpose. Each opens a form built from the schema with the known values filled in and the optional fields folded away. It can also be edited as JSON. A checkbox skips the schema check, to send a wrong message on purpose |
+| Configuration | Read from the charger when you first open it, with the most used settings first. Change a value and press Enter: `GetConfiguration` and `ChangeConfiguration` on 1.6, `GetBaseReport` and `SetVariables` on 2.0.1 |
 | Messages | Every frame with its timing, a filter, and **Problems only** |
+
+**Current limit** sends `SetChargingProfile` with a `TxDefaultProfile` (profile ID 1001, stack level 0), and **Clear** removes that profile only. The charger must support smart charging.
+
+### OCA tests
+
+A pre-check for OCPP 1.6 certification. Click **OCA tests** on the left, or on a charger's page. It runs the charge point test cases of the Open Charge Alliance (OCA) against the connected charger, and says what is wrong and why. It's an in-house tool, not the OCPP Compliance Testing Tool (OCTT), so a pass here isn't a certification result.
+
+1. **About this charger:** what the charger says about itself is already ticked. Check the rest once and click **This is right**. This decides which tests apply, as the PICS does in the test plan.
+2. **Cards and test values:** tap a card on the charger, then click **Use last card**. Two cards are needed for the card tests. The other values already follow the test plan.
+3. **Run automatic tests** needs nobody. **Run all with your help** asks for one thing at a time: plug in, unplug, tap a card, switch the power. It goes on by itself when the charger reacts. Click **I can't do this** to skip a test.
+4. Click a test to see its steps. **Open report** gives one page with every result, step and message, to save or print.
+
+| Result | Meaning |
+|---|---|
+| Passed | Every check of the case was right |
+| Failed | The charger did something the case doesn't allow, or didn't do something it must. The first reason is shown |
+| No result | The test couldn't be judged: it was stopped, or the tester couldn't do a step |
+
+**What it covers:** 100 of the 107 charge point cases. The other 7 (TC_074, 077, 078, 083, 084, 086 and 087) need a secure connection (`wss://`), which this CSMS doesn't have. They are listed, but can't be run.
+
+**Good to know:**
+
+- **It changes settings, and puts them back.** After each case it ends the session, cancels its reservations, clears all charging profiles it caused, empties the local list if it sent one, and restores the configuration values it changed. If something can't be put back, the steps say so. A local list that was on the charger before is lost.
+- **Offline tests** need no unplugged cable: the CSMS cuts the connection and refuses the charger (HTTP 503) until the test goes on.
+- **The car may stay plugged in** between tests that allow it. The OCTT would start each test from an idle charger.
+- **Some tests run only if you tick them:** the ones that install firmware or a certificate, or need a fault. The certificates are test roots whose private keys don't exist, and they are removed afterwards. On a charger that holds only one root certificate, they may replace the real one.
+- **File tests** need a server you run (FTP or HTTP), because this CSMS doesn't host files.
+- **The Basic auth password** is kept in memory only, and masked in the results. The normal message log in `logs\` isn't masked.
+- **While a test runs** the CSMS answers that charger as the test needs, not as Settings say, and other commands to it are refused.
+
+Results and settings are kept in `csms_data\`. The cases are in `csms/oca/cases.py`. They were written from *Test case document OCTT for OCPP 1.6* (2026-02) and *OCPP 1.6 Test Procedure & Test Plans* V2.4.1. `tests/csms/test_oca.py` runs all 100 against a simulated charger that follows the documents, and plants single faults that the tests must find.
 
 **Settings** choose how the CSMS answers, so you can test the charger's reaction: the boot answer (Accepted, Pending or Rejected), heartbeat interval, the status of each tag and of unlisted tags, and the DataTransfer answer.
 
-**What counts as a problem:** a message that breaks the schema or isn't valid OCPP-J, a binary frame, a message ID over 36 characters, a charger ID over 48 characters, an answer to nothing, a command with no answer in time, an answer that breaks the schema, and a stop or update for an unknown transaction. Connections it refuses, and why, are listed on the left. A `CALLERROR` the charger sends in answer to a command is shown, but isn't counted, because refusing can be correct behaviour. No flagged problems doesn't mean a charger conforms: only the checks above are made, and there's no check of message order, timing or firmware behaviour.
+**What counts as a problem:** a message that breaks the schema or isn't valid OCPP-J, a binary frame, a message ID over 36 characters, a charger ID over 48 characters, an answer to nothing, a command with no answer in time, an answer that breaks the schema, and a stop or update for an unknown transaction. Connections it refuses, and why, are listed on **Connect a charger**. A `CALLERROR` the charger sends in answer to a command is shown, but isn't counted, because refusing can be correct behaviour. No flagged problems doesn't mean a charger conforms: only the checks above are made, and there's no check of message order, timing or firmware behaviour.
 
 **Evidence:** every frame goes to `logs\<charger>_<date>.log`, in UTC. Clear screen doesn't touch it. Errors in the CSMS itself go to `logs\csms.log`.
 

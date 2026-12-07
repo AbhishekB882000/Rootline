@@ -141,6 +141,11 @@ class Store:
         self._sequence = 0
         self._net: deque = deque(maxlen=MAX_NET_EVENTS)
         self._net_sequence = 0
+        self.data_dir = Path(data_dir)
+        # Set by the OCA tests (csms/oca): told of every message, and asked how to
+        # answer a charge point while a test runs.
+        self.on_frame = None
+        self.overrides_for = None
 
     # Settings
 
@@ -217,6 +222,7 @@ class Store:
                 "close_reason": None,
                 "last_seen": None,
                 "last_heartbeat": None,
+                "last_tag": None,
                 "boot": None,
                 "boot_status": None,
                 "connectors": {},
@@ -291,6 +297,15 @@ class Store:
             station["message_count"] += frame["dir"] in ("rx", "tx")
             station["problem_count"] += bool(frame.get("problem"))
         self._write_log(station_id, entry)
+        if self.on_frame is not None:
+            try:
+                self.on_frame(station_id, entry)
+            except Exception:  # a test must never break a connection
+                LOGGER.exception("The OCA test could not read a message")
+
+    def overrides(self, station_id: str):
+        """How a running test wants this charge point answered, or None."""
+        return self.overrides_for(station_id) if self.overrides_for else None
 
     def add_note(self, station_id: str, text: str, problem: bool = False) -> None:
         self.add_frame(
@@ -380,6 +395,11 @@ class Store:
     def heartbeat(self, station_id) -> None:
         with self._lock:
             self._station(station_id)["last_heartbeat"] = utc_now()
+
+    def tag_seen(self, station_id, id_tag: str) -> None:
+        """The last card presented, so its ID doesn't have to be typed."""
+        with self._lock:
+            self._station(station_id)["last_tag"] = id_tag
 
     def connector_status(self, station_id, evse, connector, status: dict) -> None:
         with self._lock:

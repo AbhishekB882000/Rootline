@@ -4,28 +4,31 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>OCPP Test CSMS</title>
-  <link rel="icon" href="data:,">
+  <link rel="icon" href="{{ url_for('static', filename='spin-logo.png') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
 </head>
 <body>
+  <svg hidden aria-hidden="true">
+    <symbol id="i-plug" viewBox="0 0 24 24"><path d="M9 2v6M15 2v6M6 8h12v4a6 6 0 0 1-12 0zM12 18v4"/></symbol>
+    <symbol id="i-network" viewBox="0 0 24 24"><path d="M3 12h4l3-8 4 16 3-8h4"/></symbol>
+    <symbol id="i-settings" viewBox="0 0 24 24"><path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="3"/><circle cx="8" cy="17" r="3"/></symbol>
+    <symbol id="i-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="M4 12.5 9.5 18 20 6.5"/></symbol>
+    <symbol id="i-bolt" viewBox="0 0 24 24"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></symbol>
+    <symbol id="i-stop" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="2"/></symbol>
+    <symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18"/></symbol>
+    <symbol id="i-clipboard" viewBox="0 0 24 24"><rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 4V3h6v1M9 13l2 2 4-5"/></symbol>
+  </svg>
+
   <header class="topbar">
-    <div class="brand"><span class="brand-mark"></span>OCPP Test CSMS</div>
-    <div class="connect-info">
-      <span class="overline">Charger URL</span>
-      <select id="charger-host" aria-label="Network the charger is on" title="This PC is on more than one network. Pick the one the charger is on" hidden></select>
-      <code id="charger-url"></code>
-      <button class="btn btn-secondary btn-small" id="copy-url" type="button">Copy</button>
-    </div>
-    <div class="connect-info" id="public-info" hidden>
-      <span class="overline" title="For a charger on a SIM, or any charger that can't reach this PC">Over SIM / internet</span>
-      <code id="public-url" hidden></code>
-      <button class="btn btn-secondary btn-small" id="copy-public" type="button" hidden>Copy</button>
-      <span class="badge" id="public-state" hidden></span>
-      <button class="btn btn-secondary btn-small" id="public-toggle" type="button">Open public address</button>
+    <div class="brand">
+      <img src="{{ url_for('static', filename='exicom-logo-white.png') }}" alt="Exicom" width="90" height="20">
+      <span class="brand-name">OCPP Test CSMS</span>
     </div>
     <div class="toolbar">
+      <button class="top-btn" id="public-pill" type="button" hidden><svg class="icon"><use href="#i-globe"/></svg><span id="public-pill-text"></span></button>
       <span class="badge" id="link-status">Connecting to CSMS</span>
-      <button class="btn btn-secondary" id="open-settings" type="button">Settings</button>
+      <button class="top-btn" id="open-settings" type="button"><svg class="icon"><use href="#i-settings"/></svg>Settings</button>
     </div>
   </header>
 
@@ -34,32 +37,66 @@
 
   <div class="layout">
     <aside class="sidebar">
-      <button class="station net-link" id="open-network" type="button">
-        <span class="station-name"><span>Network log</span><span class="count" id="net-unseen" title="New problems since you last looked" hidden></span></span>
-        <span class="station-sub">Relay, connections and handshakes: why a charger doesn't connect</span>
-      </button>
-      <h2 class="overline">Charge points</h2>
+      <h2 class="side-title">Chargers</h2>
       <ul class="station-list" id="station-list"></ul>
-      <p class="empty" id="no-stations">None yet</p>
-      <div id="refused-box" hidden>
-        <h2 class="overline refused-title">Refused connections</h2>
-        <ul class="refused-list" id="refused-list"></ul>
-      </div>
+      <p class="side-empty" id="no-stations">None connected yet</p>
+      <button class="side-link" id="open-connect" type="button"><svg class="icon"><use href="#i-plug"/></svg>Connect a charger</button>
+      <button class="side-link" id="open-oca" type="button"><svg class="icon"><use href="#i-clipboard"/></svg>OCA tests<span class="badge info" id="oca-badge" hidden></span></button>
+      <button class="side-link" id="open-network" type="button"><svg class="icon"><use href="#i-network"/></svg>Network log<span class="count" id="net-unseen" title="New problems since you last looked" hidden></span></button>
     </aside>
 
     <main class="main">
-      <section class="welcome" id="welcome">
+      <section id="connect" class="connect" hidden>
         <h1>Connect a charger</h1>
-        <ol>
-          <li>Put the charger and this PC on the same network. If this PC is on more than one, pick the charger's network next to the URL at the top. A charger on this PC's hotspot uses the hotspot address.</li>
-          <li>On the charger, set the central system URL to the address above, ending in the charger's own ID. For example, <code id="example-url"></code>.</li>
-          <li>Restart the charger or its OCPP connection. It appears on the left when it connects.</li>
-        </ol>
-        <p class="meta">If nothing appears, check <strong>Refused connections</strong> on the left, then the <strong>Network log</strong>: if it shows no connection at all, the charger's traffic isn't reaching this PC. Allow this port in the PC's firewall, which may be Windows Firewall or company security software such as Symantec. Only <code>ws://</code> is supported, not <code>wss://</code>. The port is open to your whole network, and any device that reaches it can connect, so use this on a test network only.</p>
-        <h2 class="welcome-sub">Charger on a SIM?</h2>
-        <p class="meta">A charger on a mobile network can't reach this PC's address. Click <strong>Open public address</strong> at the top: this PC then gets an address on the internet through the free relay <code>bore.pub</code>, and the charger uses that instead. No firewall change is needed. Only the charger port is passed on, never this screen.</p>
+        <p class="meta">Enter this address in the charger's OCPP settings, then restart the charger.</p>
+        <section class="card">
+          <div class="segmented" id="connect-mode" role="group" aria-label="How the charger reaches this PC">
+            <button class="active" data-mode="lan" type="button">Same Wi-Fi, LAN or hotspot</button>
+            <button data-mode="sim" type="button">Charger on a SIM</button>
+          </div>
+          <div class="connect-fields">
+            <label class="stack">Charger ID <input id="charger-id" maxlength="48" placeholder="CP001" autocomplete="off" spellcheck="false"></label>
+            <label class="stack" id="host-field" hidden>Network the charger is on <select id="charger-host"></select></label>
+          </div>
+          <div id="sim-setup" hidden>
+            <p class="meta">A charger on a SIM can't reach this PC directly. A public address sends its traffic here through the free relay <code>bore.pub</code>. It isn't encrypted, and anyone who finds the address can reach the charger port, so close it when you're done. This screen is never exposed.</p>
+            <label class="check"><input type="checkbox" id="public-any"> Accept any charger ID (not recommended)</label>
+            <p class="error" id="public-error" role="alert" hidden></p>
+            <div class="toolbar form-actions"><button class="btn btn-primary" id="public-start" type="button">Open public address</button></div>
+          </div>
+          <div id="address">
+            <div class="address-row">
+              <code id="charger-url"></code>
+              <button class="btn btn-primary" id="copy-url" type="button"><svg class="icon"><use href="#i-copy"/></svg><span>Copy</span></button>
+            </div>
+            <p class="meta" id="address-note"></p>
+            <dl class="address-parts" id="address-parts"></dl>
+          </div>
+          <div class="sim-open" id="sim-open" hidden>
+            <p class="meta" id="sim-allowed"></p>
+            <div class="toolbar">
+              <button class="btn btn-secondary btn-small" id="public-allow" type="button" hidden></button>
+              <button class="btn btn-secondary btn-small" id="net-test" type="button" title="Connect to the public address from this PC, through bore.pub and back">Test public address</button>
+              <button class="btn btn-secondary btn-small" id="public-stop" type="button">Close public address</button>
+            </div>
+          </div>
+          <p class="waiting" id="waiting" role="status"><span class="waiting-dot"></span><span id="waiting-text"></span></p>
+        </section>
+        <section class="card" id="refused-box" hidden>
+          <h2>Refused connections</h2>
+          <ul class="refused-list" id="refused-list"></ul>
+        </section>
+        <details class="help">
+          <summary>Charger not connecting?</summary>
+          <ul>
+            <li>Use <code>ws://</code>, not <code>wss://</code>. If the charger has separate fields, use the server, port and path above.</li>
+            <li>The charger and this PC must be on the same network, unless it's on a SIM.</li>
+            <li>Allow Python on this port in Windows Firewall, or in the company security software (such as Symantec).</li>
+            <li>Open the <strong>Network log</strong>. If no connection appears while the charger retries, its traffic isn't reaching this PC.</li>
+          </ul>
+          <p class="meta">The port is open to your whole network and any device can connect as a charger, so use a test network only.</p>
+        </details>
       </section>
-
       <section id="network" hidden>
         <div class="detail-head">
           <div>
@@ -67,7 +104,6 @@
             <p class="meta">What happens before any OCPP message: the public address relay, each connection that arrives, the request a charger sends and how the CSMS answers. Newest first. Also saved to <code>logs\network &lt;date&gt;.log</code>.</p>
           </div>
           <div class="toolbar">
-            <button class="btn btn-primary btn-small" id="net-test" type="button" title="Connect to the public address from this PC, through bore.pub and back" hidden>Test public address</button>
             <button class="btn btn-secondary btn-small" id="net-open-logs" type="button">Open log folder</button>
             <button class="btn btn-secondary btn-small" id="net-clear" type="button">Clear screen</button>
           </div>
@@ -79,7 +115,7 @@
               <label class="check"><input type="checkbox" id="net-problems-only"> Problems only</label>
             </div>
           </div>
-          <p class="meta"><strong>Reading it:</strong> with the public address open, every connection to it shows as <em>#1 A connection arrived</em>, then the request the charger sent and the CSMS's answer. If the charger is retrying but no connection arrives, its traffic isn't reaching bore.pub: check its network (SIM data, APN), and the host, port and <code>ws://</code> entered on it. <strong>Test public address</strong> checks the path from the internet to this CSMS without the charger.</p>
+          <p class="meta"><strong>Reading it:</strong> with the public address open, every connection to it shows as <em>#1 A connection arrived</em>, then the request the charger sent and the CSMS's answer. If the charger is retrying but no connection arrives, its traffic isn't reaching bore.pub: check its network (SIM data, APN), and the host, port and <code>ws://</code> entered on it. <strong>Test public address</strong>, on the Connect a charger page, checks the path from the internet to this CSMS without the charger.</p>
           <div class="table-wrap messages-wrap" id="net-wrap">
             <table class="messages">
               <thead><tr><th>Time</th><th>Where</th><th>What happened</th></tr></thead>
@@ -90,6 +126,92 @@
         </section>
       </section>
 
+      <section id="oca" hidden>
+        <div class="detail-head">
+          <div>
+            <h1>OCA tests</h1>
+            <p class="meta">A pre-check for OCPP 1.6 certification, based on the Open Charge Alliance's test cases. It finds problems before the test laboratory does, but a pass here isn't a certification result.</p>
+          </div>
+          <div class="toolbar">
+            <select id="oca-station" aria-label="Charger to test" hidden></select>
+            <a class="btn btn-secondary btn-small" id="oca-report" target="_blank" rel="noopener" hidden>Open report</a>
+            <button class="btn btn-secondary btn-small" id="oca-clear" type="button" hidden>Clear results</button>
+          </div>
+        </div>
+
+        <section class="card" id="oca-none" hidden>
+          <p class="empty">Connect an OCPP 1.6 charger to test it.</p>
+        </section>
+
+        <div class="tab-panel" id="oca-body" hidden>
+          <section class="card oca-run" id="oca-run" hidden>
+            <div class="form-head">
+              <h2 id="oca-current"></h2>
+              <div class="toolbar"><span class="meta" id="oca-count"></span><button class="btn btn-secondary btn-small" id="oca-stop" type="button">Stop</button></div>
+            </div>
+            <progress id="oca-progress" aria-label="Tests done"></progress>
+            <div class="oca-prompt" id="oca-prompt" role="alert" hidden>
+              <p id="oca-prompt-text"></p>
+              <div class="toolbar">
+                <button class="btn btn-primary" id="oca-done" type="button"></button>
+                <button class="btn btn-secondary" id="oca-skip" type="button">I can't do this</button>
+              </div>
+            </div>
+            <ul class="oca-steps" id="oca-steps"></ul>
+          </section>
+
+          <details class="card" id="oca-about">
+            <summary><span>About this charger</span> <span class="meta" id="oca-about-note"></span></summary>
+            <p class="meta">This decides which tests apply. What the charger says about itself is already ticked.</p>
+            <div class="oca-features" id="oca-features"></div>
+            <div class="toolbar form-actions"><button class="btn btn-primary" id="oca-about-ok" type="button">This is right</button></div>
+          </details>
+
+          <details class="card" id="oca-values">
+            <summary><span>Cards and test values</span> <span class="meta" id="oca-values-note"></span></summary>
+            <div class="oca-fields" id="oca-main-fields"></div>
+            <details class="optional">
+              <summary>Times, files and other values</summary>
+              <p class="meta">The defaults follow the test plan. Times are in seconds.</p>
+              <div class="oca-fields" id="oca-more-fields"></div>
+            </details>
+            <p class="error" id="oca-values-error" role="alert" hidden></p>
+          </details>
+
+          <section class="card">
+            <div class="form-head">
+              <h2>Tests</h2>
+              <div class="toolbar">
+                <button class="btn btn-primary" id="oca-run-auto" type="button"></button>
+                <button class="btn btn-secondary" id="oca-run-all" type="button" title="Leaves out tests that install files or need a fault. Tick those yourself"></button>
+                <button class="btn btn-secondary" id="oca-run-picked" type="button"></button>
+              </div>
+            </div>
+            <p class="meta" id="oca-summary"></p>
+            <div class="toolbar oca-filter">
+              <div class="segmented" id="oca-filter" role="group" aria-label="Show">
+                <button class="active" data-show="all" type="button">All</button>
+                <button data-show="todo" type="button">Not passed yet</button>
+                <button data-show="failed" type="button">Failed</button>
+              </div>
+              <button class="btn btn-secondary btn-small" id="oca-pick-shown" type="button">Tick all shown</button>
+              <button class="btn btn-secondary btn-small" id="oca-pick-none" type="button">Untick all</button>
+            </div>
+            <div class="table-wrap">
+              <table class="oca-table">
+                <thead><tr><th><span class="sr-only">Pick</span></th><th>Test</th><th>You need</th><th title="For certification: M mandatory, C when the charger has the function, O optional">Certification</th><th>Result</th></tr></thead>
+                <tbody id="oca-rows"></tbody>
+              </table>
+            </div>
+            <p class="empty" id="oca-no-rows" hidden>Nothing to show here</p>
+            <details class="optional" id="oca-left-out">
+              <summary id="oca-left-out-title"></summary>
+              <div class="table-wrap"><table><tbody id="oca-left-out-rows"></tbody></table></div>
+            </details>
+          </section>
+        </div>
+      </section>
+
       <section id="detail" hidden>
         <div class="detail-head">
           <div>
@@ -98,43 +220,79 @@
           </div>
           <div class="toolbar">
             <span class="badge" id="detail-state"></span>
+            <button class="btn btn-secondary btn-small" id="station-oca" type="button" hidden>OCA tests</button>
             <button class="btn btn-secondary btn-small" id="forget" type="button" hidden>Remove</button>
           </div>
         </div>
 
         <nav class="tabs" role="tablist">
-          <button class="tab active" data-tab="overview" role="tab" type="button">Overview</button>
-          <button class="tab" data-tab="commands" role="tab" type="button">Commands</button>
-          <button class="tab" data-tab="config" role="tab" type="button">Configuration</button>
-          <button class="tab" data-tab="messages" role="tab" type="button">Messages <span class="count" id="problem-count" hidden></span></button>
+          <button class="tab active" data-tab="overview" role="tab" aria-selected="true" type="button">Overview</button>
+          <button class="tab" data-tab="commands" role="tab" aria-selected="false" type="button">All commands</button>
+          <button class="tab" data-tab="config" role="tab" aria-selected="false" type="button">Configuration</button>
+          <button class="tab" data-tab="messages" role="tab" aria-selected="false" type="button">Messages <span class="count" id="problem-count" hidden></span></button>
         </nav>
 
         <div class="tab-panel" id="tab-overview">
-          <section class="card">
-            <h2>Charge point</h2>
-            <dl class="facts" id="facts"></dl>
+          <section class="callout" id="no-details" hidden>
+            <div><strong>The charger hasn't said what it is yet.</strong> It normally does this when it restarts. You can ask for its details and status now.</div>
+            <button class="btn btn-primary" id="get-details" type="button">Get charger details</button>
           </section>
-          <section class="card">
-            <h2>Connectors</h2>
-            <div class="connector-grid" id="connectors"></div>
-            <p class="empty" id="no-connectors">No StatusNotification or MeterValues received yet</p>
+
+          <section class="card" id="control">
+            <div class="control-head">
+              <div class="control-title">
+                <h2 id="live-title"></h2>
+                <select id="quick-connector" aria-label="Connector" hidden></select>
+                <span class="badge" id="live-status"></span>
+              </div>
+              <span class="meta" id="live-updated"></span>
+            </div>
+            <p class="live-hint" id="live-hint"></p>
+
+            <div class="charge-row">
+              <button class="btn btn-primary btn-large" id="charge-toggle" type="button"><svg class="icon"><use id="charge-icon" href="#i-bolt"/></svg><span id="charge-label">Start charging</span></button>
+              <label class="stack">Tag <input id="charge-tag" maxlength="20" list="known-tags" autocomplete="off" spellcheck="false"></label>
+              <datalist id="known-tags"></datalist>
+              <form class="limit" id="limit-form">
+                <label class="stack" for="limit-amps">Current limit (A)</label>
+                <div class="toolbar">
+                  <input id="limit-amps" type="number" min="0" max="1000" step="0.1" placeholder="16">
+                  <button class="btn btn-secondary" id="limit-set" type="submit">Set</button>
+                  <button class="btn btn-secondary" id="limit-clear" type="button" title="Remove the limit set from here">Clear</button>
+                </div>
+              </form>
+            </div>
+            <p class="quick-result" id="quick-result" role="status"></p>
+
+            <dl class="readings" id="readings" hidden></dl>
+            <details class="all-readings" id="all-readings" hidden>
+              <summary>All readings</summary>
+              <div id="meter-tables"></div>
+            </details>
+
+            <div class="quick-groups" id="quick-groups"></div>
           </section>
+
           <section class="card">
-            <h2>Transactions</h2>
-            <div class="table-wrap">
+            <h2>Sessions</h2>
+            <div class="table-wrap" id="transactions-wrap">
               <table>
-                <thead><tr><th>ID</th><th>Connector</th><th>Tag</th><th>Started</th><th>Stopped</th><th>Energy</th><th>Stop reason</th></tr></thead>
+                <thead><tr><th>ID</th><th>Connector</th><th>Tag</th><th>Started</th><th>Stopped</th><th class="num">Energy</th><th>Stop reason</th></tr></thead>
                 <tbody id="transactions"></tbody>
               </table>
             </div>
-            <p class="empty" id="no-transactions">No transactions yet</p>
+            <p class="empty" id="no-transactions">No sessions yet. They appear here when charging starts.</p>
+          </section>
+
+          <section class="card">
+            <h2>Charger details</h2>
+            <dl class="facts" id="facts"></dl>
           </section>
         </div>
-
         <div class="tab-panel" id="tab-commands" hidden>
           <div class="commands-layout">
             <section class="card command-picker">
-              <input id="command-filter" type="search" placeholder="Filter commands" aria-label="Filter commands">
+              <input id="command-filter" type="search" placeholder="Find a command, then press Enter" aria-label="Filter commands">
               <ul class="command-list" id="command-list"></ul>
             </section>
             <section class="card">
@@ -162,13 +320,13 @@
               <h2>Configuration</h2>
               <div class="toolbar">
                 <input id="config-filter" type="search" placeholder="Filter" aria-label="Filter configuration">
-                <button class="btn btn-primary" id="config-read" type="button">Read all from charger</button>
+                <button class="btn btn-primary" id="config-read" type="button">Read from charger</button>
               </div>
             </div>
             <p class="meta" id="config-note"></p>
             <div class="table-wrap">
               <table>
-                <thead><tr><th>Key</th><th>Value</th><th></th></tr></thead>
+                <thead><tr><th>Setting</th><th>Value</th><th></th></tr></thead>
                 <tbody id="config-rows"></tbody>
               </table>
             </div>
@@ -189,7 +347,7 @@
               </div>
             </div>
             <p class="meta">Newest first. Select a row to see the full message. Everything is also saved in the log folder, including what you clear from here.</p>
-            <div class="table-wrap messages-wrap">
+            <div class="table-wrap messages-wrap" id="message-wrap">
               <table class="messages">
                 <thead><tr><th>Time</th><th>Direction</th><th>Type</th><th>Action</th><th>Result</th><th class="num">ms</th></tr></thead>
                 <tbody id="message-rows"></tbody>
@@ -226,21 +384,8 @@
     </form>
   </dialog>
 
-  <dialog id="public-dialog">
-    <form id="public-form" method="dialog">
-      <h2>Open a public address</h2>
-      <p class="meta">For a charger that can't reach this PC, such as one on a SIM. Connections to the public address go through the free relay <code>bore.pub</code> to this CSMS. The relay passes the bytes on without reading them, but they are plain <code>ws://</code>, not encrypted, and anyone who finds the address can reach the charger port. Stop it when you are done.</p>
-      <label class="stack">Only accept these charge point IDs <input id="public-ids" placeholder="CP001, CP002" autocomplete="off"></label>
-      <p class="meta">Separate IDs with commas. Leave empty to accept any ID (not recommended). Chargers on your own network are not affected.</p>
-      <p class="error" id="public-error" hidden></p>
-      <div class="toolbar dialog-actions">
-        <button class="btn btn-secondary" id="public-cancel" type="button">Cancel</button>
-        <button class="btn btn-primary" id="public-start" type="button">Open</button>
-      </div>
-    </form>
-  </dialog>
-
   <div class="toast" id="toast" role="status" hidden></div>
   <script src="{{ url_for('static', filename='app.js') }}"></script>
+  <script src="{{ url_for('static', filename='oca.js') }}"></script>
 </body>
 </html>

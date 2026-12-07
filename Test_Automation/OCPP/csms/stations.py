@@ -38,10 +38,12 @@ class StationBase:
         self.store = store
 
     def _boot_answer(self) -> dict:
+        overrides = self.store.overrides(self.id)
         return {
             "current_time": _now(),
             "interval": self.store.setting("heartbeat_interval"),
             "status": self.store.setting("boot_status"),
+            **((overrides and overrides.boot_answer()) or {}),
         }
 
     async def send_command(self, action, payload, validate=True) -> dict:
@@ -130,10 +132,14 @@ class Station16(StationBase, v16.ChargePoint):
         return result16.Heartbeat(current_time=_now())
 
     def _id_tag_info(self, id_tag) -> dict:
+        overrides = self.store.overrides(self.id)
+        if overrides:
+            return dict(overrides.tag(id_tag))
         return {"status": self.store.tag_status(id_tag)}
 
     @on("Authorize")
     def on_authorize(self, id_tag):
+        self.store.tag_seen(self.id, id_tag)
         return result16.Authorize(id_tag_info=self._id_tag_info(id_tag))
 
     @on("StartTransaction")

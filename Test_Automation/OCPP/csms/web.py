@@ -11,6 +11,10 @@ from flask import Flask, jsonify, render_template, request
 
 from csms import state
 from csms.catalog import COMMANDS, request_schema
+from csms.oca import report
+from csms.oca.cases import TEST_CASES
+from csms.oca.engine import Runner
+from csms.oca.settings import NUMBERS, RATE_UNITS, TEXTS, OcaSettings
 from csms.server import VERSIONS
 
 LOCAL_HOSTS = {"127.0.0.1", "localhost"}
@@ -36,6 +40,8 @@ def create_app(store, server, log_dir: Path) -> Flask:
         static_folder=str(APP_DIR / "static"),
     )
     port_setting_at_start = store.setting("ws_port")
+    oca_settings = OcaSettings(store.data_dir)
+    oca = Runner(store, server, oca_settings, TEST_CASES, store.data_dir / "oca")
 
     def body() -> dict:
         data = request.get_json(silent=True)
@@ -67,6 +73,7 @@ def create_app(store, server, log_dir: Path) -> Flask:
                     "restart_needed": store.setting("ws_port") != port_setting_at_start,
                 },
                 "public": public_status(),
+                "oca": oca.brief(),
             }
         )
 
@@ -158,6 +165,11 @@ def create_app(store, server, log_dir: Path) -> Flask:
             return jsonify(
                 outcome="not_sent", error=f"{action} is not a {version} command"
             )
+        if oca.running(station_id):
+            return jsonify(
+                outcome="not_sent",
+                error="An OCA test is running on this charger. Stop it first",
+            )
         payload = data.get("payload", {})
         if not isinstance(payload, dict):
             return jsonify(outcome="not_sent", error="The payload must be an object")
@@ -166,6 +178,102 @@ def create_app(store, server, log_dir: Path) -> Flask:
                 station_id, action, payload, data.get("validate") is not False
             )
         )
+
+    # OCA tests (csms/oca)
+
+    def oca_station(station_id):
+        found = store.station(station_id)
+        return found if found and found["version"] == "1.6" else None
+
+    def oca_features(station_id, found):
+        return oca_settings.features(station_id, found["config"])
+
+    @app.get("/api/oca/<station_id>")
+    def oca_setup(station_id):
+        """The cases, what applies to this charger, and the test values."""
+        found = oca_station(station_id)
+        if found is None:
+            return jsonify(ok=False, error="For connected OCPP 1.6 chargers only"), 404
+        return jsonify(
+            cases=oca.catalogue(station_id),
+            features=oca_features(station_id, found),
+            values=oca_settings.values(),
+            has_password=bool(oca_settings.password),
+            limits={
+                "numbers": {name: spec[1:] for name, spec in NUMBERS.items()},
+                "texts": {name: spec[1] for name, spec in TEXTS.items()},
+                "rate_units": RATE_UNITS,
+            },
+        )
+
+    @app.get("/api/oca/<station_id>/state")
+    def oca_state(station_id):
+        found = store.station(station_id) or {}
+        return jsonify({**oca.state(station_id), "last_tag": found.get("last_tag")})
+
+    @app.post("/api/oca/<station_id>/features")
+    def oca_set_features(station_id):
+        if oca_station(station_id) is None or not oca_settings.set_features(
+            station_id, body()
+        ):
+            return jsonify(ok=False, error="Not a valid choice"), 400
+        return jsonify(ok=True)
+
+    @app.post("/api/oca/values")
+    def oca_set_values():
+        bad = oca_settings.update(body())
+        if bad:
+            return jsonify(ok=False, error="Invalid", bad=bad), 400
+        return jsonify(ok=True)
+
+    @app.post("/api/oca/<station_id>/start")
+    def oca_start(station_id):
+        cases = body().get("cases")
+        if not isinstance(cases, list) or not all(isinstance(c, str) for c in cases):
+            return jsonify(ok=False, error="Choose at least one test"), 400
+        error = oca.start(station_id, cases)
+        return jsonify(ok=error is None, error=error)
+
+    @app.post("/api/oca/stop")
+    def oca_stop():
+        oca.stop()
+        return jsonify(ok=True)
+
+    @app.post("/api/oca/answer")
+    def oca_answer():
+        data = body()
+        return jsonify(ok=oca.answer(data.get("id"), data.get("answer")))
+
+    @app.get("/api/oca/<station_id>/result/<case_id>")
+    def oca_result(station_id, case_id):
+        found = oca.results(station_id).get(case_id)
+        if found is None:
+            return jsonify(ok=False, error="Not run yet"), 404
+        return jsonify(found)
+
+    @app.post("/api/oca/<station_id>/clear")
+    def oca_clear(station_id):
+        if oca.running(station_id):
+            return jsonify(ok=False, error="A test is running")
+        oca.clear(station_id)
+        return jsonify(ok=True)
+
+    @app.get("/api/oca/<station_id>/report")
+    def oca_report(station_id):
+        found = oca_station(station_id)
+        if found is None:
+            return jsonify(ok=False, error="Charge point not found"), 404
+        page = report.build(
+            found,
+            oca.catalogue(station_id),
+            oca.results(station_id),
+            oca_features(station_id, found),
+            oca_settings.values(),
+        )
+        headers = {
+            "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'"
+        }
+        return page, 200, headers
 
     @app.get("/api/catalog/<version>")
     def catalog(version):

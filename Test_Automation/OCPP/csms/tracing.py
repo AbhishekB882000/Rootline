@@ -25,6 +25,10 @@ class TracedConnection:
         return raw
 
     async def send(self, raw):
+        # On a closing connection this raises, so nothing is logged as sent that wasn't.
+        ensure_open = getattr(self._connection, "ensure_open", None)
+        if ensure_open is not None:
+            await ensure_open()
         self._record("tx", raw)
         await self._connection.send(raw)
 

@@ -744,6 +744,26 @@ class TestCoverage:
         assert "$ref" not in json.dumps(schema)
         assert "customData" not in json.dumps(schema)
 
+    @pytest.mark.parametrize(
+        "version,action", [(v, a) for v, actions in COMMANDS.items() for a in actions]
+    )
+    def test_every_field_of_a_form_has_a_type(self, version, action):
+        """An empty or cut-off field crashes the form, or can't be filled in."""
+
+        def check(schema, path):
+            assert schema, path
+            for name, field in schema.get("properties", {}).items():
+                check(field, f"{path}.{name}")
+            assert set(schema.get("required", ())) <= set(schema.get("properties", ()))
+            if schema.get("type") == "array":
+                check(schema["items"], f"{path}[]")
+
+        check(request_schema(version, action), action)
+
+    def test_fields_named_id_are_kept(self):
+        assert "id" in request_schema("1.6", "ClearChargingProfile")["properties"]
+        assert "id" in request_schema("2.0.1", "ReserveNow")["properties"]
+
     def test_unknown_commands_have_no_schema(self):
         assert request_schema("1.6", "../../secret") is None
         assert request_schema("9.9", "Reset") is None

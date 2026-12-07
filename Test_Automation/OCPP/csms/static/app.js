@@ -36,6 +36,43 @@ function el(tag, props = {}, ...children) {
   return node;
 }
 
+function icon(name) {
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  const use = document.createElementNS("http://www.w3.org/2000/svg", "use");
+  svg.setAttribute("class", "icon");
+  svg.setAttribute("aria-hidden", "true");
+  use.setAttribute("href", `#i-${name}`);
+  svg.append(use);
+  return svg;
+}
+
+// Small conveniences kept in this browser. Losing them never matters.
+function remember(key, value) {
+  try { localStorage.setItem(key, value); } catch (error) { /* private window */ }
+}
+
+function recall(key) {
+  try { return localStorage.getItem(key); } catch (error) { return null; }
+}
+
+async function copyText(text, button) {
+  try {
+    await navigator.clipboard.writeText(text);
+  } catch (error) {
+    toast(`Copy this: ${text}`);
+    return;
+  }
+  const use = button.querySelector("use");
+  const label = button.querySelector("span");
+  use.setAttribute("href", "#i-check");
+  if (label) label.textContent = "Copied";
+  else toast(`Copied ${text}`);
+  setTimeout(() => {
+    use.setAttribute("href", "#i-copy");
+    if (label) label.textContent = "Copy";
+  }, 2000);
+}
+
 async function api(path, body) {
   const options = body === undefined ? {} : {
     method: "POST",
@@ -78,19 +115,33 @@ async function poll() {
   if (polling) return;
   polling = true;
   try {
-    const overview = await api("/api/overview");
+    let overview;
+    try {
+      overview = await api("/api/overview");
+    } catch (error) {
+      setLink(false);
+      return;
+    }
+    if (linkLost) { // the CSMS was restarted: its message numbers begin again, and so must the page
+      window.location.reload();
+      return;
+    }
     setLink(true);
     renderOverview(overview);
     await pollNetwork();
     if (selectedId) await refreshStation();
+    if (view === "oca") await ocaPoll();
   } catch (error) {
-    setLink(false);
+    console.error(error); // the next poll tries again
   } finally {
     polling = false;
   }
 }
 
+let linkLost = false;
+
 function setLink(ok) {
+  linkLost = !ok;
   const badge = $("link-status");
   badge.textContent = ok ? "CSMS running" : "CSMS not responding";
   badge.className = `badge ${ok ? "healthy" : "critical"}`;
@@ -105,14 +156,6 @@ function hostLabel(address) {
   return address.startsWith(HOTSPOT_PREFIX) ? `${address} (this PC's hotspot)` : address;
 }
 
-function savedHost() {
-  try {
-    return localStorage.getItem(HOST_KEY);
-  } catch {
-    return null;
-  }
-}
-
 function pickHost(addresses) {
   const select = $("charger-host");
   const shown = [...select.options].map((option) => option.value);
@@ -122,41 +165,170 @@ function pickHost(addresses) {
     select.replaceChildren(
       ...addresses.map((address) => new Option(hostLabel(address), address)),
     );
-    const wanted = [previous, savedHost()].find((a) => addresses.includes(a));
+    const wanted = [previous, recall(HOST_KEY)].find((a) => addresses.includes(a));
     if (wanted) select.value = wanted;
   }
-  select.hidden = addresses.length < 2;
   return select.value || addresses[0];
+}
+
+// What the main area shows: "connect" (how to connect a charger), "network", "station" or
+// "oca" (the OCA tests, in oca.js).
+
+const LAST_STATION_KEY = "csms.lastStation";
+const CHARGER_ID_KEY = "csms.chargerId";
+let view = null;
+let knownConnected = null; // IDs connected at the last poll, to notice a new one
+
+function showView(name) {
+  view = name;
+  $("connect").hidden = name !== "connect";
+  $("network").hidden = name !== "network";
+  $("detail").hidden = name !== "station";
+  $("oca").hidden = name !== "oca";
+  $("open-oca").classList.toggle("selected", name === "oca");
+  $("open-connect").classList.toggle("selected", name === "connect");
+  $("open-network").classList.toggle("selected", name === "network");
 }
 
 function renderOverview(overview) {
   const { server, stations, refused } = overview;
-  const host = pickHost(server.addresses) || "<this PC's address>";
-  const base = `ws://${host}:${server.port}/`;
-  $("charger-url").textContent = `${base}<ChargePointId>`;
-  $("copy-url").dataset.url = base;
-  $("example-url").textContent = `${base}CP001`;
   $("restart-banner").hidden = !server.restart_needed;
   $("restart-banner").textContent = "The port setting has changed. Restart the CSMS to use it. "
     + `Charge points still connect on port ${server.port}.`;
   renderPublic(overview.public);
+  pickStation(stations);
+  renderConnect(server, refused);
+  ocaOverview(overview);
 
   $("no-stations").hidden = stations.length > 0;
   $("station-list").replaceChildren(...stations.map(stationItem));
+}
+
+// Opens the right page by itself: the last charger used, or one that has just connected.
+function pickStation(stations) {
+  const ids = stations.map((s) => s.id);
+  const connected = stations.filter((s) => s.connected).map((s) => s.id);
+  const before = knownConnected;
+  knownConnected = new Set(connected);
+  if (before === null) {
+    const last = recall(LAST_STATION_KEY);
+    const wanted = connected.includes(last) ? last : connected[0] || ids[0];
+    if (wanted) selectStation(wanted);
+    else showConnect();
+    return;
+  }
+  if (selectedId && !ids.includes(selectedId)) showConnect();
+  const arrived = connected.find((id) => !before.has(id));
+  if (arrived && view === "connect") {
+    selectStation(arrived);
+    toast(`${arrived} connected`);
+  }
+}
+
+// Connect a charger
+
+const RECENT_MS = 120000;
+let connectMode = "lan";
+let lastServer = null;
+let lastRefused = [];
+
+function showConnect() {
+  selectStation(null);
+  showView("connect");
+}
+
+function renderConnect(server, refused) {
+  lastServer = server;
+  lastRefused = refused;
+  const lan = connectMode === "lan";
+  const pub = publicStatus;
+  const open = Boolean(pub && pub.state !== "off");
+  const id = $("charger-id").value.trim();
+  const addresses = server.addresses;
+  const lanHost = pickHost(addresses);
+  document.querySelectorAll("#connect-mode button").forEach((button) => {
+    button.classList.toggle("active", button.dataset.mode === connectMode);
+    button.setAttribute("aria-pressed", String(button.dataset.mode === connectMode));
+  });
+  $("connect-mode").hidden = !pub;
+  $("host-field").hidden = !lan || addresses.length < 2;
+  $("sim-setup").hidden = lan || open;
+  $("sim-open").hidden = lan || !open;
+
+  const host = lan ? lanHost : pub && pub.host;
+  const port = lan ? server.port : pub && pub.port;
+  const ready = Boolean(host && port && (lan || open));
+  $("address").hidden = !ready;
+  if (ready) renderAddress(host, port, id, lan);
+  if (!lan && open) renderAllowed(id);
+
   $("refused-box").hidden = refused.length === 0;
-  $("refused-list").replaceChildren(...refused.slice(0, 10).map((item) => el("li", {},
+  $("refused-list").replaceChildren(...refused.slice(0, 5).map((item) => el("li", {},
     el("strong", { text: item.reason }),
     el("div", { text: `${localTime(item.t)} from ${item.remote}, path ${item.path}` }))));
+  renderWaiting(ready, lan);
+}
 
-  if (selectedId && !stations.some((s) => s.id === selectedId)) selectStation(null);
-  if (!selectedId && !showingNetwork && stations.length === 1) selectStation(stations[0].id);
-  $("welcome").hidden = stations.length > 0 || showingNetwork;
+function renderAddress(host, port, id, lan) {
+  const path = `/${encodeURIComponent(id)}`;
+  const url = `ws://${host}:${port}${path}`;
+  $("charger-url").textContent = url;
+  $("copy-url").disabled = !id && !lan;
+  if (id) $("address-note").textContent = "If the charger has separate fields, use these:";
+  else if (lan) $("address-note").textContent = "Type the charger's ID above to complete the address. Without one, the charger is listed by its IP address.";
+  else $("address-note").textContent = "Type the charger's ID above to complete the address.";
+  const parts = [["Server", host], ["Port", String(port)], ["Path", path]];
+  const key = JSON.stringify(parts);
+  if ($("address-parts").dataset.key === key) return; // keeps the "Copied" tick and the focus
+  $("address-parts").dataset.key = key;
+  $("address-parts").replaceChildren(...parts.map(([name, value]) => {
+    const button = el("button", { class: "icon-btn", type: "button", title: `Copy ${name.toLowerCase()}`, ariaLabel: `Copy ${name.toLowerCase()}` }, icon("copy"));
+    button.addEventListener("click", () => copyText(value, button));
+    return el("div", {}, el("dt", { text: name }), el("dd", {}, el("code", { text: value }), button));
+  }));
+}
+
+function renderAllowed(id) {
+  const allowed = publicStatus.allowed_ids;
+  $("sim-allowed").textContent = allowed.length
+    ? `Only these IDs can connect through the public address: ${allowed.join(", ")}.`
+    : "Any charger ID can connect through the public address.";
+  const missing = Boolean(id && allowed.length && !allowed.includes(id));
+  $("public-allow").hidden = !missing;
+  $("public-allow").textContent = `Also allow ${id}`;
+  $("net-test").hidden = publicStatus.state !== "on";
+}
+
+// Tells the user what the last attempt did, so the log is only needed for hard cases.
+function renderWaiting(ready, lan) {
+  const recent = (item) => item && Date.now() - new Date(item.t).getTime() < RECENT_MS;
+  const refused = recent(lastRefused[0]) ? lastRefused[0] : null;
+  const failed = netEvents.filter((e) => e.level === "problem" && ["Local", "Public"].includes(e.where)).pop();
+  let text = "Waiting for a charger. Its page opens here when it connects.";
+  let tone = "";
+  if (!ready) {
+    if (lan) text = "This PC isn't on a network. Connect it to the charger's network first.";
+    else if (publicStatus && publicStatus.state !== "off") text = "Opening the public address. This takes a few seconds.";
+    else text = "Open the public address to get the charger's address.";
+    tone = "idle";
+  } else if (refused) {
+    text = `A charger at ${refused.remote} tried at ${localTime(refused.t)} and was refused: ${refused.reason}`;
+    tone = "bad";
+  } else if (recent(failed)) {
+    text = `Last attempt failed at ${localTime(failed.t)}: ${failed.text}`;
+    tone = "bad";
+  }
+  $("waiting").className = `waiting ${tone}`;
+  if ($("waiting-text").textContent !== text) $("waiting-text").textContent = text;
+}
+
+function rerenderConnect() {
+  if (lastServer) renderConnect(lastServer, lastRefused);
 }
 
 // Network log: relay, TCP and HTTP handshake events (csms/tunnel.py, LoggedProtocol)
 
 const MAX_NET_ROWS = 2000;
-let showingNetwork = false;
 let netEvents = [];
 let lastNetSeq = 0;
 let netUnseen = 0;
@@ -167,7 +339,7 @@ async function pollNetwork() {
   lastNetSeq = fresh[fresh.length - 1].seq;
   netEvents.push(...fresh);
   if (netEvents.length > MAX_NET_ROWS) netEvents = netEvents.slice(-MAX_NET_ROWS);
-  if (showingNetwork) {
+  if (view === "network") {
     renderNetwork();
   } else {
     netUnseen += fresh.filter((event) => event.level === "problem").length;
@@ -180,17 +352,12 @@ function renderNetUnseen() {
   $("net-unseen").textContent = netUnseen;
 }
 
-function showNetwork(on) {
-  showingNetwork = on;
-  $("open-network").classList.toggle("selected", on);
-  $("network").hidden = !on;
-  if (on) {
-    selectStation(null);
-    $("welcome").hidden = true;
-    netUnseen = 0;
-    renderNetUnseen();
-    renderNetwork();
-  }
+function showNetwork() {
+  selectStation(null);
+  showView("network");
+  netUnseen = 0;
+  renderNetUnseen();
+  renderNetwork();
 }
 
 function renderNetwork() {
@@ -208,7 +375,6 @@ function renderNetwork() {
   wrap.scrollTop = keep;
   $("no-net").hidden = visible.length > 0;
   $("no-net").textContent = netEvents.length ? "Nothing matches the filter" : "Nothing yet";
-  $("net-test").hidden = !publicStatus || publicStatus.state !== "on";
 }
 
 async function testPublic() {
@@ -223,105 +389,84 @@ async function testPublic() {
   }
   button.disabled = false;
   button.textContent = "Test public address";
-  pollNetwork();
 }
 
 // Public address (charger on a SIM): see csms/tunnel.py
 
 let publicStatus = null;
 
-const PUBLIC_BADGES = {
-  starting: ["info", "Opening"],
-  on: ["healthy", "Open"],
-  retrying: ["warning", "Reconnecting"],
+const PUBLIC_PILLS = {
+  starting: "Opening public address",
+  on: "Public address open",
+  retrying: "Public address reconnecting",
 };
 
 function renderPublic(pub) {
   publicStatus = pub;
-  $("net-test").hidden = !pub || pub.state !== "on";
-  $("public-info").hidden = !pub;
-  if (!pub) return;
-  const running = pub.state !== "off";
-  const base = pub.port ? `ws://${pub.host}:${pub.port}/` : null;
-  $("public-url").hidden = !running || !base;
-  $("copy-public").hidden = !running || !base;
-  if (base) {
-    $("public-url").textContent = `${base}<ChargePointId>`;
-    $("copy-public").dataset.url = base;
+  const pill = pub && PUBLIC_PILLS[pub.state];
+  $("public-pill").hidden = !pill;
+  if (pill) {
+    $("public-pill-text").textContent = pill;
+    $("public-pill").title = `${pub.connections} connected now, ${pub.total_connections} since it opened`;
   }
-  const badge = PUBLIC_BADGES[pub.state];
-  $("public-state").hidden = !badge;
-  if (badge) {
-    $("public-state").className = `badge ${badge[0]}`;
-    $("public-state").textContent = badge[1];
-    $("public-state").title = `${pub.connections} connected now, ${pub.total_connections} since it opened`;
-  }
-  $("public-toggle").textContent = running ? "Stop public address" : "Open public address";
-
-  const banner = $("public-banner");
   let text = "";
-  let tone = "info";
-  if (pub.state === "retrying" || (pub.state === "starting" && pub.error)) {
+  if (pub && (pub.state === "retrying" || (pub.state === "starting" && pub.error))) {
     text = `Public address: ${pub.error}`;
-    tone = "warning";
-  } else if (pub.state === "on") {
-    const who = pub.allowed_ids.length
-      ? `Only ${pub.allowed_ids.join(", ")} can connect this way.`
-      : "Any charge point ID can connect this way: set the allowed IDs to limit it.";
-    text = `Public address open. On the charger enter host ${pub.host} and port ${pub.port}, `
-      + `with the charger's ID as the path, using ws:// (not wss://). ${who} `
-      + "If the charger doesn't appear, open the Network log on the left.";
-    if (pub.note) text = `${pub.note} ${text}`;
-    tone = pub.allowed_ids.length && !pub.note ? "info" : "warning";
+  } else if (pub && pub.state === "on") {
+    text = pub.note || "";
+    if (!pub.allowed_ids.length) text += " The public address accepts any charger ID. Close it when you're done.";
   }
-  banner.hidden = !text;
-  banner.textContent = text;
-  banner.className = `banner${tone === "info" ? " info" : ""}`;
-}
-
-function openPublicDialog() {
-  const ids = publicStatus ? publicStatus.allowed_ids : [];
-  $("public-ids").value = ids.join(", ");
-  $("public-error").hidden = true;
-  $("public-dialog").showModal();
+  $("public-banner").hidden = !text;
+  $("public-banner").textContent = text.trim();
 }
 
 async function setPublic(on, ids) {
-  const body = ids === undefined ? { on } : { on, ids };
-  const result = await api("/api/public", body);
-  if (!result.ok) return result.error || "Failed";
-  renderPublic(result.public);
-  return null;
+  try {
+    const result = await api("/api/public", ids === undefined ? { on } : { on, ids });
+    if (!result.ok) return result.error || "Failed";
+    renderPublic(result.public);
+    rerenderConnect();
+    return null;
+  } catch (error) {
+    return "Could not reach the CSMS";
+  }
+}
+
+function showPublicError(text) {
+  $("public-error").textContent = text || "";
+  $("public-error").hidden = !text;
 }
 
 async function startPublic() {
-  const ids = $("public-ids").value.split(/[\s,;]+/).filter(Boolean);
-  const error = await setPublic(true, ids);
-  if (error) {
-    $("public-error").textContent = error;
-    $("public-error").hidden = false;
+  const id = $("charger-id").value.trim();
+  const any = $("public-any").checked;
+  if (!any && !id) {
+    showPublicError("Enter the charger's ID first, so that only this charger can connect.");
+    $("charger-id").focus();
     return;
   }
-  $("public-dialog").close();
-  toast("Opening the public address. It appears at the top in a few seconds.");
+  showPublicError(await setPublic(true, any ? [] : [id]));
 }
 
-async function togglePublic() {
-  if (!publicStatus || publicStatus.state === "off") {
-    openPublicDialog();
-    return;
-  }
-  const error = await setPublic(false);
-  toast(error || "Public address stopped. Chargers on your own network are not affected.");
+async function allowPublicId() {
+  const id = $("charger-id").value.trim();
+  const error = await setPublic(true, [...publicStatus.allowed_ids, id]);
+  toast(error || `${id} can now connect through the public address`);
 }
+
+async function stopPublic() {
+  const error = await setPublic(false);
+  toast(error || "Public address closed. Chargers on your own network are not affected.");
+}
+
+// Charger list
 
 function stationItem(station) {
-  const model = station.boot ? `${station.boot.vendor} ${station.boot.model}` : "No BootNotification yet";
+  const model = station.boot ? `${station.boot.vendor} ${station.boot.model}` : station.remote;
   const problems = station.problem_count
     ? el("span", { class: "count", text: station.problem_count, title: "Problems found" }) : null;
-  const sub = station.connected
-    ? `OCPP ${station.version}, ${station.remote}`
-    : `Disconnected, OCPP ${station.version}`;
+  let state = "Disconnected";
+  if (station.connected) state = station.active_transactions ? "Charging session running" : "Connected";
   return el("li", {}, el("button", {
     class: `station${station.id === selectedId ? " selected" : ""}`,
     type: "button",
@@ -329,12 +474,11 @@ function stationItem(station) {
   },
   el("span", { class: "station-name" },
     el("span", {}, el("span", { class: `dot${station.connected ? " on" : ""}` }), station.id), problems),
-  el("div", { class: "station-sub", text: model }),
-  el("div", { class: "station-sub", text: sub })));
+  el("span", { class: "station-sub", text: [state, model].filter(Boolean).join(", ") })));
 }
 
 function selectStation(id) {
-  if (id && showingNetwork) showNetwork(false);
+  if (id && id === selectedId && view === "station") return;
   selectedId = id;
   selectedVersion = null;
   stationNow = null;
@@ -343,9 +487,15 @@ function selectStation(id) {
   lastFrameSeq = 0;
   lastStationJson = "";
   lastConfigJson = "";
+  configDrafts.clear();
+  configNotes.clear();
   $("message-rows").replaceChildren();
-  $("detail").hidden = !id;
-  if (id) poll();
+  if (!id) return;
+  remember(LAST_STATION_KEY, id);
+  showView("station");
+  $("detail-id").textContent = id;
+  document.querySelectorAll("#station-list .station").forEach((button) => button.classList.remove("selected"));
+  poll();
 }
 
 async function refreshStation() {
@@ -362,6 +512,8 @@ async function refreshStation() {
     stationNow = station;
     renderStation(station);
     renderConfig(station);
+  } else if (activeTransaction()) {
+    updateQuickActions(); // the session clock
   }
   const fresh = await api(stationPath(`/frames?since=${lastFrameSeq}`));
   if (id === selectedId && fresh.length) {
@@ -375,36 +527,46 @@ async function refreshStation() {
 // Overview
 
 function renderStation(station) {
+  const boot = station.boot || {};
+  const name = [boot.vendor, boot.model].filter(Boolean).join(" ");
   $("detail-id").textContent = station.id;
   $("detail-sub").textContent = station.connected
-    ? `OCPP ${station.version}, connected from ${station.remote} since ${localDateTime(station.connected_at)}`
+    ? [name, `OCPP ${station.version}`, `connected from ${station.remote} since ${localTime(station.connected_at)}`].filter(Boolean).join(", ")
     : `Disconnected ${localDateTime(station.disconnected_at)}: ${station.close_reason || "unknown"}`;
   const state = $("detail-state");
   state.textContent = station.connected ? "Connected" : "Disconnected";
   state.className = `badge ${station.connected ? "healthy" : "critical"}`;
   $("forget").hidden = station.connected;
+  $("station-oca").hidden = station.version !== "1.6";
 
   const count = $("problem-count");
   count.hidden = !station.problem_count;
   count.textContent = station.problem_count;
 
-  const boot = station.boot || {};
+  const whole = station.connectors["0"] || Object.values(station.connectors).find((c) => c.evse === 0);
   const facts = [
     ["Vendor", boot.vendor], ["Model", boot.model], ["Serial number", boot.serial],
     ["Firmware", boot.firmware], ["Boot reason", boot.boot_reason],
-    ["Boot answer", station.boot_status], ["Meter type", boot.meter_type],
+    ["Boot answer", station.boot_status], ["Whole charger", whole && [whole.status, errorText(whole)].filter(Boolean).join(", ")],
+    ["Meter type", boot.meter_type],
     ["Meter serial", boot.meter_serial], ["ICCID", boot.iccid], ["IMSI", boot.imsi],
     ["Basic auth user", station.basic_user],
     ["Last message", localDateTime(station.last_seen)],
     ["Last heartbeat", localDateTime(station.last_heartbeat)],
     ["Messages", station.message_count],
   ].filter(([, value]) => value !== null && value !== undefined && value !== "");
-  $("facts").replaceChildren(...facts.map(([name, value]) => el("div", {},
-    el("dt", { text: name }), el("dd", { text: value }))));
+  $("facts").replaceChildren(...facts.map(([label, value]) => el("div", {},
+    el("dt", { text: label }), el("dd", { text: value }))));
 
-  renderConnectors(station);
+  $("no-details").hidden = !station.connected || Boolean(station.boot);
+  $("known-tags").replaceChildren(...knownTags(station).map((tag) => el("option", { value: tag })));
   renderTransactions(station);
   updateQuickActions();
+}
+
+function knownTags(station) {
+  const listed = settings ? Object.keys(settings.values.id_tags) : [];
+  return [...new Set([...listed, ...station.transactions.map((t) => t.id_tag).filter(Boolean)])];
 }
 
 function statusTone(status) {
@@ -415,95 +577,118 @@ function statusTone(status) {
   return "";
 }
 
-function renderConnectors(station) {
-  const cards = new Map();
-  for (const [key, connector] of Object.entries(station.connectors)) cards.set(key, connector);
-  // Meter values can arrive before any status, or for an EVSE with several connectors.
-  const shown = new Set(Object.values(station.connectors).map((c) => String(c.evse)));
-  for (const evse of Object.keys(station.meters)) {
-    if (!shown.has(evse)) cards.set(evse, { evse: Number(evse), connector: null, status: null });
-  }
-  const seen = new Set();
-  const nodes = [...cards.entries()]
-    .sort(([a], [b]) => a.localeCompare(b, undefined, { numeric: true }))
-    .map(([, connector]) => {
-      const first = !seen.has(String(connector.evse));
-      seen.add(String(connector.evse));
-      return connectorCard(station, connector, first);
-    });
-  $("connectors").replaceChildren(...nodes);
-  $("no-connectors").hidden = nodes.length > 0;
-}
-
 function connectorTitle(connector, version) {
   if (version === "1.6") return connector.evse === 0 ? "Whole charger (connector 0)" : `Connector ${connector.evse}`;
   if (connector.evse === 0) return "Whole station (EVSE 0)";
   return connector.connector === null ? `EVSE ${connector.evse}` : `EVSE ${connector.evse}, connector ${connector.connector}`;
 }
 
-function connectorCard(station, connector, showMeters) {
-  const active = station.transactions.find((t) => t.active && t.evse === connector.evse);
-  const hasError = connector.error_code && connector.error_code !== "NoError";
-  const errorText = hasError ? [connector.error_code, connector.vendor_error_code, connector.info].filter(Boolean).join(", ") : "";
-  const card = el("div", { class: "connector" },
-    el("div", { class: "connector-head" },
-      el("span", { text: connectorTitle(connector, station.version) }),
-      connector.status ? el("span", { class: `badge ${statusTone(connector.status)}`, text: connector.status }) : null),
-    hasError ? el("p", { class: "connector-error", text: errorText }) : null,
-    active ? el("p", { class: "connector-tx", text: `Transaction ${active.id}, tag ${active.id_tag || "unknown"}, ${formatEnergy(active)}` }) : null);
-
-  const meters = showMeters ? Object.values(station.meters[connector.evse] || {}) : [];
-  if (meters.length) {
-    meters.sort((a, b) => `${a.measurand}${a.phase}`.localeCompare(`${b.measurand}${b.phase}`));
-    card.append(el("table", { class: "meter-table" }, el("tbody", {}, ...meters.map((meter) => el("tr", {},
-      el("td", { text: [meter.measurand, meter.phase, meter.location].filter(Boolean).join(" ") }),
-      el("td", { text: `${meter.value}${meter.multiplier ? ` x10^${meter.multiplier}` : ""} ${meter.unit || ""}` }))))));
-  }
-  if (station.connected && connector.evse !== 0) card.append(connectorButtons(station, connector, active));
-  return card;
+function errorText(connector) {
+  if (!connector || !connector.error_code || connector.error_code === "NoError") return "";
+  return [connector.error_code, connector.vendor_error_code, connector.info].filter(Boolean).join(", ");
 }
 
-function connectorButtons(station, connector, active) {
-  const v16 = station.version === "1.6";
-  const tag = () => (settings ? settings.values.default_id_tag : "TEST-TAG");
-  const start = () => (v16
-    ? ["RemoteStartTransaction", { connectorId: connector.evse, idTag: tag() }]
-    : ["RequestStartTransaction", {
-      evseId: connector.evse,
-      remoteStartId: Math.floor(Date.now() / 1000),
-      idToken: { idToken: tag(), type: "Central" },
-    }]);
-  const stop = () => (v16
-    ? ["RemoteStopTransaction", { transactionId: active.id }]
-    : ["RequestStopTransaction", { transactionId: active.id }]);
-  const unlock = () => (v16
-    ? ["UnlockConnector", { connectorId: connector.evse }]
-    : ["UnlockConnector", { evseId: connector.evse, connectorId: connector.connector ?? 1 }]);
-  return el("div", { class: "toolbar" },
-    active
-      ? quickButton("Remote stop", stop)
-      : quickButton("Remote start", start),
-    quickButton("Unlock", unlock));
+// What each status means for the person at the charger, and what to do next.
+const STATUS_HINTS = {
+  Available: "Ready. Plug in the car, then start charging.",
+  Preparing: "Getting ready: usually the car is plugged in. You can start charging.",
+  Occupied: "In use: a car is plugged in.",
+  SuspendedEV: "The session is open, but the car isn't taking power.",
+  SuspendedEVSE: "The session is open, but the charger isn't giving power.",
+  Finishing: "Session ended. Unplug the car, or start again.",
+  Reserved: "Reserved for a tag.",
+  Unavailable: "Out of service. Use Set available to bring it back.",
+};
+
+function renderLive(station, connector, now, active) {
+  const single = quickChoices(station).length < 2;
+  $("quick-connector").hidden = single;
+  $("live-title").hidden = !single;
+  $("live-title").textContent = connectorTitle(connector, station.version);
+  const status = (now && now.status) || "Status not reported yet";
+  $("live-status").textContent = station.connected ? status : "Charger disconnected";
+  $("live-status").className = `badge ${station.connected ? statusTone(status) : "critical"}`;
+
+  const error = errorText(now);
+  let hint = STATUS_HINTS[status] || "";
+  if (!station.connected) hint = "The controls work again when the charger reconnects.";
+  else if (error) hint = `The charger reports ${error}.`;
+  else if (status === "Faulted") hint = "The charger reports a fault, with no error code.";
+  else if (active && !["Charging", "SuspendedEV", "SuspendedEVSE", "Occupied"].includes(status)) hint = "A session is running.";
+  $("live-hint").textContent = hint;
+  $("live-hint").classList.toggle("bad", Boolean(station.connected && (error || status === "Faulted")));
+
+  $("charge-label").textContent = active ? "Stop charging" : "Start charging";
+  $("charge-icon").setAttribute("href", active ? "#i-stop" : "#i-bolt");
+  $("charge-toggle").classList.toggle("btn-stop", Boolean(active));
+  $("charge-toggle").classList.toggle("btn-primary", !active);
+  $("charge-tag").disabled = Boolean(active);
+  renderReadings(station, connector.evse, active);
 }
 
-function quickButton(label, build) {
-  const button = el("button", {
-    class: "btn btn-secondary btn-small",
-    type: "button",
-    text: label,
-    onclick: async () => {
-      button.disabled = true;
-      const [action, payload] = build();
-      try {
-        const result = await api(stationPath("/commands"), { action, payload });
-        toast(`${action}: ${describeResult(result)}`);
-      } catch (error) {
-        toast(`${action}: could not reach the CSMS`);
-      }
-      button.disabled = false;
-    },
-  });
-  return button;
+const PHASES = ["L1", "L2", "L3"];
+
+// A reading as [number, unit] in the unit people use (kW, kWh, A, V, %), or null.
+function meterNumber(meter) {
+  const value = Number(meter.value);
+  if (meter.value === null || meter.value === "" || Number.isNaN(value)) return null;
+  const scaled = value * 10 ** (meter.multiplier || 0);
+  const unit = meter.unit || "";
+  if (["W", "Wh", "VA", "var"].includes(unit)) return [scaled / 1000, `k${unit}`];
+  return [scaled, unit];
+}
+
+// One figure when the charger sends a total, or the three phases side by side.
+function reading(meters, measurand, digits, defaultUnit) {
+  const found = meters.filter((m) => m.measurand === measurand && (!m.location || m.location === "Outlet") && meterNumber(m));
+  const byPhase = PHASES.map((phase) => found.find((m) => m.phase === phase || m.phase === `${phase}-N`)).filter(Boolean);
+  const total = found.find((m) => !m.phase);
+  const shown = byPhase.length && (measurand !== "Power.Active.Import" || !total) ? byPhase : [total].filter(Boolean);
+  if (!shown.length) return null;
+  const numbers = shown.map(meterNumber);
+  return {
+    text: numbers.map(([value]) => value.toFixed(digits)).join(" / "),
+    unit: numbers[0][1] || defaultUnit,
+    phases: shown.length > 1 ? shown.map((m) => m.phase.slice(0, 2)).join(" / ") : "",
+  };
+}
+
+function duration(from) {
+  const seconds = Math.floor((Date.now() - new Date(from).getTime()) / 1000);
+  if (Number.isNaN(seconds) || seconds < 0) return null; // the charger's clock is wrong
+  const pad = (n) => String(n).padStart(2, "0");
+  return `${Math.floor(seconds / 3600)}:${pad(Math.floor(seconds / 60) % 60)}:${pad(seconds % 60)}`;
+}
+
+function renderReadings(station, evse, active) {
+  const meters = Object.values(station.meters[evse] || {});
+  const energy = active && formatEnergy(active) !== "energy unknown" ? formatEnergy(active).split(" ") : null;
+  const time = active && duration(active.started);
+  const cells = [
+    ["Session time", time && { text: time, unit: "" }],
+    ["Session energy", energy && { text: energy[0], unit: energy[1] }],
+    ["Power", reading(meters, "Power.Active.Import", 2, "kW")],
+    ["Current", reading(meters, "Current.Import", 1, "A")],
+    ["Voltage", reading(meters, "Voltage", 0, "V")],
+    ["Battery", reading(meters, "SoC", 0, "%")],
+    ["Limit offered", reading(meters, "Current.Offered", 1, "A")],
+  ].filter(([, value]) => value);
+  $("readings").hidden = !cells.length;
+  $("readings").replaceChildren(...cells.map(([label, value]) => el("div", {},
+    el("dt", { text: value.phases ? `${label} ${value.phases}` : label }),
+    el("dd", {}, el("span", { text: value.text }), value.unit ? el("small", { text: value.unit === "Percent" ? "%" : value.unit }) : null))));
+  const stamps = meters.map((m) => m.timestamp).filter(Boolean).sort();
+  $("live-updated").textContent = stamps.length ? `Readings from ${localTime(stamps[stamps.length - 1])}` : "";
+
+  const groups = [[null, meters], ["Whole charger", Object.values(station.meters["0"] || {})]].filter(([, list]) => list.length);
+  $("all-readings").hidden = !groups.length;
+  $("meter-tables").replaceChildren(...groups.map(([title, list]) => el("table", { class: "meter-table" },
+    title ? el("caption", { text: title }) : null,
+    el("tbody", {}, ...list
+      .sort((a, b) => `${a.measurand}${a.phase}`.localeCompare(`${b.measurand}${b.phase}`))
+      .map((meter) => el("tr", {},
+        el("td", { text: [meter.measurand, meter.phase, meter.location].filter(Boolean).join(" ") }),
+        el("td", { text: `${meter.value}${meter.multiplier ? ` x10^${meter.multiplier}` : ""} ${meter.unit || ""}` })))))));
 }
 
 // The charger's verdict. SetVariables answers per variable, not with a single status.
@@ -514,10 +699,27 @@ function answerStatus(payload) {
   return payload.status;
 }
 
+const STATUS_MEANINGS = {
+  Accepted: "The charger accepted it",
+  Rejected: "The charger refused",
+  NotSupported: "The charger doesn't support this",
+  NotImplemented: "The charger doesn't support this",
+  UnlockFailed: "The charger could not unlock",
+  Unlocked: "Unlocked",
+  Scheduled: "The charger will do it when the session ends",
+  RebootRequired: "Saved. Restart the charger to apply it",
+};
+
+function describeStatus(result) {
+  const status = answerStatus(result.payload);
+  return STATUS_MEANINGS[status] ? `${STATUS_MEANINGS[status]} (${status})` : status || "Answered";
+}
+
 function describeResult(result) {
   if (result.outcome === "result") {
-    return `${answerStatus(result.payload) || "Answered"} in ${result.latency_ms} ms`;
+    return `${describeStatus(result)}, ${result.latency_ms} ms`;
   }
+  if (result.outcome === "call_error") return `The charger answered with an error: ${result.error}`;
   return result.error || "Failed";
 }
 
@@ -529,13 +731,14 @@ function formatEnergy(transaction) {
 
 function renderTransactions(station) {
   $("no-transactions").hidden = station.transactions.length > 0;
+  $("transactions-wrap").hidden = station.transactions.length === 0;
   $("transactions").replaceChildren(...station.transactions.map((t) => el("tr", {},
     el("td", { text: t.id }),
     el("td", { text: t.evse ?? "" }),
     el("td", { text: t.id_tag || "" }),
     el("td", { text: localDateTime(t.started) }),
-    el("td", { text: t.active ? "In progress" : localDateTime(t.stopped) }),
-    el("td", { text: formatEnergy(t) }),
+    el("td", {}, t.active ? el("span", { class: "badge info", text: "In progress" }) : localDateTime(t.stopped)),
+    el("td", { class: "num", text: formatEnergy(t) }),
     el("td", { text: t.reason || "" }))));
 }
 
@@ -673,34 +876,66 @@ async function chooseCommand(name) {
   $("command-skip").checked = false;
   $("command-result").replaceChildren();
   $("command-json").value = "{}";
-  setCommandMode("form", presetFor(name));
+  setCommandMode("form", presetFor(name, schema));
   // On a narrow window the form is below the buttons.
   if (window.matchMedia("(max-width: 860px)").matches) $("command-title").scrollIntoView({ block: "center" });
 }
 
-function presetFor(name) {
-  const tag = settings ? settings.values.default_id_tag : undefined;
-  if (name === "RemoteStartTransaction") return { idTag: tag };
-  if (name === "RequestStartTransaction") {
-    return { idToken: { idToken: tag, type: "Central" }, remoteStartId: Math.floor(Date.now() / 1000) };
+const nowIso = (plusMs = 0) => new Date(Date.now() + plusMs).toISOString().replace(/\.\d+Z$/, "Z");
+const newRequestId = () => Math.floor(Date.now() / 1000);
+
+// Fills in what the CSMS already knows, so most commands can be sent as they open.
+function presetFor(name, schema) {
+  const { evse, connector } = quickConnector();
+  const v16 = selectedVersion === "1.6";
+  const active = activeTransaction();
+  const known = {
+    connectorId: v16 ? evse : connector,
+    evseId: evse,
+    requestId: newRequestId(),
+    remoteStartId: newRequestId(),
+    reservationId: 1,
+    id: 1,
+    idTag: quickTag(),
+    idToken: { idToken: quickTag(), type: "Central" },
+    transactionId: active && active.id,
+    expiryDate: nowIso(3600000),
+    expiryDateTime: nowIso(3600000),
+    retrieveDate: nowIso(),
+    duration: 3600,
+    listVersion: 1,
+    versionNumber: 1,
+    updateType: "Full",
+  };
+  const special = {
+    Reset: { type: v16 ? "Soft" : "OnIdle" },
+    ChangeAvailability: v16 ? { type: "Operative" } : { operationalStatus: "Operative" },
+    GetBaseReport: { reportBase: "FullInventory" },
+    SetChargingProfile: limitMessage({ evse, connector }, 16)[v16 ? 0 : 1],
+    RemoteStartTransaction: { connectorId: evse },
+    RequestStartTransaction: { evseId: evse },
+  };
+  const preset = {};
+  for (const field of schema.required || []) {
+    const type = (schema.properties[field] || {}).type;
+    if (known[field] === undefined) continue;
+    if ((type === "object") === (typeof known[field] === "object")) preset[field] = known[field];
   }
-  if (["RemoteStopTransaction", "RequestStopTransaction"].includes(name)) {
-    const active = activeTransaction();
-    return active ? { transactionId: active.id } : {};
-  }
-  return {};
+  return { ...preset, ...special[name] };
 }
 
 // Quick actions: the everyday commands, sent with one click to the chosen connector. Each
 // entry is [label, message for 1.6, message for 2.0.1, options].
 
 const CONFIRM_MS = 4000;
+const LIMIT_PROFILE_ID = 1001;
 let quickBusy = false;
 
 const triggerAction = (message) => [
   (c) => ["TriggerMessage", { requestedMessage: message, connectorId: c.evse }],
   (c) => ["TriggerMessage", { requestedMessage: message, evse: { id: c.evse, connectorId: c.connector } }],
 ];
+const triggerBoot = () => ["TriggerMessage", { requestedMessage: "BootNotification" }];
 const availabilityAction = (status) => [
   (c) => ["ChangeAvailability", { connectorId: c.evse, type: status }],
   (c) => ["ChangeAvailability", { operationalStatus: status, evse: { id: c.evse, connectorId: c.connector } }],
@@ -708,20 +943,6 @@ const availabilityAction = (status) => [
 const quickTag = () => (settings ? settings.values.default_id_tag : "TEST-TAG");
 
 const QUICK_ACTIONS = [
-  ["Charging", [
-    ["Start charging",
-      (c) => ["RemoteStartTransaction", { connectorId: c.evse, idTag: quickTag() }],
-      (c) => ["RequestStartTransaction", {
-        evseId: c.evse,
-        remoteStartId: Math.floor(Date.now() / 1000),
-        idToken: { idToken: quickTag(), type: "Central" },
-      }],
-      { startsTransaction: true }],
-    ["Stop charging",
-      () => ["RemoteStopTransaction", { transactionId: activeTransaction().id }],
-      () => ["RequestStopTransaction", { transactionId: activeTransaction().id }],
-      { needsTransaction: true }],
-  ]],
   ["Connector", [
     ["Unlock",
       (c) => ["UnlockConnector", { connectorId: c.evse }],
@@ -732,9 +953,7 @@ const QUICK_ACTIONS = [
   ["Ask the charger for", [
     ["Status", ...triggerAction("StatusNotification")],
     ["Meter values", ...triggerAction("MeterValues")],
-    ["Boot details",
-      () => ["TriggerMessage", { requestedMessage: "BootNotification" }],
-      () => ["TriggerMessage", { requestedMessage: "BootNotification" }]],
+    ["Boot details", triggerBoot, triggerBoot],
   ]],
   ["Restart charger", [
     ["Soft reset", () => ["Reset", { type: "Soft" }], () => ["Reset", { type: "OnIdle" }], { confirm: true }],
@@ -742,26 +961,38 @@ const QUICK_ACTIONS = [
   ]],
 ];
 
+function startMessage(c) {
+  return stationNow.version === "1.6"
+    ? ["RemoteStartTransaction", { connectorId: c.evse, idTag: quickTag() }]
+    : ["RequestStartTransaction", {
+      evseId: c.evse,
+      remoteStartId: newRequestId(),
+      idToken: { idToken: quickTag(), type: "Central" },
+    }];
+}
+
+function stopMessage(active) {
+  return [stationNow.version === "1.6" ? "RemoteStopTransaction" : "RequestStopTransaction", { transactionId: active.id }];
+}
+
+// A default profile that limits every session on the connector, as [1.6, 2.0.1] payloads.
+function limitMessage(c, amps) {
+  const common = { stackLevel: 0, chargingProfilePurpose: "TxDefaultProfile", chargingProfileKind: "Relative" };
+  const schedule = { chargingRateUnit: "A", chargingSchedulePeriod: [{ startPeriod: 0, limit: amps }] };
+  return [
+    { connectorId: c.evse, csChargingProfiles: { chargingProfileId: LIMIT_PROFILE_ID, ...common, chargingSchedule: schedule } },
+    { evseId: c.evse, chargingProfile: { id: LIMIT_PROFILE_ID, ...common, chargingSchedule: [{ id: 1, ...schedule }] } },
+  ];
+}
+
 function buildQuickActions() {
-  const card = el("section", { class: "card quick-card", id: "quick-card" },
-    el("div", { class: "form-head" },
-      el("h2", { text: "Quick actions" }),
-      el("div", { class: "toolbar" },
-        el("span", { class: "quick-state", id: "quick-state" }),
-        el("select", { id: "quick-connector", ariaLabel: "Connector for the quick actions", onchange: updateQuickActions }))),
-    el("div", { class: "quick-groups" }, ...QUICK_ACTIONS.map(([title, actions]) => el("div", { class: "quick-group" },
-      el("h3", { text: title }),
-      el("div", { class: "toolbar" }, ...actions.map(quickActionButton))))),
-    el("p", { class: "quick-result", id: "quick-result", role: "status" }));
-  $("tab-commands").prepend(card);
+  $("quick-groups").replaceChildren(...QUICK_ACTIONS.map(([title, actions]) => el("div", { class: "quick-group" },
+    el("h3", { text: title }),
+    el("div", { class: "toolbar" }, ...actions.map(quickActionButton)))));
 }
 
 function quickActionButton([label, build16, build201, options = {}]) {
-  const button = el("button", {
-    class: "btn btn-secondary", type: "button", text: label,
-  });
-  if (options.needsTransaction) button.dataset.needsTransaction = "1";
-  if (options.startsTransaction) button.dataset.startsTransaction = "1";
+  const button = el("button", { class: "btn btn-secondary", type: "button", text: label });
   let timer = null;
   const disarm = () => {
     clearTimeout(timer);
@@ -823,19 +1054,9 @@ function updateQuickActions() {
   const { evse, connector } = quickConnector();
   const now = Object.values(station.connectors)
     .find((c) => c.evse === evse && (station.version === "1.6" || (c.connector ?? 1) === connector));
-  const active = activeTransaction();
-  $("quick-state").textContent = station.connected
-    ? `${(now && now.status) || "Status not reported yet"}, ${active ? `transaction ${active.id}` : "no transaction"}`
-    : "Charger disconnected";
-  document.querySelectorAll("#quick-card button").forEach((button) => {
-    const missing = Boolean(button.dataset.needsTransaction) && !active;
-    button.disabled = quickBusy || !station.connected || missing;
-    // The likely next step stands out: start, or stop while a transaction runs.
-    const next = Boolean(active ? button.dataset.needsTransaction : button.dataset.startsTransaction);
-    button.classList.toggle("btn-primary", next);
-    button.classList.toggle("btn-secondary", !next);
-    button.title = missing && station.connected
-      ? "No running transaction is known on this connector. To stop one by its ID, use Stop charging in the list below." : "";
+  renderLive(station, { evse, connector }, now, activeTransaction());
+  document.querySelectorAll("#control button, #get-details").forEach((button) => {
+    button.disabled = quickBusy || !station.connected;
   });
 }
 
@@ -844,24 +1065,88 @@ function showQuickResult(tone, text) {
   $("quick-result").textContent = text;
 }
 
-async function sendQuick(label, action, payload) {
+// Runs one or more commands with the buttons locked. Gives up the screen if the user leaves.
+async function whileBusy(work) {
   const id = selectedId;
+  const show = (tone, text) => { if (id === selectedId) showQuickResult(tone, text); };
   quickBusy = true;
   updateQuickActions();
-  showQuickResult("", `${label}: waiting for the charger`);
-  let tone = "bad";
-  let text = "could not reach the CSMS";
   try {
-    const result = await api(stationPath("/commands"), { action, payload });
-    tone = resultTone(result);
-    text = describeResult(result);
-    if (result.problem) text += `. ${result.problem}`;
+    await work(`/api/stations/${encodeURIComponent(id)}/commands`, show);
   } catch (error) {
-    // The text above already says so.
+    show("bad", "Could not reach the CSMS. Check that its window is still open.");
   }
   quickBusy = false;
   updateQuickActions();
-  if (id === selectedId) showQuickResult(tone, `${label} (${action}): ${text}`);
+}
+
+function sendQuick(label, action, payload, next = "") {
+  return whileBusy(async (path, show) => {
+    show("", `${label}: waiting for the charger`);
+    const result = await api(path, { action, payload });
+    const tone = resultTone(result);
+    const parts = [`${label}: ${describeResult(result)}`];
+    if (result.problem) parts.push(result.problem);
+    else if (tone === "ok" && next) parts.push(next);
+    show(tone, parts.join(". "));
+  });
+}
+
+function toggleCharging() {
+  const active = activeTransaction();
+  if (active) sendQuick("Stop charging", ...stopMessage(active));
+  else {
+    const unplugged = $("live-status").textContent === "Available";
+    sendQuick("Start charging", ...startMessage(quickConnector()), unplugged ? "Now plug in the car" : "");
+  }
+}
+
+function setLimit(event) {
+  event.preventDefault();
+  const amps = Number($("limit-amps").value);
+  if ($("limit-amps").value === "" || !(amps >= 0)) {
+    showQuickResult("warn", "Type the current limit in amps first.");
+    $("limit-amps").focus();
+    return;
+  }
+  const payload = limitMessage(quickConnector(), amps)[stationNow.version === "1.6" ? 0 : 1];
+  sendQuick(`Limit ${amps} A`, "SetChargingProfile", payload);
+}
+
+function clearLimit() {
+  const key = stationNow.version === "1.6" ? "id" : "chargingProfileId";
+  sendQuick("Clear limit", "ClearChargingProfile", { [key]: LIMIT_PROFILE_ID });
+}
+
+// Boot details, status and configuration in one click.
+function getDetails() {
+  const v16 = stationNow.version === "1.6";
+  const index = v16 ? 0 : 1;
+  const steps = [
+    ["Boot details", triggerBoot()],
+    ["Status", triggerAction("StatusNotification")[index](quickConnector())],
+    ["Configuration", readConfigMessage()],
+  ];
+  return whileBusy(async (path, show) => {
+    const refused = [];
+    for (const [label, [action, payload]] of steps) {
+      show("", `Asking the charger: ${label.toLowerCase()}`);
+      const result = await api(path, { action, payload });
+      if (resultTone(result) === "bad" || !["Accepted", undefined].includes(answerStatus(result.payload))) {
+        refused.push(`${label}: ${describeResult(result)}`);
+      }
+    }
+    if (refused.length) show("warn", `Some details were not given. ${refused.join(". ")}`);
+    else show("ok", "The charger accepted all requests. Its details appear here as it sends them.");
+  });
+}
+
+async function saveTag() {
+  const tag = $("charge-tag").value.trim();
+  if (!settings || tag === settings.values.default_id_tag) return;
+  const result = tag ? await api("/api/settings", { default_id_tag: tag }) : { ok: false };
+  if (result.ok) settings.values.default_id_tag = tag;
+  else $("charge-tag").value = settings.values.default_id_tag;
 }
 
 function setCommandMode(mode, value) {
@@ -905,8 +1190,18 @@ function objectFields(schema, value) {
   properties.sort(([a], [b]) => required.includes(b) - required.includes(a));
   const fields = properties.map(([name, property]) => [name,
     buildField(name, property, value ? value[name] : undefined, required.includes(name))]);
+  // Optional fields stay folded away unless they hold a value or there is nothing else.
+  const optional = fields.filter(([name]) => !required.includes(name));
+  const main = fields.filter(([name]) => required.includes(name));
+  const filledIn = optional.filter(([name]) => value && value[name] !== undefined);
+  const folded = optional.filter((field) => !filledIn.includes(field));
+  const nodes = [...main, ...filledIn].map(([, field]) => field.node);
+  if (folded.length) {
+    nodes.push(el("details", { class: "optional", open: !nodes.length },
+      el("summary", { text: `Optional fields (${folded.length})` }), ...folded.map(([, field]) => field.node)));
+  }
   return {
-    node: el("div", {}, ...fields.map(([, field]) => field.node)),
+    node: el("div", {}, ...nodes),
     get() {
       const result = {};
       let filled = false;
@@ -1089,37 +1384,138 @@ function showResult(tone, title, body, note) {
 
 // Configuration
 
+// The settings people change most, shown first with a plain name: key -> label.
+const COMMON_CONFIG = {
+  // 1.6
+  HeartbeatInterval: "Heartbeat interval (s)",
+  MeterValueSampleInterval: "Send meter values while charging every (s)",
+  MeterValuesSampledData: "Readings sent while charging",
+  ConnectionTimeOut: "Wait for the car after authorising (s)",
+  AuthorizeRemoteTxRequests: "Check the tag on a remote start",
+  LocalAuthorizeOffline: "Accept known tags while offline",
+  StopTransactionOnEVSideDisconnect: "Stop the session when the car unplugs",
+  WebSocketPingInterval: "WebSocket ping interval (s)",
+  // 2.0.1
+  "OCPPCommCtrlr.HeartbeatInterval": "Heartbeat interval (s)",
+  "SampledDataCtrlr.TxUpdatedInterval": "Send meter values while charging every (s)",
+  "SampledDataCtrlr.TxUpdatedMeasurands": "Readings sent while charging",
+  "TxCtrlr.EVConnectionTimeOut": "Wait for the car after authorising (s)",
+  "AuthCtrlr.AuthorizeRemoteStart": "Check the tag on a remote start",
+  "TxCtrlr.StopTxOnEVSideDisconnect": "Stop the session when the car unplugs",
+  "OCPPCommCtrlr.WebSocketPingInterval": "WebSocket ping interval (s)",
+};
+const COMMON_ORDER = Object.keys(COMMON_CONFIG);
+const configDrafts = new Map(); // key -> value typed but not saved yet
+const configNotes = new Map(); // key -> [tone, text] of the last save
+const configAsked = new Set(); // connections already read once without being asked
+let configBusy = false;
+
 function renderConfig(station) {
-  const v16 = station.version === "1.6";
-  $("config-note").textContent = v16
-    ? "Reads with GetConfiguration and writes with ChangeConfiguration."
-    : "Reads with GetBaseReport, whose results arrive as NotifyReport messages, and writes with SetVariables.";
-  $("config-read").disabled = !station.connected;
-  const json = JSON.stringify(station.config);
-  if (json === lastConfigJson) return;
-  lastConfigJson = json;
-  drawConfigRows();
+  const count = Object.keys(station.config).length;
+  $("config-note").textContent = count
+    ? `${count} settings, read at ${localTime(station.config_read_at)}. Change a value, then press Enter or Save.`
+    : "The settings stored in the charger.";
+  $("config-read").textContent = configBusy ? "Reading" : count ? "Read again" : "Read from charger";
+  $("config-read").classList.toggle("btn-primary", !count);
+  $("config-read").classList.toggle("btn-secondary", Boolean(count));
+  $("config-read").disabled = !station.connected || configBusy;
+  const json = JSON.stringify([station.config, station.connected]);
+  if (json !== lastConfigJson) {
+    lastConfigJson = json;
+    drawConfigRows();
+  }
+  autoReadConfig(station);
+}
+
+// Opening the tab is the request: the first read needs no click.
+function autoReadConfig(station) {
+  const key = `${station.id} ${station.connected_at}`;
+  if (activeTab !== "config" || !station.connected || Object.keys(station.config).length || configAsked.has(key)) return;
+  configAsked.add(key);
+  readConfig();
 }
 
 function drawConfigRows() {
   if (!stationNow) return;
   const filter = $("config-filter").value.trim().toLowerCase();
   const items = Object.values(stationNow.config)
-    .filter((item) => item.key.toLowerCase().includes(filter))
+    .filter((item) => `${item.key} ${COMMON_CONFIG[item.key] || ""}`.toLowerCase().includes(filter))
     .sort((a, b) => a.key.localeCompare(b.key));
+  const common = items.filter((item) => COMMON_CONFIG[item.key])
+    .sort((a, b) => COMMON_ORDER.indexOf(a.key) - COMMON_ORDER.indexOf(b.key));
+  const other = items.filter((item) => !COMMON_CONFIG[item.key]);
   $("no-config").hidden = items.length > 0;
-  $("no-config").textContent = Object.keys(stationNow.config).length ? "Nothing matches the filter" : "Nothing read yet";
-  $("config-rows").replaceChildren(...items.map(configRow));
+  $("no-config").textContent = emptyConfigText();
+  const heading = (text) => el("tr", { class: "group-row" }, el("th", { colSpan: 3, text }));
+  $("config-rows").replaceChildren(
+    ...(common.length ? [heading("Most used"), ...common.map(configRow)] : []),
+    ...(other.length ? [heading(common.length ? "All others" : "All settings"), ...other.map(configRow)] : []),
+  );
+}
+
+function emptyConfigText() {
+  if (Object.keys(stationNow.config).length) return "Nothing matches the filter";
+  if (!stationNow.connected) return "Connect the charger to read its settings";
+  return configBusy ? "Reading from the charger" : "Nothing read yet";
 }
 
 function configRow(item) {
+  const label = COMMON_CONFIG[item.key];
+  const name = el("td", {}, label ? el("div", { class: "config-label", text: label }) : null,
+    el("div", { class: label ? "config-key" : "", text: item.key }));
   if (item.readonly) {
-    return el("tr", {}, el("td", { text: item.key }), el("td", { text: item.value ?? "" }),
-      el("td", { class: "meta", text: "Read only" }));
+    return el("tr", {}, name, el("td", { text: item.value ?? "" }), el("td", { class: "meta", text: "Read only" }));
   }
-  const input = el("input", { class: "config-value", value: item.value ?? "", ariaLabel: item.key });
-  return el("tr", {}, el("td", { text: item.key }), el("td", {}, input), el("td", {},
-    quickButton("Set", () => configWrite(item, input.value))));
+  const current = item.value ?? "";
+  const input = configInput(item.key, current);
+  input.value = configDrafts.has(item.key) ? configDrafts.get(item.key) : current;
+  const save = el("button", { class: "btn btn-secondary btn-small", type: "button", text: "Save" });
+  const note = el("span", { class: "config-result", role: "status" });
+  const [tone, text] = configNotes.get(item.key) || ["", ""];
+  note.className = `config-result ${tone}`;
+  note.textContent = text;
+  const sync = () => {
+    const changed = input.value !== current;
+    if (changed) configDrafts.set(item.key, input.value);
+    else configDrafts.delete(item.key);
+    save.disabled = !changed || !stationNow.connected;
+    save.classList.toggle("btn-primary", !save.disabled);
+    save.classList.toggle("btn-secondary", save.disabled);
+  };
+  const send = async () => {
+    if (save.disabled) return;
+    save.disabled = true;
+    save.textContent = "Saving";
+    const id = selectedId;
+    let outcome = ["bad", "Could not reach the CSMS"];
+    try {
+      const [action, payload] = configWrite(item, input.value);
+      const result = await api(stationPath("/commands"), { action, payload });
+      const status = answerStatus(result.payload);
+      const saved = result.outcome === "result" && ["Accepted", "RebootRequired"].includes(status);
+      outcome = saved && status === "Accepted" ? ["ok", "Saved"] : [saved ? "warn" : "bad", result.outcome === "result" ? describeStatus(result) : describeResult(result)];
+      if (saved) configDrafts.delete(item.key);
+    } catch (error) {
+      // The text above already says so.
+    }
+    if (id !== selectedId) return;
+    configNotes.set(item.key, outcome);
+    lastStationJson = ""; // read the saved value back from the CSMS, then draw the row again
+    lastConfigJson = "";
+    poll();
+  };
+  input.addEventListener("input", sync);
+  input.addEventListener("keydown", (event) => { if (event.key === "Enter") send(); });
+  save.addEventListener("click", send);
+  sync();
+  return el("tr", {}, name, el("td", {}, input), el("td", { class: "config-action" }, save, note));
+}
+
+// true/false settings get a list in the charger's own spelling, so nothing can be mistyped.
+function configInput(key, current) {
+  const spelling = [["true", "false"], ["True", "False"], ["TRUE", "FALSE"]].find((pair) => pair.includes(current));
+  if (!spelling) return el("input", { class: "config-value", ariaLabel: key, spellcheck: false });
+  return el("select", { class: "config-value", ariaLabel: key }, ...spelling.map((value) => el("option", { value, text: value })));
 }
 
 function configWrite(item, value) {
@@ -1129,26 +1525,38 @@ function configWrite(item, value) {
   return ["SetVariables", { setVariableData: [entry] }];
 }
 
-async function readConfig() {
-  const button = $("config-read");
-  button.disabled = true;
-  const [action, payload] = stationNow.version === "1.6"
+function readConfigMessage() {
+  return stationNow.version === "1.6"
     ? ["GetConfiguration", {}]
-    : ["GetBaseReport", { requestId: Math.floor(Date.now() / 1000), reportBase: "FullInventory" }];
+    : ["GetBaseReport", { requestId: newRequestId(), reportBase: "FullInventory" }];
+}
+
+async function readConfig() {
+  const [action, payload] = readConfigMessage();
+  const path = stationPath("/commands");
+  configBusy = true;
+  renderConfig(stationNow);
+  drawConfigRows();
   try {
-    const result = await api(stationPath("/commands"), { action, payload });
-    toast(`${action}: ${describeResult(result)}`);
+    const result = await api(path, { action, payload });
+    if (resultTone(result) !== "ok") toast(`Reading the configuration: ${describeResult(result)}`);
   } catch (error) {
-    toast(`${action}: could not reach the CSMS`);
+    toast("Could not reach the CSMS");
   }
-  button.disabled = false;
+  configBusy = false;
+  configNotes.clear();
+  if (stationNow) {
+    renderConfig(stationNow);
+    drawConfigRows();
+  }
+  poll();
 }
 
 // Messages
 
 function directionLabel(frame) {
-  if (frame.dir === "rx") return { text: "Charger to CSMS", cls: "rx" };
-  if (frame.dir === "tx") return { text: "CSMS to charger", cls: "tx" };
+  if (frame.dir === "rx") return { text: "From charger", cls: "rx" };
+  if (frame.dir === "tx") return { text: "To charger", cls: "tx" };
   return { text: "", cls: "" };
 }
 
@@ -1160,6 +1568,7 @@ function frameMatches(frame, filter, problemsOnly) {
 }
 
 function renderMessages() {
+  if (activeTab !== "messages") return; // drawn when the tab opens
   const filter = $("message-filter").value.trim().toLowerCase();
   const problemsOnly = $("problems-only").checked;
   const visible = frames.filter((frame) => frameMatches(frame, filter, problemsOnly)).reverse();
@@ -1168,7 +1577,7 @@ function renderMessages() {
     rows.push(messageRow(frame));
     if (expanded.has(frame.seq)) rows.push(rawRow(frame));
   }
-  const wrap = document.querySelector(".messages-wrap");
+  const wrap = $("message-wrap");
   const keep = wrap.scrollTop;
   $("message-rows").replaceChildren(...rows);
   wrap.scrollTop = keep;
@@ -1200,7 +1609,9 @@ function messageRow(frame) {
 function rawRow(frame) {
   let text = frame.raw;
   try { text = JSON.stringify(JSON.parse(frame.raw), null, 2); } catch (error) { /* shown as it came */ }
-  return el("tr", { class: "raw-row" }, el("td", { colSpan: 6 }, el("pre", { text })));
+  const copy = el("button", { class: "btn btn-secondary btn-small", type: "button" }, icon("copy"), el("span", { text: "Copy" }));
+  copy.addEventListener("click", () => copyText(frame.raw, copy));
+  return el("tr", { class: "raw-row" }, el("td", { colSpan: 6 }, copy, el("pre", { text })));
 }
 
 function toggleFrame(seq) {
@@ -1229,6 +1640,7 @@ function tagRow(tag = "", status = "Accepted") {
 
 async function loadSettings() {
   settings = await api("/api/settings");
+  $("charge-tag").value = settings.values.default_id_tag;
 }
 
 async function openSettings() {
@@ -1278,19 +1690,73 @@ buildQuickActions();
 document.querySelectorAll(".tab").forEach((tab) => {
   tab.addEventListener("click", () => {
     activeTab = tab.dataset.tab;
-    document.querySelectorAll(".tab").forEach((other) => other.classList.toggle("active", other === tab));
+    document.querySelectorAll(".tab").forEach((other) => {
+      other.classList.toggle("active", other === tab);
+      other.setAttribute("aria-selected", String(other === tab));
+    });
     for (const name of ["overview", "commands", "config", "messages"]) {
       $(`tab-${name}`).hidden = name !== activeTab;
     }
+    if (activeTab === "messages") renderMessages();
+    if (activeTab === "config" && stationNow) autoReadConfig(stationNow);
   });
 });
+
+$("open-connect").addEventListener("click", showConnect);
+$("public-pill").addEventListener("click", () => { connectMode = "sim"; showConnect(); rerenderConnect(); });
+document.querySelectorAll("#connect-mode button").forEach((button) => {
+  button.addEventListener("click", () => { connectMode = button.dataset.mode; rerenderConnect(); });
+});
+$("charger-id").value = recall(CHARGER_ID_KEY) || "";
+$("charger-id").addEventListener("input", () => {
+  remember(CHARGER_ID_KEY, $("charger-id").value.trim());
+  showPublicError("");
+  rerenderConnect();
+});
+$("charger-host").addEventListener("change", () => {
+  remember(HOST_KEY, $("charger-host").value);
+  rerenderConnect();
+});
+$("copy-url").addEventListener("click", () => copyText($("charger-url").textContent, $("copy-url")));
+$("public-start").addEventListener("click", startPublic);
+$("public-allow").addEventListener("click", allowPublicId);
+$("public-stop").addEventListener("click", stopPublic);
+$("net-test").addEventListener("click", testPublic);
+
+$("open-network").addEventListener("click", showNetwork);
+$("net-filter").addEventListener("input", renderNetwork);
+$("net-problems-only").addEventListener("change", renderNetwork);
+$("net-clear").addEventListener("click", async () => {
+  await api("/api/network/clear", {});
+  netEvents = [];
+  renderNetwork();
+});
+
+$("charge-toggle").addEventListener("click", toggleCharging);
+$("charge-tag").addEventListener("change", saveTag);
+$("quick-connector").addEventListener("change", updateQuickActions);
+$("limit-form").addEventListener("submit", setLimit);
+$("limit-clear").addEventListener("click", clearLimit);
+$("get-details").addEventListener("click", getDetails);
+$("forget").addEventListener("click", async () => {
+  const result = await api(stationPath("/forget"), {});
+  if (!result.ok) toast(result.error);
+  else poll();
+});
+
 document.querySelectorAll("#command-mode button").forEach((button) => {
   button.addEventListener("click", () => switchCommandMode(button.dataset.mode));
 });
 $("command-filter").addEventListener("input", renderCommandList);
+$("command-filter").addEventListener("keydown", (event) => {
+  const first = document.querySelector("#command-list .command-button");
+  if (event.key === "Enter" && first) chooseCommand(first.dataset.command);
+});
 $("command-send").addEventListener("click", sendCommand);
+
 $("config-read").addEventListener("click", readConfig);
 $("config-filter").addEventListener("input", drawConfigRows);
+
 $("message-filter").addEventListener("input", renderMessages);
 $("problems-only").addEventListener("change", renderMessages);
 $("clear-messages").addEventListener("click", async () => {
@@ -1299,67 +1765,20 @@ $("clear-messages").addEventListener("click", async () => {
   expanded = new Set();
   renderMessages();
 });
-$("open-logs").addEventListener("click", async () => {
-  const result = await api("/api/logs/open", {});
-  if (!result.ok) toast(result.error);
-});
-$("forget").addEventListener("click", async () => {
-  const result = await api(stationPath("/forget"), {});
-  if (result.ok) selectStation(null);
-  else toast(result.error);
-});
+for (const id of ["open-logs", "net-open-logs"]) {
+  $(id).addEventListener("click", async () => {
+    const result = await api("/api/logs/open", {});
+    if (!result.ok) toast(result.error);
+  });
+}
+
 $("open-settings").addEventListener("click", openSettings);
 $("settings-cancel").addEventListener("click", () => $("settings-dialog").close());
 $("settings-save").addEventListener("click", saveSettings);
 $("add-tag").addEventListener("click", () => $("tag-rows").append(tagRow()));
-$("charger-host").addEventListener("change", () => {
-  try {
-    localStorage.setItem(HOST_KEY, $("charger-host").value);
-  } catch {
-    // Not remembered: the choice still applies until the page is reloaded.
-  }
-  poll();
-});
-$("copy-url").addEventListener("click", async () => {
-  const url = $("copy-url").dataset.url;
-  try {
-    await navigator.clipboard.writeText(url);
-    toast(`Copied ${url}. Add the charger's ID to the end.`);
-  } catch (error) {
-    toast(url);
-  }
-});
-
-$("open-network").addEventListener("click", () => {
-  showNetwork(!showingNetwork);
-  if (!showingNetwork) poll();
-});
-$("net-filter").addEventListener("input", renderNetwork);
-$("net-problems-only").addEventListener("change", renderNetwork);
-$("net-test").addEventListener("click", testPublic);
-$("net-clear").addEventListener("click", async () => {
-  await api("/api/network/clear", {});
-  netEvents = [];
-  renderNetwork();
-});
-$("net-open-logs").addEventListener("click", async () => {
-  const result = await api("/api/logs/open", {});
-  if (!result.ok) toast(result.error);
-});
-$("public-toggle").addEventListener("click", togglePublic);
-$("public-start").addEventListener("click", startPublic);
-$("public-cancel").addEventListener("click", () => $("public-dialog").close());
-$("public-form").addEventListener("submit", (event) => { event.preventDefault(); startPublic(); });
-$("copy-public").addEventListener("click", async () => {
-  const url = $("copy-public").dataset.url;
-  try {
-    await navigator.clipboard.writeText(url);
-    toast(`Copied ${url}. Add the charger's ID to the end.`);
-  } catch (error) {
-    toast(url);
-  }
-});
 
 loadSettings().catch(() => {});
-poll();
-setInterval(poll, POLL_MS);
+window.addEventListener("DOMContentLoaded", () => { // once oca.js is loaded too
+  poll();
+  setInterval(poll, POLL_MS);
+});

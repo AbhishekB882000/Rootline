@@ -80,7 +80,7 @@ COMMANDS = {
     ),
 }
 _SCHEMA_ROOT = Path(__file__).resolve().parents[1] / "ocpp"
-_MAX_DEPTH = 12  # OCPP schemas don't nest this deep; this only guards a bad file
+_MAX_DEPTH = 40  # OCPP schemas don't nest this deep; this only guards a bad file
 
 
 def request_schema(version: str, action: str) -> dict | None:
@@ -108,5 +108,7 @@ def _expand(node, definitions: dict, depth: int):
         key: _expand(value, definitions, depth + 1)
         for key, value in node.items()
         # customData is the vendor extension point on every 2.0.1 object.
-        if key not in ("definitions", "$schema", "$id", "id", "comment", "customData")
+        if key not in ("definitions", "$schema", "$id", "comment", "customData")
+        # "id" with text is the schema's own name. With a schema it is an OCPP field.
+        and not (key == "id" and isinstance(value, str))
     }

@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import binascii
+import http
 import logging
 import re
 import threading
@@ -46,16 +47,30 @@ _REASONS = {
 }
 
 
-def _basic_user(headers) -> str | None:
-    """Only the user name is kept. A password has no place on screen or in a log."""
+def _basic_auth(headers) -> tuple[str, bytes] | None:
+    """The user name and password, as sent."""
     header = headers.get("Authorization", "")
     if not header.lower().startswith("basic "):
         return None
     try:
-        decoded = base64.b64decode(header[6:], validate=True).decode("utf-8")
+        decoded = base64.b64decode(header[6:], validate=True)
+        user, _, password = decoded.partition(b":")
+        return user.decode("utf-8")[:64], password
     except (binascii.Error, ValueError):
-        return "(unreadable)"
-    return decoded.split(":", 1)[0][:64]
+        return "(unreadable)", b""
+
+
+def station_id_from(path: str, remote: str, public: bool) -> str | None:
+    """The charge point's ID: the last part of the URL path, or its address if none."""
+    try:
+        station_id = extract_charge_point_id(path)
+    except ValueError:  # a path urlparse can't read
+        station_id = None
+    if not station_id and not public and remote != "unknown":
+        # No ID in the URL (ws://<PC>:9091): the older CSMS ignored the path, so
+        # chargers set up for it still connect, named after their address.
+        return f"CP-{remote.replace(':', '-')}"
+    return station_id
 
 
 def public_refusal(station_id: str | None, allowed: list[str]) -> str | None:
@@ -148,6 +163,14 @@ class LoggedProtocol(WebSocketServerProtocol):
         self._log(f"asked for {_clip(path, 200)!r}: {describe_request(headers)}")
         return path, headers
 
+    async def process_request(self, path, request_headers):
+        where, _ = self._where_who()
+        remote = self._peer[0] if self._peer else "unknown"
+        if station_id_from(path, remote, where == "Public") in self._csms.blocked:
+            text = b"An OCA test is keeping this charger offline\n"
+            return http.HTTPStatus.SERVICE_UNAVAILABLE, [], text
+        return await super().process_request(path, request_headers)
+
     def write_http_response(self, status, headers, body=None) -> None:
         # Logged before the answer goes out: once the charger has its 101 it may send
         # at once, and the CSMS must be ready for it by then.
@@ -174,7 +197,8 @@ class LoggedProtocol(WebSocketServerProtocol):
             if body:
                 lines = body.decode("utf-8", "replace").strip().splitlines()
                 reason = f": {_clip(lines[0], 200)}" if lines else ""
-            self._log(f"got {status.value} {status.phrase}{reason}", "problem")
+            level = "info" if status.value == 503 else "problem"
+            self._log(f"got {status.value} {status.phrase}{reason}", level)
         super().write_http_response(status, headers, body)
 
     def connection_lost(self, exc) -> None:
@@ -212,6 +236,9 @@ class CsmsServer:
         self._loop = asyncio.new_event_loop()
         self._live: dict[str, Station16 | Station201] = {}
         self._closing: set[asyncio.Task] = set()
+        # For the OCA tests: chargers kept offline, and who to tell of a connection.
+        self.blocked: set[str] = set()
+        self.on_connect_hook = None
         self._stop: asyncio.Event | None = None
         self._ready = threading.Event()
         self._startup_error: OSError | None = None
@@ -228,6 +255,27 @@ class CsmsServer:
         if self._stop is not None and self._thread.is_alive():
             self._loop.call_soon_threadsafe(self._stop.set)
             self._thread.join(timeout=15)
+
+    @property
+    def loop(self) -> asyncio.AbstractEventLoop:
+        return self._loop
+
+    def live_station(self, station_id: str):
+        return self._live.get(station_id)
+
+    async def block(self, station_id: str) -> None:
+        """Cut a charger off, and refuse it until unblock()."""
+        self.blocked.add(station_id)
+        station = self._live.get(station_id)
+        if station is not None:
+            await station._connection.close(1001, "Offline test")
+            for _ in range(100):
+                if self._live.get(station_id) is not station:
+                    break
+                await asyncio.sleep(0.05)
+
+    def unblock(self, station_id: str) -> None:
+        self.blocked.discard(station_id)
 
     def _run(self) -> None:
         asyncio.set_event_loop(self._loop)
@@ -288,16 +336,10 @@ class CsmsServer:
             # The relay doesn't pass on the charger's own address.
             remote = f"the public address ({self.tunnel.relay})"
         path = websocket.path
-        try:
-            station_id = extract_charge_point_id(path)
-        except ValueError:  # a path urlparse can't read
-            station_id = None
-        named_by_address = False
-        if not station_id and not public and remote != "unknown":
-            # No ID in the URL (ws://<PC>:9091): the older CSMS ignored the path, so
-            # chargers set up for it still connect, named after their address.
-            station_id = f"CP-{remote.replace(':', '-')}"
-            named_by_address = True
+        station_id = station_id_from(path, remote, public)
+        named_by_address = bool(station_id) and station_id != station_id_from(
+            path, "unknown", public
+        )
         protocol = self._protocol(websocket)
 
         reason = self._refusal(websocket, station_id, protocol) or (
@@ -320,12 +362,13 @@ class CsmsServer:
                 station_id, "A new connection with this ID replaced the open one"
             )
             self._close_later(previous._connection)
+        basic = _basic_auth(websocket.request_headers)
+        # Only the user name is kept. A password has no place on screen or in a log.
         self.store.connected(
-            station_id,
-            VERSIONS[protocol],
-            remote,
-            _basic_user(websocket.request_headers),
+            station_id, VERSIONS[protocol], remote, basic[0] if basic else None
         )
+        if self.on_connect_hook is not None:
+            self.on_connect_hook(station_id, basic)
         self.net(
             "OCPP", f"{station_id} connected ({who}, OCPP {VERSIONS[protocol]})", "ok"
         )
