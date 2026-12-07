@@ -13,7 +13,7 @@ from typing import Literal
 import numpy as np
 
 from oscilloscope.drivers.errors import AcquisitionError, InvalidResponse, UnsupportedFeature
-from oscilloscope.drivers.scpi_driver import ScpiOscilloscopeDriver, channel_index
+from oscilloscope.drivers.scpi_driver import AUTOSCALE_TIMEOUT_S, ScpiOscilloscopeDriver, channel_index
 from oscilloscope.models.measurement import MeasurementResult
 from oscilloscope.models.settings import ChannelSettings, FrontPanel
 from oscilloscope.models.waveform import Waveform
@@ -109,7 +109,7 @@ class KeysightInfiniiVisionDriver(ScpiOscilloscopeDriver):
 
     def autoscale(self) -> None:
         self.write(":AUT")
-        self.query("*OPC?")
+        self.wait_complete(AUTOSCALE_TIMEOUT_S)
 
     def read_front_panel(self) -> FrontPanel:
         channels = {}

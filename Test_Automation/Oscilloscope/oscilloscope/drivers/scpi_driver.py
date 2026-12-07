@@ -37,6 +37,9 @@ from oscilloscope.models.waveform import Waveform
 
 LOGGER = logging.getLogger(__name__)
 
+#: Autoscale takes seconds (DSOX1204A: about 2 to 3 s), longer than the usual 2 s reply time-out.
+AUTOSCALE_TIMEOUT_S = 10.0
+
 #: Many scopes answer a measurement they can't make with 9.9E37 ("no value").
 NO_VALUE = 9.9e37
 MEASUREMENT_UNITS = {"FREQ": "Hz", "PERIOD": "s", "VPP": "V", "VMAX": "V", "VMIN": "V", "VAVG": "V", "VRMS": "V",
@@ -238,6 +241,18 @@ class ScpiOscilloscopeDriver(BaseOscilloscopeDriver):
         return (not errors), "; ".join(errors)
 
     # ---- shared helpers for adapters ---------------------------------------------------
+
+    def wait_complete(self, timeout_s: float) -> None:
+        """``*OPC?`` with a longer time-out than usual, for a command that takes seconds (autoscale).
+
+        The normal time-out comes back afterwards, also when the wait fails."""
+        transport = self.transport
+        normal = transport.timeout_ms
+        transport.timeout_ms = max(normal, int(timeout_s * 1000))
+        try:
+            self.query("*OPC?")
+        finally:
+            transport.timeout_ms = normal
 
     def wait_until(self, done: Callable[[], bool], timeout_s: float, poll_s: float = 0.02) -> bool:
         """Poll ``done`` until it is true or ``timeout_s`` passes."""

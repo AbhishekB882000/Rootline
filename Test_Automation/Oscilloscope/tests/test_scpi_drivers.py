@@ -23,7 +23,7 @@ from oscilloscope.drivers.manufacturer_adapters import (
     TektronixTbsDriver,
 )
 from oscilloscope.drivers.registry import adapter_for
-from oscilloscope.drivers.scpi_driver import GenericScpiDriver, channel_index, interface_of
+from oscilloscope.drivers.scpi_driver import AUTOSCALE_TIMEOUT_S, GenericScpiDriver, channel_index, interface_of
 
 IDNS = {
     "KEYSIGHT TECHNOLOGIES,DSOX1204G,CN60000000,2.12.2019071000": KeysightInfiniiVisionDriver,
@@ -277,6 +277,41 @@ class RohdeSchwarz(unittest.TestCase):
         drv.configure_channel("CH2", True, 1.0, 0.0, "AC", 1.0)
         self.assertIn("CHAN2:COUP ACL", t.written)
         self.assertIn("PROB2:SET:ATT:MAN 1", t.written)
+
+
+class Autoscale(unittest.TestCase):
+    """Autoscale takes seconds: its *OPC? waits up to AUTOSCALE_TIMEOUT_S, everything else keeps 2 s.
+    On 2026-12-07 the DSOX1204A answered after the 2 s time-out every time (late reply, -410 / -420)."""
+
+    class Timed(ScriptedTransport):
+        def __init__(self, **kw) -> None:  # type: ignore[no-untyped-def]
+            super().__init__(**kw)
+            self.opc_timeouts: list[int] = []
+
+        def query(self, command: str) -> str:
+            if command == "*OPC?":
+                self.opc_timeouts.append(self.timeout_ms)
+            return super().query(command)
+
+    def test_each_vendor_waits_long_enough_then_restores(self) -> None:
+        for cls, command in ((KeysightInfiniiVisionDriver, ":AUT"), (RigolDriver, ":AUT"),
+                             (RohdeSchwarzRtbDriver, "AUT"), (TektronixTbsDriver, "AUTOS EXEC")):
+            with self.subTest(cls.__name__):
+                t = self.Timed()
+                drv = connect(cls, t)
+                drv.autoscale()
+                self.assertEqual(t.written[-1], command)
+                self.assertEqual(t.opc_timeouts, [int(AUTOSCALE_TIMEOUT_S * 1000)])
+                self.assertEqual(t.timeout_ms, 2000)
+
+    def test_normal_time_out_comes_back_after_a_failure(self) -> None:
+        from oscilloscope.drivers.errors import InstrumentTimeout
+
+        t = self.Timed(queries={"*OPC?": InstrumentTimeout("no reply")})
+        drv = connect(KeysightInfiniiVisionDriver, t)
+        with self.assertRaises(InstrumentTimeout):
+            drv.autoscale()
+        self.assertEqual(t.timeout_ms, 2000)
 
 
 class GenericAndLimited(unittest.TestCase):

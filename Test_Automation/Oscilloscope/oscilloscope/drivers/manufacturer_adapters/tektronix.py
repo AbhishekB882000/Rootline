@@ -15,7 +15,7 @@ from typing import Literal
 import numpy as np
 
 from oscilloscope.drivers.errors import InvalidResponse, UnsupportedFeature
-from oscilloscope.drivers.scpi_driver import ScpiOscilloscopeDriver, channel_index
+from oscilloscope.drivers.scpi_driver import AUTOSCALE_TIMEOUT_S, ScpiOscilloscopeDriver, channel_index
 from oscilloscope.models.measurement import MeasurementResult
 from oscilloscope.models.waveform import Waveform
 
@@ -85,7 +85,7 @@ class TektronixTbsDriver(ScpiOscilloscopeDriver):
 
     def autoscale(self) -> None:
         self.write("AUTOS EXEC")
-        self.query("*OPC?")
+        self.wait_complete(AUTOSCALE_TIMEOUT_S)
 
     def acquire_waveform(self, ch: str) -> Waveform:
         n = channel_index(ch)
