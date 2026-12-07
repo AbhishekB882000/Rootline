@@ -1,0 +1,4 @@
+# The look comes from the Bluetooth tool next to this one (ble_ate.ui.theme); it needs only PySide6.
+PySide6>=6.6,<7      # window
+pymodbus>=3.10,<4    # Modbus RTU to the relay card, as main.py (3.10 added device_id=)
+pyserial>=3.5,<4     # COM ports, used by pymodbus

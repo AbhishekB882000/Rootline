@@ -172,6 +172,22 @@ export const builtInTools: Tool[] = [
     links: [],
   },
   {
+    id: 'tool-ev-simulator',
+    name: 'EV Simulator',
+    category: 'test_automation',
+    purpose:
+      'Sets the EV simulator\'s CP to 12 V (state A), 9 V (state B) or 6 V (state C) through the custom I/O relay card over Modbus RTU (USB-RS485, slave 0x70, 9600 baud, as the console tool main.py). Switches only the simulator\'s relays and keeps the card\'s others, one switch at a time, and reports success only when the relays read back as expected. Also switches single relays (register FC 06 or coil FC 05), reads the status register, and logs every operation with a timestamp. Which relays give which voltage is set once in Voltage map; the buttons stay disabled until then. A read-back confirms the relays, not the CP voltage: measure it with the Oscilloscope.',
+    usage:
+      'Launch, choose the relay card\'s COM port (slave ID 0x70 and 9600 baud are the defaults) and Connect; nothing is switched on start or connect. First time: switch relays one by one under Relays while measuring the CP, then save them in Voltage map (Use current relays) and tick Verified. Then press 12 V, 9 V or 6 V. Disconnect leaves the relays as they are. Close main.py first: only one program can use the COM port. Needs the Bluetooth folder next to it (for the look); the first launch creates the virtual environment.',
+    integration: 'integrated',
+    location: 'Test_Automation\\EV_Simulator',
+    quickAccess: true,
+    launcher: 'EV_Simulator.bat',
+    createdAt: at(0, 9),
+    updatedAt: at(0, 9),
+    links: [],
+  },
+  {
     id: 'tool-evac-testing',
     name: 'EVAC Testing',
     category: 'test_automation',

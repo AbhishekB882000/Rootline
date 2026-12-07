@@ -21,12 +21,12 @@ robocopy "%ROOT%" "%STAGE%" /E /NFL /NDL /NJH /NJS /NP ^
       "%ROOT%\Test_Automation\Load_Sim\logs" "%ROOT%\Test_Automation\Energy Meter\logs" ^
       "%ROOT%\Test_Automation\Calibration\logs" "%ROOT%\Test_Automation\Calibration\sessions" ^
       "%ROOT%\Test_Automation\Calibration\reports" ^
-      "%ROOT%\Test_Automation\Oscilloscope\logs" "%ROOT%\Test_Automation\Oscilloscope\sessions" ^
+      "%ROOT%\Test_Automation\Oscilloscope\logs" "%ROOT%\Test_Automation\Oscilloscope\sessions" "%ROOT%\Test_Automation\EV_Simulator\logs" ^
       "%ROOT%\Test_Automation\EVAC Testing\logs" "%ROOT%\Test_Automation\EVAC Testing\Results" ^
       "%ROOT%\Test_Automation\EVAC Testing\certs" "%ROOT%\Test_Automation\EVAC Testing\sim_assets" ^
   /XF serial_settings.json brownout.json energy_meter_settings.json "%ROOT%\Test_Automation\DLB\settings.json" *.tsbuildinfo *.pyc ^
       profiles.json settings_config.json automation_config.json power_restore.json ^
-      can_adapter.json auto_load.json load_sim_settings.json load_sim_session.json* calibration_settings.json oscilloscope_settings.json ^
+      can_adapter.json auto_load.json load_sim_settings.json load_sim_session.json* calibration_settings.json oscilloscope_settings.json ev_simulator_settings.json ^
       *.json.bak
 if errorlevel 8 goto :failed
 

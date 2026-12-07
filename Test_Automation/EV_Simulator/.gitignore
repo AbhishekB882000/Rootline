@@ -1,0 +1,6 @@
+.venv/
+__pycache__/
+*.pyc
+/logs/
+ev_simulator_settings.json
+*.tmp

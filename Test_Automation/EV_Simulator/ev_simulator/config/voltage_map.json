@@ -1,0 +1,20 @@
+{
+  "_about": "Relay bits (0-15, as in main.py) that are ON for each CP voltage. null = not set up. Set 'verified' only after measuring the CP voltage of each state.",
+  "states": {
+    "12V": [
+      0
+    ],
+    "9V": [
+      0,
+      1
+    ],
+    "6V": [
+      0,
+      1,
+      2
+    ]
+  },
+  "verified": false,
+  "verified_note": "Relay roles from the bench, 2026-12-07: relay 0 = simulator ON, relay 1 = 12 V to 9 V, relay 2 = 9 V to 6 V. Tick Verified after measuring the CP levels.",
+  "on_failure": null
+}
