@@ -1,0 +1,49 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://rootline.local/schema/config.schema.json",
+  "title": "Rootline per-user configuration (%APPDATA%\\Rootline\\config.json)",
+  "description": "Read by every Python tool (rootline_common.config) and by the Rootline agent. Unknown top-level keys are allowed (an older tool can read a newer file); the readers log a warning for them.",
+  "type": "object",
+  "required": ["schemaVersion"],
+  "properties": {
+    "schemaVersion": { "type": "integer", "const": 1 },
+    "dataRoot": {
+      "description": "Folder for all test data. null = not set yet: no session can start.",
+      "type": ["string", "null"],
+      "minLength": 1
+    },
+    "ports": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "agent": { "$ref": "#/$defs/port" },
+        "portal": { "$ref": "#/$defs/port" },
+        "dlb": { "$ref": "#/$defs/port" },
+        "ocpp": { "$ref": "#/$defs/port" },
+        "ocppWs": { "$ref": "#/$defs/port" },
+        "rms": { "$ref": "#/$defs/port" },
+        "evac": { "$ref": "#/$defs/port" },
+        "evacCsmsHttp": { "$ref": "#/$defs/port" }
+      }
+    },
+    "certsDir": { "type": ["string", "null"], "minLength": 1 },
+    "minFreeSpaceMB": { "type": "integer", "minimum": 0 },
+    "tools": {
+      "description": "Per-tool settings, keyed by tool code (BLE-ATE, LOAD-SIM, ...). Free-form.",
+      "type": "object",
+      "additionalProperties": { "type": "object" }
+    },
+    "network": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "csmsBind": { "enum": ["adapter", "loopback", "all"] },
+        "csmsAdapterIp": { "type": ["string", "null"] },
+        "allowAllInterfaces": { "type": "boolean" }
+      }
+    }
+  },
+  "$defs": {
+    "port": { "type": "integer", "minimum": 1, "maximum": 65535 }
+  }
+}

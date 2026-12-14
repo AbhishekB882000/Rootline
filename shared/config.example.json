@@ -1,0 +1,18 @@
+{
+  "schemaVersion": 1,
+  "dataRoot": "E:\\RootlineData",
+  "ports": {
+    "agent": 47800,
+    "portal": 5173,
+    "dlb": 5000,
+    "ocpp": 5100,
+    "ocppWs": 9000,
+    "rms": 5200,
+    "evac": 5300,
+    "evacCsmsHttp": 9080
+  },
+  "certsDir": null,
+  "minFreeSpaceMB": 1024,
+  "tools": {},
+  "network": { "csmsBind": "adapter", "csmsAdapterIp": null, "allowAllInterfaces": false }
+}
