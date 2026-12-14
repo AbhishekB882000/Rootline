@@ -9,9 +9,10 @@ screen, so passing against it says nothing about a real charger.
 
 import argparse
 import asyncio
-from datetime import datetime, timezone
+from datetime import timezone
 
 import websockets
+from rootline_common import timeutil
 from websockets.exceptions import ConnectionClosed
 
 from ocpp import v16, v201
@@ -23,7 +24,7 @@ from ocpp.v201 import call_result as result201
 
 
 def now() -> str:
-    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return timeutil.now().astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 class Charger16(v16.ChargePoint):

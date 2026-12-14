@@ -16,6 +16,8 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Callable
 
+from rootline_common import timeutil
+
 from csms.oca.engine import Context, Failed, Inconclusive, iso, parse_time
 
 TEST_ROOTS = json.loads(
@@ -1292,7 +1294,7 @@ async def offline_meter_values(c: Context):
     await c.go_offline()
     await c.pause(interval * 3.5, "at least 3 meter values while offline")
     await c.go_online(keep_anchor=True)
-    back = datetime.now(timezone.utc)
+    back = timeutil.now().astimezone(timezone.utc)
     times = [previous]
     while times[-1] < back - timedelta(seconds=interval + c.v["meter_deviation"]):
         message = await c.expect(
@@ -1683,7 +1685,7 @@ async def _installed(c: Context, signed=False) -> None:
 def _update(location: str, **extra) -> dict:
     return {
         "location": location,
-        "retrieveDate": iso(datetime.now(timezone.utc)),
+        "retrieveDate": iso(timeutil.now().astimezone(timezone.utc)),
         **extra,
     }
 
@@ -2149,7 +2151,7 @@ def _profile(
 ) -> dict:
     """A charging profile. ``early`` starts it "max time deviation" ago, so that it is
     surely active, and the document's tables count from there."""
-    start = datetime.now(timezone.utc)
+    start = timeutil.now().astimezone(timezone.utc)
     if early:
         start -= timedelta(seconds=c.deviation)
     unit = c.v["rate_unit"]
@@ -2174,7 +2176,9 @@ def _profile(
     }
     if valid is not None:
         profile["validFrom"] = iso(start)
-        end = datetime.now(timezone.utc) + timedelta(seconds=c.deviation + valid)
+        end = timeutil.now().astimezone(timezone.utc) + timedelta(
+            seconds=c.deviation + valid
+        )
         profile["validTo"] = iso(end)
     return profile
 
@@ -2186,7 +2190,7 @@ def _started(profile: dict) -> datetime:
 async def _composite(c: Context, duration: int) -> tuple[datetime, list[tuple]]:
     """Ask for the composite schedule, and check everything but the limits."""
     unit = c.v["rate_unit"]
-    asked = datetime.now(timezone.utc)
+    asked = timeutil.now().astimezone(timezone.utc)
     answer = await c.call(
         "GetCompositeSchedule",
         {"connectorId": c.connector, "duration": duration, "chargingRateUnit": unit},
@@ -2676,7 +2680,7 @@ async def _signed_update(c: Context, signature: str) -> None:
         "requestId": random.randint(1, 1_000_000),
         "firmware": {
             "location": c.v["firmware_url"],
-            "retrieveDateTime": iso(datetime.now(timezone.utc)),
+            "retrieveDateTime": iso(timeutil.now().astimezone(timezone.utc)),
             "signingCertificate": c.v["signing_certificate"],
             "signature": signature,
         },

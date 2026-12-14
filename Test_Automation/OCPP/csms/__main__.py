@@ -5,23 +5,19 @@ from __future__ import annotations
 import argparse
 import json
 import logging
-import logging.handlers
 import socket
 import sys
 import threading
 import time
 import urllib.request
 import webbrowser
-from pathlib import Path
 
+from csms import files
 from csms.server import CsmsServer
-from csms.state import Store
+from csms.state import DEFAULT_SETTINGS, Store
 from csms.tunnel import PublicTunnel
 from csms.web import create_app
 
-ROOT = Path(__file__).resolve().parents[1]
-DATA_DIR = ROOT / "csms_data"
-LOG_DIR = ROOT / "logs"
 UI_HOST = "127.0.0.1"
 DEFAULT_UI_PORT = 5100
 
@@ -43,15 +39,17 @@ def _already_running(port: int) -> bool:
 
 
 def _log_to_file() -> None:
-    """Library and server errors go to a file: the screen shows the messages."""
-    LOG_DIR.mkdir(parents=True, exist_ok=True)
-    handler = logging.handlers.RotatingFileHandler(
-        LOG_DIR / "csms.log", maxBytes=1_000_000, backupCount=2, encoding="utf-8"
-    )
-    handler.setFormatter(logging.Formatter("%(asctime)s %(name)s %(message)s"))
-    handler.setLevel(logging.WARNING)
-    logging.basicConfig(level=logging.WARNING, handlers=[handler], force=True)
+    """Library and server errors, and the network log, go to the Rootline app log
+    (%LOCALAPPDATA%\\Rootline\\Logs\\OCPP.log): the screen shows the messages."""
+    from rootline_common import applog
+
+    try:
+        applog.setup(files.CODE)
+    except OSError as error:
+        logging.basicConfig(level=logging.WARNING)
+        logging.getLogger("csms").error("File logging disabled: %s", error)
     logging.getLogger("werkzeug").setLevel(logging.ERROR)
+    logging.getLogger("websockets").setLevel(logging.WARNING)
 
 
 def main(argv=None) -> int:
@@ -77,7 +75,8 @@ def main(argv=None) -> int:
         return 1
 
     _log_to_file()
-    store = Store(DATA_DIR, LOG_DIR)
+    files.move_out_of_install_folder([*DEFAULT_SETTINGS, "next_transaction_id"])
+    store = Store()
     server = CsmsServer(store, port=args.ws_port or store.setting("ws_port"))
     try:
         server.start()
@@ -99,16 +98,31 @@ def main(argv=None) -> int:
         tunnel.start(store.setting("public_port"))
         _print_public(tunnel)
 
+    from rootline_common import lifecycle, runinfo
+
+    def on_exit() -> None:
+        """Once, from whichever comes first: Stop in Rootline, Ctrl+C, closing the
+        console window, or the screen's server ending."""
+        try:
+            store.shutdown("CSMS closed")
+            tunnel.stop()
+            server.stop()
+        finally:
+            runinfo.unregister(files.CODE)
+
+    exit_once = lifecycle.install_shutdown(on_exit)
+    runinfo.register(files.CODE, url=url, shutdown_url=f"{url}/api/shutdown")
     if not args.no_browser:
         threading.Timer(1.0, webbrowser.open, args=(url,)).start()
     print(f"Screen: {url}")
     print(f"Charge points connect to: ws://<this PC>:{server.port}/<ChargePointId>")
     print("Close this window to stop the CSMS.")
     try:
-        create_app(store, server, LOG_DIR).run(host=UI_HOST, port=args.ui_port)
+        create_app(store, server, on_exit=exit_once).run(
+            host=UI_HOST, port=args.ui_port
+        )
     finally:
-        tunnel.stop()
-        server.stop()
+        exit_once()
     return 0
 
 

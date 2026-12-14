@@ -45,7 +45,7 @@ How it works: the CSMS connects out to the free public relay [bore.pub](https://
 - **bore.pub is a free service with no guarantee.** If it's down, the top bar shows **Public address reconnecting**, with the reason below it. The CSMS keeps trying.
 - **A SIM locked to the manufacturer's servers** (a private APN) can't reach bore.pub either. If the charger still times out while the top bar shows **Public address open**, use Wi-Fi or Ethernet instead.
 
-**Charger not connecting?** Click **Network log** on the left. It shows what happens before any OCPP message, newest first, and also writes it to `logs\network <date>.log`:
+**Charger not connecting?** Click **Network log** on the left. It shows what happens before any OCPP message, newest first, and also writes it to the CSMS log and to `network.log` in the session folder of each charger connected at the time:
 
 - **Relay:** connecting to bore.pub, the port it gave, drops and retries. Once a minute with no connections it says so.
 - **Public:** each connection to the public address, numbered (`#1`, `#2`, ...), as it arrives. Then what the charger sent, the CSMS's answer, and how long it lasted and who closed it. A charger set to `wss://` shows up here as a TLS handshake.
@@ -91,16 +91,27 @@ A pre-check for OCPP 1.6 certification. Click **OCA tests** on the left, or on a
 - **The car may stay plugged in** between tests that allow it. The OCTT would start each test from an idle charger.
 - **Some tests run only if you tick them:** the ones that install firmware or a certificate, or need a fault. The certificates are test roots whose private keys don't exist, and they are removed afterwards. On a charger that holds only one root certificate, they may replace the real one.
 - **File tests** need a server you run (FTP or HTTP), because this CSMS doesn't host files.
-- **The Basic auth password** is kept in memory only, and masked in the results. The normal message log in `logs\` isn't masked.
+- **The Basic auth password** is kept in memory only, and masked in the results. The normal message log (`ocpp_messages.log`) isn't masked.
 - **While a test runs** the CSMS answers that charger as the test needs, not as Settings say, and other commands to it are refused.
 
-Results and settings are kept in `csms_data\`. The cases are in `csms/oca/cases.py`. They were written from *Test case document OCTT for OCPP 1.6* (2026-02) and *OCPP 1.6 Test Procedure & Test Plans* V2.4.1. `tests/csms/test_oca.py` runs all 100 against a simulated charger that follows the documents, and plants single faults that the tests must find.
+Settings are kept in `%APPDATA%\Rootline\config.json` and the results in `%APPDATA%\Rootline\OCPP\oca\`. The cases are in `csms/oca/cases.py`. They were written from *Test case document OCTT for OCPP 1.6* (2026-02) and *OCPP 1.6 Test Procedure & Test Plans* V2.4.1. `tests/csms/test_oca.py` runs all 100 against a simulated charger that follows the documents, and plants single faults that the tests must find.
 
 **Settings** choose how the CSMS answers, so you can test the charger's reaction: the boot answer (Accepted, Pending or Rejected), heartbeat interval, the status of each tag and of unlisted tags, and the DataTransfer answer.
 
 **What counts as a problem:** a message that breaks the schema or isn't valid OCPP-J, a binary frame, a message ID over 36 characters, a charger ID over 48 characters, an answer to nothing, a command with no answer in time, an answer that breaks the schema, and a stop or update for an unknown transaction. Connections it refuses, and why, are listed on **Connect a charger**. A `CALLERROR` the charger sends in answer to a command is shown, but isn't counted, because refusing can be correct behaviour. No flagged problems doesn't mean a charger conforms: only the checks above are made, and there's no check of message order, timing or firmware behaviour.
 
-**Evidence:** every frame goes to `logs\<charger>_<date>.log`, in UTC. Clear screen doesn't touch it. Errors in the CSMS itself go to `logs\csms.log`.
+**Evidence:** every frame goes to `ocpp_messages.log` in the connection's session folder, in UTC. Clear screen doesn't touch it. Errors in the CSMS itself go to the CSMS log, `%LOCALAPPDATA%\Rootline\Logs\OCPP.log`.
+
+### Where are my files?
+
+In your Rootline data folder: `{dataRoot}\OCPP\<YYYY-MM>\<session>\`. Set or change it in the portal under Settings.
+
+- **One session per charger connection.** It starts when the CSMS accepts the WebSocket and is named after the charge point ID and the start time, for example `OCPP_CP001_2026-12-14_09-30-05_UTC+0530`. It holds `session.json`, `ocpp_messages.log` (every frame) and `network.log` (connection events while it was open).
+- **It ends when the connection closes:** `completed` for a normal close (code 1000), `failed` for any other close code, `aborted` when the CSMS is closed while the charger is connected. A new connection with the same ID ends the old session first.
+- **No data folder set:** chargers are refused, with the reason under **Refused connections**, and the top of the screen has a **Choose data folder** button. Nothing is ever written in the program folder.
+- **A write error** (disk full, drive gone) shows **LOGGING FAILED** at the top and marks the session `failed`.
+- **Open session folder** (Messages tab) opens the selected charger's session; **Open data folder** (Network log) opens `{dataRoot}\OCPP`.
+- **Older versions** kept `csms_data\` and `logs\` in the program folder. On the first start the settings and OCA results are moved to `%APPDATA%\Rootline` and the old files renamed `*.migrated`. The old `logs\` folder is left as it is: move it into your data folder if you need it.
 
 **Limits:**
 
@@ -109,7 +120,7 @@ Results and settings are kept in `csms_data\`. The cases are in `csms/oca/cases.
 - **No security for a shared network.** The screen answers only on this PC, but the charger port (9091) is open to your network and any device that reaches it can connect as a charger. Use a test network. With the public address on, the charger port is reachable from the internet too (see above).
 - **Certificates:** `SignCertificate` is always rejected and the 15118 certificate requests fail, because there's no certificate authority behind it.
 - **Firmware and diagnostics:** it sends `UpdateFirmware` and `GetDiagnostics` with the URL you give, but doesn't host the files.
-- **Screen state isn't saved.** Connectors, transactions and messages are held in memory and start empty after a restart. Settings and the next transaction ID are kept in `csms_data\`, and the logs stay on disk.
+- **Screen state isn't saved.** Connectors, transactions and messages are held in memory and start empty after a restart. Settings and the next transaction ID are kept in `config.json`, and the logs stay in the session folders.
 - **Port:** change it in Settings and restart, or start with `--ws-port`.
 
 **No charger to hand?** Run `.venv\Scripts\python.exe examples\simulated_charger.py --version 1.6` to try the screen. It only does enough to exercise the screen, so passing against it says nothing about a real charger.

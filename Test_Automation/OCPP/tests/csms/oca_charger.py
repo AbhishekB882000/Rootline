@@ -14,6 +14,7 @@ import time
 from datetime import datetime, timezone
 
 import websockets
+from rootline_common import timeutil
 from websockets.exceptions import ConnectionClosed, InvalidStatusCode
 
 from csms.oca.cases import TEST_ROOTS
@@ -62,7 +63,7 @@ CHANGEABLE = {
 
 
 def now() -> str:
-    moment = datetime.now(timezone.utc)
+    moment = timeutil.now().astimezone(timezone.utc)
     return moment.strftime("%Y-%m-%dT%H:%M:%S.") + f"{moment.microsecond // 1000:03d}Z"
 
 

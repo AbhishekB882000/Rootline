@@ -2,16 +2,16 @@
 
 The second part is the PICS of the test plan (Appendix A): it decides which cases apply.
 Most of it is read from the charger's configuration, and the rest is asked once.
+Both are kept in config.json, ``tools.OCPP.oca`` (csms/files.py).
 """
 
 from __future__ import annotations
 
 import copy
-import json
 import logging
-import os
 import threading
-from pathlib import Path
+
+from csms import files
 
 LOGGER = logging.getLogger("csms")
 
@@ -135,8 +135,7 @@ FEATURES = {
 
 
 class OcaSettings:
-    def __init__(self, data_dir: Path):
-        self._path = Path(data_dir) / "oca.json"
+    def __init__(self):
         self._lock = threading.Lock()
         self._values = dict(DEFAULTS)
         self._features: dict[str, dict[str, bool]] = {}
@@ -145,10 +144,10 @@ class OcaSettings:
         self._load()
 
     def _load(self) -> None:
+        saved = files.load_settings(files.OCA_SECTION)
         try:
-            saved = json.loads(self._path.read_text(encoding="utf-8"))
             values, features = saved["values"], saved["features"]
-        except (OSError, ValueError, KeyError, TypeError):
+        except (KeyError, TypeError):
             return
         if isinstance(values, dict):
             for name, value in values.items():
@@ -164,13 +163,8 @@ class OcaSettings:
 
     def _save(self) -> None:
         data = {"values": self._values, "features": self._features}
-        temporary = self._path.with_suffix(".tmp")
-        try:
-            self._path.parent.mkdir(parents=True, exist_ok=True)
-            temporary.write_text(json.dumps(data, indent=2), encoding="utf-8")
-            os.replace(temporary, self._path)
-        except OSError:
-            LOGGER.exception("Could not save the OCA test settings")
+        if not files.save_settings(copy.deepcopy(data), section=files.OCA_SECTION):
+            LOGGER.error("The OCA test settings were not saved (see above)")
 
     @staticmethod
     def _bad(name, value) -> bool:

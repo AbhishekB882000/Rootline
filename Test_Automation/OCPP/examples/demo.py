@@ -2,9 +2,10 @@
 
 import asyncio
 import logging
-from datetime import datetime, timezone
+from datetime import timezone
 
 import websockets
+from rootline_common import timeutil
 
 from ocpp.charge_point import extract_charge_point_id
 from ocpp.exceptions import NotImplementedError as OcppNotImplemented
@@ -18,7 +19,7 @@ logging.getLogger("ocpp").setLevel(logging.CRITICAL)
 
 
 def now() -> str:
-    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return timeutil.now().astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 class Traced:

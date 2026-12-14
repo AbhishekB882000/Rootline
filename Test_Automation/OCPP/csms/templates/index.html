@@ -32,6 +32,8 @@
     </div>
   </header>
 
+  <p class="banner" id="data-folder-banner" hidden>No Rootline data folder is set, so chargers are refused: every connection is saved there. <button class="btn btn-secondary btn-small" id="pick-data-root" type="button">Choose data folder</button></p>
+  <p class="banner" id="logging-banner" hidden></p>
   <p class="banner" id="restart-banner" hidden></p>
   <p class="banner" id="public-banner" hidden></p>
 
@@ -101,10 +103,10 @@
         <div class="detail-head">
           <div>
             <h1>Network log</h1>
-            <p class="meta">What happens before any OCPP message: the public address relay, each connection that arrives, the request a charger sends and how the CSMS answers. Newest first. Also saved to <code>logs\network &lt;date&gt;.log</code>.</p>
+            <p class="meta">What happens before any OCPP message: the public address relay, each connection that arrives, the request a charger sends and how the CSMS answers. Newest first. Also saved in each connected charger's session folder (<code>network.log</code>) and in the CSMS log.</p>
           </div>
           <div class="toolbar">
-            <button class="btn btn-secondary btn-small" id="net-open-logs" type="button">Open log folder</button>
+            <button class="btn btn-secondary btn-small" id="net-open-logs" type="button">Open data folder</button>
             <button class="btn btn-secondary btn-small" id="net-clear" type="button">Clear screen</button>
           </div>
         </div>
@@ -342,11 +344,11 @@
                 <label class="check"><input type="checkbox" id="problems-only"> Problems only</label>
               </div>
               <div class="toolbar">
-                <button class="btn btn-secondary btn-small" id="open-logs" type="button">Open log folder</button>
+                <button class="btn btn-secondary btn-small" id="open-logs" type="button">Open session folder</button>
                 <button class="btn btn-secondary btn-small" id="clear-messages" type="button">Clear screen</button>
               </div>
             </div>
-            <p class="meta">Newest first. Select a row to see the full message. Everything is also saved in the log folder, including what you clear from here.</p>
+            <p class="meta">Newest first. Select a row to see the full message. Everything is also saved in this connection's session folder (<code>ocpp_messages.log</code>), including what you clear from here.</p>
             <div class="table-wrap messages-wrap" id="message-wrap">
               <table class="messages">
                 <thead><tr><th>Time</th><th>Direction</th><th>Type</th><th>Action</th><th>Result</th><th class="num">ms</th></tr></thead>

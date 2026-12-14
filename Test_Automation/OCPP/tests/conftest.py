@@ -2,6 +2,15 @@ import json
 from unittest.mock import AsyncMock
 
 import pytest
+from rootline_common.testing import cfg_dir, data_root  # noqa: F401  (fixtures)
+
+
+@pytest.fixture(autouse=True)
+def _private_rootline(data_root):  # noqa: F811
+    """Every test gets its own config.json folder (ROOTLINE_CONFIG_DIR) and data folder,
+    never the PC's real %APPDATA%\\Rootline: the CSMS settings live in config.json and
+    every charger connection is a session in the data folder."""
+    return data_root
 
 
 @pytest.fixture

@@ -192,6 +192,11 @@ function showView(name) {
 
 function renderOverview(overview) {
   const { server, stations, refused } = overview;
+  $("data-folder-banner").hidden = Boolean(overview.data_folder);
+  const failing = stations.filter((s) => s.logging_error);
+  $("logging-banner").hidden = failing.length === 0;
+  $("logging-banner").textContent = failing
+    .map((s) => `LOGGING FAILED for ${s.id}: ${s.logging_error}`).join(" | ");
   $("restart-banner").hidden = !server.restart_needed;
   $("restart-banner").textContent = "The port setting has changed. Restart the CSMS to use it. "
     + `Charge points still connect on port ${server.port}.`;
@@ -1767,10 +1772,16 @@ $("clear-messages").addEventListener("click", async () => {
 });
 for (const id of ["open-logs", "net-open-logs"]) {
   $(id).addEventListener("click", async () => {
-    const result = await api("/api/logs/open", {});
-    if (!result.ok) toast(result.error);
+    const station = id === "open-logs" && selectedId ? { station: selectedId } : {};
+    const result = await api("/api/logs/open", station);
+    if (!result.ok) toast(result.fix ? `${result.error} ${result.fix}` : result.error);
   });
 }
+$("pick-data-root").addEventListener("click", async () => {
+  const result = await api("/api/data-root/pick", {});
+  toast(result.ok ? `Data folder: ${result.data_root}` : result.error);
+  poll();
+});
 
 $("open-settings").addEventListener("click", openSettings);
 $("settings-cancel").addEventListener("click", () => $("settings-dialog").close());

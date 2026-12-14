@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import asyncio
 import uuid
-from datetime import datetime, timezone
+from datetime import timezone
+
+from rootline_common import timeutil
 
 from ocpp import v16, v201
 from ocpp.exceptions import OCPPError
@@ -15,7 +17,7 @@ from ocpp.v201 import call_result as result201
 
 
 def _now() -> str:
-    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return timeutil.now().astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def _ack(action: str):

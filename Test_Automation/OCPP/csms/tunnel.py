@@ -35,7 +35,9 @@ import logging
 import re
 import threading
 import time
-from datetime import datetime, timezone
+from datetime import timezone
+
+from rootline_common import timeutil
 
 LOGGER = logging.getLogger("csms.tunnel")
 
@@ -58,7 +60,10 @@ class RelayRefused(Exception):
 
 def _utc_now() -> str:
     return (
-        datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
+        timeutil.now()
+        .astimezone(timezone.utc)
+        .isoformat(timespec="seconds")
+        .replace("+00:00", "Z")
     )
 
 

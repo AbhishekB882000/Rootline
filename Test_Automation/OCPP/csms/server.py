@@ -420,6 +420,11 @@ class CsmsServer:
             return "Charge point ID has a backslash"
         if not self.store.can_accept(station_id):
             return "Too many charge points. Remove some from the list"
+        # Every connection is recorded in the Rootline data folder: without one, the
+        # charger is refused with the reason, rather than run with no evidence [D6].
+        not_recordable = self.store.recording_problem()
+        if not_recordable:
+            return f"Not recorded, so not accepted: {not_recordable}"
         return None
 
     def _close_later(self, connection) -> None:
@@ -434,7 +439,7 @@ class CsmsServer:
             reason = _close_reason(error)
         except Exception:
             LOGGER.exception("Connection to %s failed", station_id)
-            reason = "CSMS error. See logs\\csms.log"
+            reason = "CSMS error. See the CSMS log (OCPP.log, Open logs)"
         else:
             reason = "closed"
         self.net(

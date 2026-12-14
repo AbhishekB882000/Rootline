@@ -242,7 +242,7 @@ def test_public_refusal():
 
 
 def test_public_settings_are_checked(tmp_path):
-    store = Store(tmp_path / "data", tmp_path / "logs")
+    store = Store(tmp_path / "state")
     assert store.setting("public_enabled") is False
     assert store.update_settings({"public_port": 0}) == []
     assert store.update_settings({"public_port": 41234}) == []
@@ -251,12 +251,12 @@ def test_public_settings_are_checked(tmp_path):
     assert store.update_settings({"public_ids": ["has space"]}) == ["public_ids"]
     assert store.update_settings({"public_ids": "CP001"}) == ["public_ids"]
     assert store.update_settings({"public_enabled": "yes"}) == ["public_enabled"]
-    assert Store(tmp_path / "data", tmp_path / "logs").setting("public_port") == 41234
+    assert Store(tmp_path / "state").setting("public_port") == 41234
 
 
 async def test_a_charger_through_the_public_address(relay, tmp_path):
     """The whole path: charger -> relay -> tunnel -> CSMS, with the ID check."""
-    store = Store(tmp_path / "data", tmp_path / "logs")
+    store = Store(tmp_path / "state")
     store.update_settings({"public_ids": ["CP001"]})
     server = CsmsServer(store, host=LOCALHOST, port=0)
     server.start()
@@ -324,8 +324,9 @@ def test_describe_request_keeps_secrets_out():
     assert "no subprotocol offered" in describe_request({"Upgrade": "websocket"})
 
 
-def test_network_events_are_kept_and_written(tmp_path):
-    store = Store(tmp_path / "data", tmp_path / "logs")
+def test_network_events_are_kept_and_written(tmp_path, caplog):
+    caplog.set_level("INFO", logger="csms.network")
+    store = Store(tmp_path / "state")
     store.net_event("Relay", "Open", "ok")
     store.net_event("Public", "#1 failed", "problem")
     store.net_event("Local", "odd level", "loud")
@@ -336,12 +337,14 @@ def test_network_events_are_kept_and_written(tmp_path):
     ]
     store.clear_net_events()
     assert store.net_events() == []
-    (log,) = (tmp_path / "logs").glob("network *.log")
-    assert "PROB  #1 failed" in log.read_text(encoding="utf-8")
+    # No charger is connected, so no session: the CSMS log has every event.
+    logged = [(r.levelname, r.getMessage()) for r in caplog.records]
+    assert ("WARNING", "Public #1 failed") in logged
+    assert ("INFO", "Relay Open") in logged
 
 
 async def _csms_with_tunnel(relay, tmp_path, **kwargs):
-    store = Store(tmp_path / "data", tmp_path / "logs")
+    store = Store(tmp_path / "state")
     store.update_settings({"public_ids": ["CP001"]})
     server = CsmsServer(store, host=LOCALHOST, port=0)
     server.start()
@@ -416,7 +419,7 @@ async def test_a_quiet_public_address_says_so(relay, tmp_path):
 
 
 async def test_local_connections_are_logged(tmp_path):
-    store = Store(tmp_path / "data", tmp_path / "logs")
+    store = Store(tmp_path / "state")
     server = CsmsServer(store, host=LOCALHOST, port=0)
     server.start()
     try:

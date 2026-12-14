@@ -3,10 +3,10 @@ against one with single faults that they must find."""
 
 import asyncio
 import contextlib
-import json
 
 import pytest
 
+from csms import files
 from csms.oca import engine
 from csms.oca.cases import NEEDS, TEST_CASES
 from csms.oca.engine import FAIL, INCONC, PASS
@@ -70,11 +70,11 @@ class Bench:
     """A CSMS, a charger and a tester."""
 
     def __init__(self, folder, wrong=(), features=None, connectors=1, refuse=()):
-        self.store = Store(folder / "data", folder / "logs")
+        self.store = Store(folder / "state")
         self.store.update_settings({"response_timeout": 3})
         self.server = CsmsServer(self.store, host="127.0.0.1", port=0)
         self.server.start()
-        self.web = create_app(self.store, self.server, folder / "logs").test_client()
+        self.web = create_app(self.store, self.server).test_client()
         self.runner = self.store.on_frame.__self__
         self.runner.settings._values.update(FAST)
         self.runner.settings.password = "first-password-123"
@@ -232,7 +232,7 @@ class TestRun:
             start = bench.runner.start
             assert await asyncio.to_thread(start, "OCA1", ["TC_036_CS"]) is None
             await bench.until(lambda: bench.server.blocked, 20)
-            await asyncio.to_thread(bench.web.post, "/api/oca/stop")
+            await asyncio.to_thread(bench.web.post, "/api/oca/stop", json={})
             await bench.until(lambda: not bench.runner.running(), 20)
             assert not bench.server.blocked
             result = bench.runner.results("OCA1")["TC_036_CS"]
@@ -247,7 +247,7 @@ class TestRun:
         assert result["verdict"] == PASS, explain("TC_073_CS", result)
         assert bench.charger.password == b"first-password-123"
         secret = "first-password-123"
-        for path in (tmp_path / "data").rglob("*.json"):
+        for path in tmp_path.rglob("*.json"):  # config.json, OCA results, sessions
             text = path.read_text(encoding="utf-8").lower()
             assert secret not in text and secret.encode().hex() not in text
 
@@ -325,30 +325,30 @@ class TestSettings:
         ],
     )
     def test_wrong_values_change_nothing(self, tmp_path, bad):
-        settings = OcaSettings(tmp_path)
+        settings = OcaSettings()
         assert settings.update({"meter_interval": 20, **bad}) == list(bad)
         assert settings.values() == DEFAULTS
 
     def test_saved_and_read_back(self, tmp_path):
-        settings = OcaSettings(tmp_path)
+        settings = OcaSettings()
         assert not settings.update(
             {"meter_interval": 20, "password": "secret-secret-1"}
         )
         assert settings.set_features("CP1", {"fixed_cable": True, "cache": None})
-        again = OcaSettings(tmp_path)
+        again = OcaSettings()
         assert again.values()["meter_interval"] == 20
         assert again.password == ""
         found = {f["key"]: f for f in again.features("CP1", {})}
         assert found["fixed_cable"]["value"] and found["fixed_cable"]["source"] == "set"
         assert not settings.set_features("CP1", {"nonsense": True})
 
-    @pytest.mark.parametrize("text", ["", "{", "[]", '{"values": 5, "features": 5}'])
-    def test_a_damaged_file_gives_the_defaults(self, tmp_path, text):
-        (tmp_path / "oca.json").write_text(text, encoding="utf-8")
-        assert OcaSettings(tmp_path).values() == DEFAULTS
+    @pytest.mark.parametrize("saved", ["", "{", [], {"values": 5, "features": 5}])
+    def test_damaged_settings_give_the_defaults(self, saved):
+        files.save_settings(saved, section=files.OCA_SECTION)
+        assert OcaSettings().values() == DEFAULTS
 
-    def test_a_wrong_saved_value_is_skipped(self, tmp_path):
+    def test_a_wrong_saved_value_is_skipped(self):
         data = {"values": {"heartbeat": 0, "phases": 1}, "features": {"CP1": {"x": 1}}}
-        (tmp_path / "oca.json").write_text(json.dumps(data), encoding="utf-8")
-        values = OcaSettings(tmp_path).values()
+        files.save_settings(data, section=files.OCA_SECTION)
+        values = OcaSettings().values()
         assert (values["heartbeat"], values["phases"]) == (30, 1)

@@ -2,14 +2,21 @@
 
 from __future__ import annotations
 
+import logging
 import os
 import socket
+import threading
 from pathlib import Path
-from urllib.parse import urlsplit
+from typing import Callable
 
 from flask import Flask, jsonify, render_template, request
+from rootline_common import platform as rl_platform
+from rootline_common import ui as rl_ui
+from rootline_common import web as rl_web
+from rootline_common.errors import DataRootNotSet, DataRootUnavailable, RootlineError
+from werkzeug.exceptions import HTTPException
 
-from csms import state
+from csms import files, state
 from csms.catalog import COMMANDS, request_schema
 from csms.oca import report
 from csms.oca.cases import TEST_CASES
@@ -17,8 +24,8 @@ from csms.oca.engine import Runner
 from csms.oca.settings import NUMBERS, RATE_UNITS, TEXTS, OcaSettings
 from csms.server import VERSIONS
 
-LOCAL_HOSTS = {"127.0.0.1", "localhost"}
 APP_DIR = Path(__file__).resolve().parent
+LOGGER = logging.getLogger("csms")
 
 
 def lan_addresses() -> list[str]:
@@ -33,29 +40,30 @@ def lan_addresses() -> list[str]:
     return sorted(a for a in addresses if not a.startswith(("127.", "169.254.")))
 
 
-def create_app(store, server, log_dir: Path) -> Flask:
+def create_app(store, server, on_exit: Callable[[], None] | None = None) -> Flask:
+    """``on_exit``: run by POST /api/shutdown (the Rootline agent's Stop) before the
+    process ends."""
     app = Flask(
         __name__,
         template_folder=str(APP_DIR / "templates"),
         static_folder=str(APP_DIR / "static"),
     )
     port_setting_at_start = store.setting("ws_port")
-    oca_settings = OcaSettings(store.data_dir)
-    oca = Runner(store, server, oca_settings, TEST_CASES, store.data_dir / "oca")
+    oca_settings = OcaSettings()
+    oca = Runner(store, server, oca_settings, TEST_CASES, store.state_dir / "oca")
+    # This API drives real chargers, so it answers only pages served from here, and
+    # takes JSON posts only [A2-003, B5-004].
+    rl_web.local_only(app)
+
+    @app.errorhandler(Exception)
+    def unexpected(error):
+        if isinstance(error, HTTPException):
+            return error
+        return rl_web.error_response(error, LOGGER)
 
     def body() -> dict:
         data = request.get_json(silent=True)
         return data if isinstance(data, dict) else {}
-
-    @app.before_request
-    def local_only():
-        """This API drives real chargers, so it answers only pages served from here."""
-        if urlsplit(f"//{request.host}").hostname not in LOCAL_HOSTS:
-            return jsonify(ok=False, error="Forbidden"), 403
-        origin = request.headers.get("Origin")
-        if origin and urlsplit(origin).netloc != request.host:
-            return jsonify(ok=False, error="Forbidden"), 403
-        return None
 
     @app.get("/")
     def index():
@@ -309,11 +317,55 @@ def create_app(store, server, log_dir: Path) -> Flask:
 
     @app.post("/api/logs/open")
     def open_logs():
+        """{"station": id}: that charger's session folder (open, or its last one).
+        Without a station: the CSMS's folder in the Rootline data folder."""
+        station_id = body().get("station")
+        folder = store.session_folder(station_id) if station_id else None
+        if folder is None:
+            data_folder = store.data_folder()
+            if data_folder is None:
+                error = DataRootNotSet()
+                return (
+                    jsonify(
+                        ok=False,
+                        error=str(error),
+                        code="data_root_not_set",
+                        fix=error.fix,
+                    ),
+                    412,
+                )
+            folder = Path(data_folder) / files.CODE
+            if not folder.is_dir():
+                return jsonify(
+                    ok=False, error="No charger has connected yet: nothing saved yet"
+                )
         try:
-            log_dir.mkdir(parents=True, exist_ok=True)
-            os.startfile(log_dir)  # type: ignore[attr-defined]
-        except (AttributeError, OSError) as error:
-            return jsonify(ok=False, error=str(error))
+            rl_platform.open_folder(folder)
+        except OSError as error:
+            return jsonify(ok=False, error=f"Could not open {folder}: {error}")
+        return jsonify(ok=True, path=str(folder))
+
+    @app.post("/api/data-root/pick")
+    def data_root_pick():
+        """The screen's "Choose data folder": a folder dialog on this PC, checked like
+        the portal does."""
+        try:
+            chosen = rl_ui.require_data_root()
+        except DataRootNotSet:
+            return jsonify(ok=False, error="No data folder chosen"), 400
+        except DataRootUnavailable as error:
+            return jsonify(ok=False, error=str(error)), 400
+        except RootlineError as error:
+            return jsonify(ok=False, error=str(error)), 400
+        return jsonify(ok=True, data_root=str(chosen))
+
+    @app.post("/api/shutdown")
+    def shutdown_route():
+        """Stop from the Rootline agent: open sessions end as 'aborted', then exit."""
+        store.shutdown("stopped from Rootline")
+        if on_exit is not None:
+            on_exit()
+        threading.Timer(0.3, os._exit, args=(0,)).start()
         return jsonify(ok=True)
 
     return app

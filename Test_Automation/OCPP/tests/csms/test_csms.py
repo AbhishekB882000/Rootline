@@ -5,16 +5,20 @@ import asyncio
 import base64
 import json
 import re
+from pathlib import Path
 
 import pytest
 import websockets
+from rootline_common import config
+from rootline_common.testing import sessions, snapshot
 from websockets.exceptions import ConnectionClosed
 from websockets.legacy.client import WebSocketClientProtocol
 
+from csms import files
 from csms import server as server_module
 from csms.catalog import COMMANDS, request_schema
 from csms.server import CsmsServer
-from csms.state import Store
+from csms.state import DEFAULT_SETTINGS, Store
 from csms.stations import Station16, Station201
 from csms.web import create_app
 from ocpp import v16, v201
@@ -26,18 +30,27 @@ TIME = "2026-01-15T10:00:00Z"
 class Rig:
     def __init__(self, folder, port=0):
         self.folder = folder
-        self.store = Store(folder / "data", folder / "logs")
+        self.store = Store(folder / "state")
         self.store.update_settings({"response_timeout": 1})
         self.server = CsmsServer(self.store, host="127.0.0.1", port=port)
         self.server.start()
-        self.web = create_app(self.store, self.server, folder / "logs").test_client()
+        self.web = create_app(self.store, self.server).test_client()
+
+    def log(self, station_id="CP1", name="ocpp_messages.log"):
+        """A file of the charger's (last) session."""
+        folder = Path(self.store.session_folder(station_id))
+        return (folder / name).read_text(encoding="utf-8")
 
     def connect(self, station_id="CP1", protocol="ocpp1.6", **kwargs):
         protocols = [protocol] if protocol else None
-        return websockets.connect(
-            f"ws://127.0.0.1:{self.server.port}/{station_id}",
-            subprotocols=protocols,
-            **kwargs,
+        return Connected(
+            self,
+            station_id,
+            websockets.connect(
+                f"ws://127.0.0.1:{self.server.port}/{station_id}",
+                subprotocols=protocols,
+                **kwargs,
+            ),
         )
 
     async def command(self, station_id, action, payload, **extra):
@@ -57,6 +70,39 @@ class Rig:
             for frame in self.store.frames(station_id)
             if frame.get("problem")
         ]
+
+
+class Connected:
+    """websockets.connect that also waits until the CSMS has taken the charger in (its
+    session is open), or has closed the connection: as an operator would see it
+    connected before sending a command."""
+
+    def __init__(self, rig, station_id, connecting):
+        self.rig = rig
+        self.station_id = station_id
+        self.connecting = connecting
+
+    async def _open(self):
+        ws = await self.connecting
+        sessions_before = self.rig.store.last_sessions.get(self.station_id)
+
+        def ready():
+            now = self.rig.store.last_sessions.get(self.station_id)
+            taken_in = now is not None and now != sessions_before
+            return ws.closed or (taken_in and self.rig.station(self.station_id))
+
+        await until(ready)
+        return ws
+
+    def __await__(self):
+        return self._open().__await__()
+
+    async def __aenter__(self):
+        self.ws = await self._open()
+        return self.ws
+
+    async def __aexit__(self, *exc):
+        await self.ws.close()
 
 
 @pytest.fixture
@@ -256,7 +302,7 @@ class TestWhatATesterNeedsToSee:
     async def test_every_frame_reaches_the_log_file(self, rig):
         async with rig.connect() as ws:
             await ask(ws, "Heartbeat", {})
-        log = next((rig.folder / "logs").glob("CP1_*.log")).read_text(encoding="utf-8")
+        log = rig.log()
         assert '[2, "1", "Heartbeat", {}]' in log  # as the charger spaced it
         assert '[3,"1",{"currentTime"' in log
 
@@ -266,7 +312,7 @@ class TestWhatATesterNeedsToSee:
             rig.web.post("/api/stations/CP1/frames/clear", json={})
             assert rig.store.frames("CP1") == []
             assert rig.station()["message_count"] == 0
-        log = next((rig.folder / "logs").glob("CP1_*.log")).read_text(encoding="utf-8")
+        log = rig.log()
         assert "Heartbeat" in log
 
     async def test_basic_auth_shows_the_user_but_never_the_password(self, rig):
@@ -275,7 +321,7 @@ class TestWhatATesterNeedsToSee:
         async with rig.connect(extra_headers=headers) as ws:
             await ask(ws, "Heartbeat", {})
         assert rig.station()["basic_user"] == "cp-user"
-        log = next((rig.folder / "logs").glob("CP1_*.log")).read_text(encoding="utf-8")
+        log = rig.log()
         assert "cp-user" in log
         assert "top-secret" not in log and secret not in log
 
@@ -356,16 +402,12 @@ class TestConnections:
             assert (await ask(ws, "Heartbeat", {}))[0] == 3
         assert any("48 characters" in p for p in rig.problems(station_id))
 
-    async def test_an_id_cannot_write_outside_the_log_folder(self, rig):
+    async def test_an_id_cannot_write_outside_the_data_folder(self, rig, data_root):
         async with rig.connect("..") as ws:
             await ask(ws, "Heartbeat", {})
-        names = [
-            path.name
-            for path in (rig.folder / "logs").iterdir()
-            if not path.name.startswith("network ")  # the network log
-        ]
-        assert len(names) == 1 and names[0].startswith(".._")
-        assert not list(rig.folder.glob("*.log"))
+        folder = Path(rig.store.session_folder(".."))
+        assert folder.resolve().is_relative_to((data_root / "OCPP").resolve())
+        assert "Heartbeat" in rig.log("..")
 
     async def test_oversized_messages_close_the_connection(self, rig):
         async with rig.connect() as ws:
@@ -850,7 +892,7 @@ class TestWeb:
             json={"boot_status": "Pending", "id_tags": {"A": "Expired"}},
         )
         assert answer.get_json()["ok"]
-        again = Store(tmp_path / "data", tmp_path / "logs")
+        again = Store(tmp_path / "state")
         assert again.setting("boot_status") == "Pending"
         assert again.tag_status("A") == "Expired"
 
@@ -862,15 +904,168 @@ class TestWeb:
         assert overview["server"]["restart_needed"]
 
 
-class TestDamagedSettingsFile:
-    def test_not_json(self, tmp_path):
-        (tmp_path / "settings.json").write_text("{oops", encoding="utf-8")
-        assert Store(tmp_path, tmp_path).setting("ws_port") == 9091
-
-    def test_one_bad_value_only_loses_itself(self, tmp_path):
-        (tmp_path / "settings.json").write_text(
-            json.dumps({"ws_port": "nine", "boot_status": "Pending"}), encoding="utf-8"
-        )
-        store = Store(tmp_path, tmp_path)
+class TestSavedSettings:
+    def test_one_bad_value_only_loses_itself(self):
+        files.save_settings({"ws_port": "nine", "boot_status": "Pending"})
+        store = Store()
         assert store.setting("ws_port") == 9091
         assert store.setting("boot_status") == "Pending"
+
+    def test_a_damaged_old_file_is_left_and_the_defaults_used(
+        self, tmp_path, monkeypatch
+    ):
+        old = tmp_path / "csms_data"
+        old.mkdir()
+        (old / "settings.json").write_text("{oops", encoding="utf-8")
+        monkeypatch.setattr(files, "OLD_DATA_DIR", old)
+        files.move_out_of_install_folder(list(DEFAULT_SETTINGS))
+        assert (old / "settings.json").is_file()
+        assert Store().setting("ws_port") == 9091
+
+    def test_old_settings_and_oca_results_move_out_of_the_program_folder(
+        self, tmp_path, monkeypatch
+    ):
+        old = tmp_path / "csms_data"
+        (old / "oca").mkdir(parents=True)
+        settings = {"boot_status": "Pending", "next_transaction_id": 41, "junk": 1}
+        (old / "settings.json").write_text(json.dumps(settings), encoding="utf-8")
+        oca = {"values": {"heartbeat": 45}, "features": {}}
+        (old / "oca.json").write_text(json.dumps(oca), encoding="utf-8")
+        (old / "oca" / "CP1.json").write_text('{"TC_001_CS": {}}', encoding="utf-8")
+        monkeypatch.setattr(files, "OLD_DATA_DIR", old)
+        files.move_out_of_install_folder([*DEFAULT_SETTINGS, "next_transaction_id"])
+
+        saved = config.tool_settings("OCPP")
+        assert saved["boot_status"] == "Pending" and "junk" not in saved
+        assert saved["oca"]["values"]["heartbeat"] == 45
+        assert Store().setting("boot_status") == "Pending"
+        assert (files.state_dir() / "oca" / "CP1.json").is_file()
+        assert (old / "settings.json.migrated").is_file()
+        assert (old / "oca.json.migrated").is_file()
+        assert (old / "oca.migrated" / "CP1.json").is_file()  # kept, not deleted
+        assert not (old / "oca").exists()
+
+
+class FailingFile:
+    def write(self, text):
+        raise OSError(28, "No space left on device")
+
+    def flush(self):
+        pass
+
+    def close(self):
+        pass
+
+
+def session_doc(folder):
+    return json.loads((Path(folder) / "session.json").read_text(encoding="utf-8"))
+
+
+def clear_data_root():
+    cfg = config.load()
+    cfg["dataRoot"] = None
+    config.save(cfg)
+
+
+class TestRootlineSessions:
+    """One Rootline session per charger connection [A3-002]."""
+
+    async def test_a_connection_is_one_session(self, rig, data_root):
+        async with rig.connect() as ws:
+            await ask(ws, "Heartbeat", {})
+            folder = Path(rig.store.session_folder("CP1"))
+            assert session_doc(folder)["status"] == "running"
+        await until(lambda: not rig.station()["connected"])
+        assert sessions(data_root, "OCPP") == [folder]
+        assert re.fullmatch(
+            r"OCPP_CP1_\d{4}-\d\d-\d\d_\d\d-\d\d-\d\d_UTC[+-]\d{4}", folder.name
+        )
+        doc = session_doc(folder)
+        assert doc["status"] == "completed" and doc["device"] == "CP1"
+        assert doc["meta"]["ocppVersion"] == "1.6"
+        assert '"Heartbeat"' in rig.log()
+        network = rig.log(name="network.log")
+        assert "CP1 connected" in network and "CP1 disconnected" in network
+        assert rig.station()["session_dir"] == str(folder)
+
+    async def test_an_abnormal_close_ends_it_failed(self, rig):
+        async with rig.connect() as ws:
+            await ask(ws, "Heartbeat", {})
+            await ws.close(code=1001)
+        await until(lambda: not rig.station()["connected"])
+        doc = session_doc(rig.store.session_folder("CP1"))
+        assert doc["status"] == "failed" and "1001" in doc["failure"]
+
+    async def test_a_new_connection_ends_the_old_session(self, rig, data_root):
+        old = await rig.connect()
+        await ask(old, "Heartbeat", {})
+        first = rig.store.session_folder("CP1")
+        async with rig.connect() as new:
+            await ask(new, "Heartbeat", {})
+            second = rig.store.session_folder("CP1")
+            assert second != first
+            assert session_doc(first)["status"] == "completed"
+            assert session_doc(second)["status"] == "running"
+        await old.close()
+        await until(lambda: session_doc(second)["status"] != "running")
+        assert len(sessions(data_root, "OCPP")) == 2
+
+    async def test_closing_the_csms_aborts_open_sessions(self, rig):
+        async with rig.connect() as ws:
+            await ask(ws, "Heartbeat", {})
+            rig.store.shutdown("CSMS closed")
+            assert session_doc(rig.store.session_folder("CP1"))["status"] == "aborted"
+
+    async def test_no_data_folder_refuses_the_charger_and_says_why(self, rig):
+        clear_data_root()
+        with pytest.raises(ConnectionClosed):
+            async with rig.connect() as ws:
+                await asyncio.wait_for(ws.recv(), 5)
+        refused = rig.store.overview()["refused"]
+        assert "data folder is not set" in refused[0]["reason"]
+        assert rig.store.overview()["stations"] == []
+        assert rig.web.get("/api/overview").get_json()["data_folder"] is None
+
+    async def test_a_write_error_shows_and_fails_the_session(self, rig):
+        async with rig.connect() as ws:
+            await ask(ws, "Heartbeat", {})
+            rig.store._recordings["CP1"].messages._fh = FailingFile()
+            await ask(ws, "Heartbeat", {}, unique_id="2")
+            assert "No space left" in rig.station()["logging_error"]
+            summary = rig.web.get("/api/overview").get_json()["stations"][0]
+            assert "No space left" in summary["logging_error"]
+        await until(lambda: not rig.station()["connected"])
+        assert session_doc(rig.store.session_folder("CP1"))["status"] == "failed"
+
+    async def test_nothing_is_written_in_the_program_folder(self, tmp_path):
+        before = snapshot(files.ROOT)
+        quick = Rig(tmp_path)
+        try:
+            quick.web.post("/api/settings", json={"boot_status": "Pending"})
+            async with quick.connect() as ws:
+                await ask(ws, "Heartbeat", {})
+        finally:
+            quick.server.stop()
+        assert snapshot(files.ROOT) == before
+
+
+class TestScreenRoutes:
+    def test_a_form_post_is_refused(self, rig):
+        response = rig.web.post("/api/settings", data={"boot_status": "Pending"})
+        assert response.status_code == 415
+
+    async def test_open_logs_opens_the_session_folder(self, rig, monkeypatch):
+        opened = []
+        monkeypatch.setattr(
+            "rootline_common.platform.open_folder", lambda p: opened.append(str(p))
+        )
+        async with rig.connect() as ws:
+            await ask(ws, "Heartbeat", {})
+        answer = rig.web.post("/api/logs/open", json={"station": "CP1"}).get_json()
+        assert answer["ok"] and opened == [rig.store.session_folder("CP1")]
+
+    def test_open_logs_without_a_data_folder_says_how_to_fix_it(self, rig):
+        clear_data_root()
+        response = rig.web.post("/api/logs/open", json={})
+        assert response.status_code == 412
+        assert response.get_json()["code"] == "data_root_not_set"

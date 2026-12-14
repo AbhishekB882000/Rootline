@@ -8,9 +8,10 @@ There is no authentication: use it on a test network only.
 import asyncio
 import logging
 import os
-from datetime import datetime, timezone
+from datetime import timezone
 
 import websockets
+from rootline_common import timeutil
 from websockets.exceptions import ConnectionClosed
 
 from ocpp.charge_point import extract_charge_point_id
@@ -26,7 +27,7 @@ class ChargePoint(cp):
     @on(Action.boot_notification)
     def on_boot_notification(self, charge_point_vendor, charge_point_model, **kwargs):
         return call_result.BootNotification(
-            current_time=datetime.now(timezone.utc).isoformat(),
+            current_time=timeutil.now().astimezone(timezone.utc).isoformat(),
             interval=10,
             status=RegistrationStatus.accepted,
         )

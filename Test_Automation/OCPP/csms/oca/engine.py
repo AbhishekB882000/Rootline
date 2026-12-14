@@ -19,6 +19,8 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+from rootline_common import timeutil
+
 LOGGER = logging.getLogger("csms")
 
 PASS, FAIL, INCONC, NOT_APPLICABLE = "PASS", "FAIL", "INCONC", "N/A"
@@ -147,7 +149,9 @@ class Context:
     # The log of the case
 
     def _step(self, state: str, text: str) -> None:
-        self.steps.append({"t": iso(datetime.now(timezone.utc)), "state": state})
+        self.steps.append(
+            {"t": iso(timeutil.now().astimezone(timezone.utc)), "state": state}
+        )
         self.steps[-1]["text"] = text
 
     def info(self, text: str) -> None:
@@ -701,7 +705,9 @@ class Context:
         seconds = seconds or max(3600, self.v["reservation_s"])
         payload = {
             "connectorId": number,
-            "expiryDate": iso(datetime.now(timezone.utc) + timedelta(seconds=seconds)),
+            "expiryDate": iso(
+                timeutil.now().astimezone(timezone.utc) + timedelta(seconds=seconds)
+            ),
             "idTag": tag or self.tag1,
             "reservationId": reservation,
         }
@@ -1116,7 +1122,7 @@ class Runner:
         """Run one case. True if the tester stopped the run."""
         context = Context(self, case, station_id, self.features(station_id))
         self._context = context
-        started = datetime.now(timezone.utc)
+        started = timeutil.now().astimezone(timezone.utc)
         stopped = False
         verdict, reason = PASS, ""
         try:
@@ -1154,7 +1160,7 @@ class Runner:
             for step in context.steps[restored_from:]:  # not part of the test case
                 step["state"] = "warn" if step["state"] == "fail" else step["state"]
         boot = (self.store.station(station_id) or {}).get("boot") or {}
-        ended = datetime.now(timezone.utc)
+        ended = timeutil.now().astimezone(timezone.utc)
         self._keep(
             station_id,
             case.id,

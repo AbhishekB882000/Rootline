@@ -2,21 +2,39 @@
 
 The WebSocket side writes here from its event loop and the web screen reads from its own
 threads, so every method takes the lock and hands out copies.
+
+Each charger connection is one Rootline session [A3-002]: it starts when the WebSocket
+is accepted (device = the charge point ID) and ends when it closes, ``completed`` for a
+normal close and ``failed`` for any other close code. Its folder holds
+``ocpp_messages.log`` (every frame) and ``network.log`` (what happened below OCPP while
+it was open), each one open handle, line-buffered [B3-004]. Settings are in
+config.json, ``tools.OCPP`` (see csms/files.py).
 """
 
 from __future__ import annotations
 
 import copy
-import json
 import logging
-import os
 import re
 import threading
 from collections import deque
-from datetime import datetime, timezone
+from datetime import timezone
 from pathlib import Path
 
+from rootline_common import paths as rl_paths
+from rootline_common import timeutil
+from rootline_common.datafile import SessionFile
+from rootline_common.errors import RootlineError
+from rootline_common.session import Session
+
+from csms import files
+
 LOGGER = logging.getLogger("csms")
+NET_LOGGER = logging.getLogger("csms.network")
+MESSAGES_LOG = "ocpp_messages.log"
+NETWORK_LOG = "network.log"
+# Close reasons (from server._close_reason) that end a session as completed.
+NORMAL_CLOSE = ("code 1000", "closed")
 
 # A charge point chooses its own ID and connector numbers, so everything it can grow is
 # capped.
@@ -61,7 +79,7 @@ ENERGY_REGISTER = "Energy.Active.Import.Register"
 
 
 def utc_now() -> str:
-    now = datetime.now(timezone.utc)
+    now = timeutil.now().astimezone(timezone.utc)
     return now.strftime("%Y-%m-%dT%H:%M:%S.") + f"{now.microsecond // 1000:03d}Z"
 
 
@@ -124,15 +142,36 @@ def _as_wh(sample: dict) -> float | None:
     return value * 1000 if name == "kWh" else value
 
 
-def _safe_filename(station_id: str) -> str:
-    return re.sub(r"[^A-Za-z0-9._-]", "_", station_id)
+class _Recording:
+    """The session of one charger connection and its two files."""
+
+    def __init__(self, session: Session):
+        self.session = session
+        self.messages = SessionFile(session, MESSAGES_LOG)
+        self.network = SessionFile(session, NETWORK_LOG)
+
+    def failure(self) -> str | None:
+        for log in (self.messages, self.network):
+            if log.write_errors:
+                return f"{log.path.name}: {log.last_error} ({log.write_errors} lost)"
+        return None
+
+    def end(self, status: str, reason: str) -> None:
+        for log in (self.messages, self.network):
+            log.close()
+        if status == "completed":
+            self.session.finish("completed", {"reason": reason})
+        elif status == "aborted":
+            self.session.abort(reason)
+        else:
+            self.session.mark_failed(reason)
+            self.session.finish("failed", {"reason": reason})
 
 
 class Store:
-    def __init__(self, data_dir: Path, log_dir: Path):
+    def __init__(self, state_dir: Path | None = None):
+        """``state_dir``: where the OCA verdicts are kept (default: files.state_dir)."""
         self._lock = threading.RLock()
-        self._settings_path = Path(data_dir) / "settings.json"
-        self._log_dir = Path(log_dir)
         self._next_transaction_id = 1
         self._settings = self._load_settings()
         self._stations: dict[str, dict] = {}
@@ -141,7 +180,9 @@ class Store:
         self._sequence = 0
         self._net: deque = deque(maxlen=MAX_NET_EVENTS)
         self._net_sequence = 0
-        self.data_dir = Path(data_dir)
+        self._recordings: dict[str, _Recording] = {}
+        self.last_sessions: dict[str, str] = {}  # station ID -> its last session folder
+        self.state_dir = Path(state_dir) if state_dir else files.state_dir()
         # Set by the OCA tests (csms/oca): told of every message, and asked how to
         # answer a charge point while a test runs.
         self.on_frame = None
@@ -150,14 +191,9 @@ class Store:
     # Settings
 
     def _load_settings(self) -> dict:
-        """A missing or damaged file gives the defaults. A bad value is just skipped."""
+        """Missing or damaged settings give the defaults. A bad value is skipped."""
         settings = copy.deepcopy(DEFAULT_SETTINGS)
-        try:
-            saved = json.loads(self._settings_path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            return settings
-        if not isinstance(saved, dict):
-            return settings
+        saved = files.load_settings()
         for name in settings:
             if name in saved and not _bad_setting(name, saved[name]):
                 settings[name] = saved[name]
@@ -165,15 +201,9 @@ class Store:
             self._next_transaction_id = saved["next_transaction_id"]
         return settings
 
-    def _save_settings(self) -> None:
+    def _save_settings(self) -> bool:
         data = {**self._settings, "next_transaction_id": self._next_transaction_id}
-        temporary = self._settings_path.with_suffix(".tmp")
-        try:
-            self._settings_path.parent.mkdir(parents=True, exist_ok=True)
-            temporary.write_text(json.dumps(data, indent=2), encoding="utf-8")
-            os.replace(temporary, self._settings_path)
-        except OSError:
-            LOGGER.exception("Could not save the settings")
+        return files.save_settings(copy.deepcopy(data))
 
     def settings(self) -> dict:
         with self._lock:
@@ -184,7 +214,8 @@ class Store:
             return copy.deepcopy(self._settings[name])
 
     def update_settings(self, values: dict) -> list[str]:
-        """Apply the values, or apply nothing and return the names that were invalid."""
+        """Apply the values, or apply nothing and return the names that were invalid.
+        A save that fails is logged; the values still apply until the CSMS closes."""
         bad = [
             name
             for name, value in values.items()
@@ -203,6 +234,66 @@ class Store:
             return listed or self._settings["unknown_tag_status"]
 
     # Connections
+
+    # Recording: one Rootline session per charger connection
+
+    @staticmethod
+    def recording_problem() -> str | None:
+        """Why a charger connection could not be recorded now (no usable data folder),
+        or None. The server refuses the charger with this reason [D6, A1-002]."""
+        try:
+            rl_paths.ensure_data_root()
+        except RootlineError as error:
+            return str(error)
+        return None
+
+    def _start_recording(self, station_id, version, remote, basic_user) -> str | None:
+        """Called with the lock held. The reason it failed, or None."""
+        self._end_recording(station_id, "completed", "replaced by a new connection")
+        try:
+            session = Session.start(
+                files.CODE,
+                station_id,
+                meta={
+                    "chargePointId": station_id,
+                    "ocppVersion": version,
+                    "remote": remote,
+                    "basicAuthUser": basic_user,
+                },
+            )
+        except (RootlineError, OSError) as error:
+            LOGGER.error("No session for %s: %s", station_id, error)
+            return str(error)
+        try:
+            self._recordings[station_id] = _Recording(session)
+        except OSError as error:
+            reason = f"could not create the log files: {error}"
+            session.mark_failed(reason)
+            session.finish("failed", {"reason": reason})
+            LOGGER.error("Session %s: %s", session.dir, reason)
+            return reason
+        self.last_sessions[station_id] = str(session.dir)
+        return None
+
+    def _end_recording(self, station_id: str, status: str, reason: str) -> None:
+        recording = self._recordings.pop(station_id, None)
+        if recording is None:
+            return
+        try:
+            recording.end(status, reason)
+        except OSError:
+            LOGGER.exception("Could not close the session %s", recording.session.dir)
+
+    def session_folder(self, station_id: str) -> str | None:
+        """The open session's folder, or the last one this charge point had."""
+        with self._lock:
+            return self.last_sessions.get(station_id)
+
+    def shutdown(self, reason: str = "CSMS closed") -> None:
+        """End every open session as aborted (the CSMS is closing)."""
+        with self._lock:
+            for station_id in list(self._recordings):
+                self._end_recording(station_id, "aborted", reason)
 
     def can_accept(self, station_id: str) -> bool:
         with self._lock:
@@ -239,6 +330,9 @@ class Store:
 
     def connected(self, station_id, version, remote, basic_user=None) -> None:
         with self._lock:
+            not_recorded = self._start_recording(
+                station_id, version, remote, basic_user
+            )
             station = self._station(station_id)
             station.update(
                 version=version,
@@ -253,6 +347,13 @@ class Store:
             self.add_note(
                 station_id, f"Connected from {remote} using OCPP {version}{login}"
             )
+            if not_recorded:
+                self.add_note(
+                    station_id,
+                    f"LOGGING FAILED: this connection is not saved to disk: "
+                    f"{not_recorded}",
+                    problem=True,
+                )
 
     def disconnected(self, station_id, reason: str) -> None:
         with self._lock:
@@ -261,6 +362,10 @@ class Store:
                 connected=False, disconnected_at=utc_now(), close_reason=reason
             )
             self.add_note(station_id, f"Disconnected: {reason}")
+            normal = reason.startswith(NORMAL_CLOSE)
+            self._end_recording(
+                station_id, "completed" if normal else "failed", f"closed: {reason}"
+            )
 
     def refused(self, remote, path, reason: str) -> None:
         with self._lock:
@@ -322,17 +427,16 @@ class Store:
         )
 
     def _write_log(self, station_id: str, entry: dict) -> None:
-        """Evidence for a test report, so it goes to disk as well as to the screen."""
-        name = f"{_safe_filename(station_id)}_{entry['t'][:10]}.log"
+        """Evidence for a test report, so it goes to disk as well as to the screen: the
+        connection's ocpp_messages.log. A failed write is counted, logged and marks the
+        session failed (SessionFile); the screen shows LOGGING FAILED."""
         line = f"{entry['t']}  {entry['dir'].upper():4}  {entry['raw']}\n"
         if entry.get("problem") and entry["dir"] != "note":
             line += f"{entry['t']}  PROB  {entry['problem']}\n"
-        try:
-            self._log_dir.mkdir(parents=True, exist_ok=True)
-            with open(self._log_dir / name, "a", encoding="utf-8") as log:
-                log.write(line)
-        except OSError:
-            LOGGER.exception("Could not write the message log")
+        with self._lock:
+            recording = self._recordings.get(station_id)
+            if recording is not None:
+                recording.messages.write(line)
 
     def frames(self, station_id: str, since: int = 0, limit: int = 1000) -> list[dict]:
         with self._lock:
@@ -348,9 +452,9 @@ class Store:
                 self._stations[station_id].update(message_count=0, problem_count=0)
 
     # Network log: what happens below OCPP (relay, TCP, HTTP handshake), for finding
-    # out why a charger doesn't connect. Each line also goes to
-    # "logs\network <date>.log": no charger's log name can have a space, so they never
-    # mix.
+    # out why a charger doesn't connect. Each line also goes to the network.log of every
+    # open charger session, and always to the app log (OCPP.log): a charger that never
+    # connects has no session.
 
     def net_event(self, where: str, text: str, level: str = "info") -> None:
         """``where``: Relay, Public, Local or OCPP. ``level``: info, ok or problem."""
@@ -368,13 +472,15 @@ class Store:
             self._net.append(entry)
         mark = {"problem": "PROB", "ok": "OK"}.get(level, "")
         line = f"{entry['t']}  {where:6}  {mark:4}  {text}\n"
-        path = self._log_dir / f"network {entry['t'][:10]}.log"
-        try:
-            self._log_dir.mkdir(parents=True, exist_ok=True)
-            with open(path, "a", encoding="utf-8") as log:
-                log.write(line)
-        except OSError:
-            LOGGER.exception("Could not write the network log")
+        NET_LOGGER.log(
+            logging.WARNING if level == "problem" else logging.INFO,
+            "%s %s",
+            where,
+            text,
+        )
+        with self._lock:
+            for recording in self._recordings.values():
+                recording.network.write(line)
 
     def net_events(self, since: int = 0) -> list[dict]:
         with self._lock:
@@ -562,9 +668,25 @@ class Store:
 
     # Views for the screen
 
+    def _logging_error(self, station_id: str) -> str | None:
+        recording = self._recordings.get(station_id)
+        return recording.failure() if recording else None
+
     def station(self, station_id: str) -> dict | None:
         with self._lock:
-            return copy.deepcopy(self._stations.get(station_id))
+            found = copy.deepcopy(self._stations.get(station_id))
+            if found is not None:
+                found["session_dir"] = self.last_sessions.get(station_id)
+                found["logging_error"] = self._logging_error(station_id)
+            return found
+
+    @staticmethod
+    def data_folder() -> str | None:
+        """The configured Rootline data folder (unchecked: no disk access), or None."""
+        try:
+            return str(rl_paths.data_root())
+        except RootlineError:
+            return None
 
     def overview(self) -> dict:
         with self._lock:
@@ -579,8 +701,13 @@ class Store:
                     "boot_status": s["boot_status"],
                     "problem_count": s["problem_count"],
                     "active_transactions": sum(t["active"] for t in s["transactions"]),
+                    "logging_error": self._logging_error(s["id"]),
                 }
                 for s in self._stations.values()
             ]
             summaries.sort(key=lambda s: (not s["connected"], s["id"]))
-            return {"stations": summaries, "refused": list(self._refused)}
+            return {
+                "stations": summaries,
+                "refused": list(self._refused),
+                "data_folder": self.data_folder(),
+            }

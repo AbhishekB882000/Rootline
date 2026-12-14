@@ -6,8 +6,10 @@ Everything a charger sends is untrusted, so every value is escaped.
 from __future__ import annotations
 
 from collections import Counter
-from datetime import datetime, timezone
+from datetime import timezone
 from html import escape
+
+from rootline_common import timeutil
 
 STYLE = """
 body { margin: 0 auto; max-width: 1000px; padding: 28px 24px; color: #1a1f24;
@@ -77,7 +79,9 @@ def build(
                 ("Firmware during the tests", ", ".join(firmwares)),
                 (
                     "Report made",
-                    datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
+                    timeutil.now()
+                    .astimezone(timezone.utc)
+                    .strftime("%Y-%m-%d %H:%M UTC"),
                 ),
             ]
         ),
