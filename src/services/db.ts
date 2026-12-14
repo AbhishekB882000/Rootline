@@ -1,7 +1,9 @@
 /**
- * Local data store. The ONLY module that imports seed data from src/data.
- * Services read and mutate these collections; every change is saved to browser storage, so work
- * survives reloads. Swapping to a real API means replacing the services, not the components.
+ * The in-memory record store. The ONLY module that imports seed data from src/data.
+ * Services read and mutate these collections. Records are kept on disk on this PC through the
+ * Rootline agent ({dataRoot}\\portal\\db.json, decision D3): storeSync.ts loads them at start-up and
+ * saves after every batch of changes. Swapping to a team API means replacing storeSync, not the
+ * services or components.
  */
 import {
   activityEvents,
@@ -44,15 +46,6 @@ function seedStore() {
 export type Store = ReturnType<typeof seedStore>
 export const STORE_KEYS = Object.keys(seedStore()) as (keyof Store)[]
 
-const STORAGE_KEY = STORAGE_KEYS.db
-const hasStorage = (() => {
-  try {
-    return typeof localStorage !== 'undefined'
-  } catch {
-    return false
-  }
-})()
-
 /** Loose shape check for stored or imported data: an object whose known keys are arrays. */
 export function isStore(value: unknown): value is Partial<Store> {
   if (!value || typeof value !== 'object') return false
@@ -60,16 +53,9 @@ export function isStore(value: unknown): value is Partial<Store> {
   return STORE_KEYS.some((k) => Array.isArray(obj[k])) && STORE_KEYS.every((k) => obj[k] === undefined || Array.isArray(obj[k]))
 }
 
-function loadStore(): Store {
-  const seed = seedStore()
-  if (!hasStorage) return seed
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY)
-    const parsed: unknown = raw ? JSON.parse(raw) : null
-    return isStore(parsed) ? { ...seed, ...parsed } : seed
-  } catch {
-    return seed
-  }
+/** A fresh store: the seed data (empty unless seed.ts adds records). */
+export function emptyStore(): Store {
+  return seedStore()
 }
 
 let changedBuiltIns = false
@@ -143,50 +129,107 @@ function ensureBuiltIns(store: Store): Store {
   return store
 }
 
-export const db: Store = ensureBuiltIns(loadStore())
+export const db: Store = ensureBuiltIns(seedStore())
 
-let saveTimer: ReturnType<typeof setTimeout> | undefined
+// ------------------------------------------------------------------ saving and the write gate
 
-/** Save the whole store after the current batch of synchronous changes. */
-export function persist(): void {
-  if (!hasStorage) return
-  clearTimeout(saveTimer)
-  saveTimer = setTimeout(() => writeStored(STORAGE_KEY, JSON.stringify(db)), 0)
+/** Why changes are refused right now (read-only, not saved, conflict, viewer), or null. */
+export interface WriteBlock {
+  message: string
+  fix: string
 }
 
-// Save at once if built-ins were added to or corrected in saved data.
-if (changedBuiltIns) persist()
+/** A change was refused: nothing was changed (the store was rolled back). */
+export class WriteBlockedError extends Error {
+  readonly fix: string
+  constructor(block: WriteBlock) {
+    super(block.message)
+    this.name = 'WriteBlockedError'
+    this.fix = block.fix
+  }
+}
 
-/** Replace every collection (import / erase), keeping the same `db` object other modules hold. */
-export function replaceStore(next: Partial<Store>): void {
+let writeGate: () => WriteBlock | null = () => null
+let onBatch: (json: string) => void = () => {}
+/** The store as of the last accepted batch of changes: what a refused change rolls back to. */
+let accepted = JSON.stringify(db)
+let saveTimer: ReturnType<typeof setTimeout> | undefined
+
+/** storeSync installs the gate (is writing allowed?) and the handler that saves each batch. */
+export function configureSaving(gate: () => WriteBlock | null, batch: (json: string) => void): void {
+  writeGate = gate
+  onBatch = batch
+}
+
+/** Refuses the change if writes are blocked, putting the store back as it was. */
+export function assertWritable(): void {
+  const block = writeGate()
+  if (!block) return
+  clearTimeout(saveTimer)
+  loadInto(JSON.parse(accepted) as Partial<Store>)
+  throw new WriteBlockedError(block)
+}
+
+/** Hand the store to storeSync after the current batch of synchronous changes. */
+export function persist(): void {
+  clearTimeout(saveTimer)
+  saveTimer = setTimeout(() => {
+    accepted = JSON.stringify(db)
+    onBatch(accepted)
+  }, 0)
+}
+
+/** Replace every collection with `next` (no save, no gate): used when records are loaded. */
+export function loadInto(next: Partial<Store>): boolean {
   Object.assign(db, seedStore(), next)
   ensureBuiltIns(db)
   idSeq = maxIdSuffix()
-  if (hasStorage) writeStored(STORAGE_KEY, JSON.stringify(db))
+  normalizeLinks()
+  accepted = JSON.stringify(db)
+  return changedBuiltIns
+}
+
+/** Replace every collection (import / erase) and save, keeping the same `db` object other modules hold. */
+export function replaceStore(next: Partial<Store>): void {
+  assertWritable()
+  loadInto(next)
+  persist()
 }
 
 const BUNDLED_WORKBOOK_KEY = STORAGE_KEYS.bundledWorkbook
 
-/** The test library shipped with the app, the first time this browser asks. Deleting it or erasing all data keeps it gone. */
+export const BUNDLED_WORKBOOK_FILE = 'AC_EV_Charger_Test_Suites_Complete.xlsx'
+
+/**
+ * The test library shipped with the app, once: not if this browser added it before, or if the
+ * records on disk show it was imported (from any browser on this PC). Deleting it keeps it gone.
+ */
 export function takeBundledWorkbook(): ParsedWorkbook | undefined {
-  if (readStoredText(BUNDLED_WORKBOOK_KEY)) return undefined
+  if (readStoredText(BUNDLED_WORKBOOK_KEY) || db.activity.some((a) => a.summary.startsWith(`Imported ${BUNDLED_WORKBOOK_FILE}`))) return undefined
   writeStored(BUNDLED_WORKBOOK_KEY, '1')
   return acChargerWorkbook
 }
 
-declare const __OS_USER__: string | undefined // from vite.config.ts; undefined outside Vite (scripts)
 const USER_KEY = STORAGE_KEYS.user
 
-/** The name on new records: saved name, else whoever made the existing records, else the Windows login. */
-function loadUser(): string {
-  const name = readStoredText(USER_KEY) || db.activity.at(-1)?.actor || (typeof __OS_USER__ === 'string' && __OS_USER__) || 'Engineer'
-  writeStored(USER_KEY, name)
-  return name
+/** Not connected to the agent: nobody can be named, and no writes happen anyway. */
+export const UNKNOWN_USER = 'unknown (read-only)'
+
+/**
+ * The Windows user the agent runs as (`DOMAIN\\user`, from /v1/whoami): the actor on every activity
+ * event and the author of new records [A2-002]. Set by storeSync before the app renders.
+ */
+export let CURRENT_USER = UNKNOWN_USER
+
+export function setCurrentUser(windowsUser: string | null): void {
+  CURRENT_USER = windowsUser || UNKNOWN_USER
 }
 
-export const CURRENT_USER = loadUser()
+/** The name shown in the user menu. Defaults to the Windows user; never used as the actor. */
+export function displayName(): string {
+  return readStoredText(USER_KEY) || CURRENT_USER
+}
 
-/** Used for new records after the page reloads; existing records keep the name they were made with. */
 export function saveUser(name: string): void {
   writeStored(USER_KEY, name)
 }
@@ -236,6 +279,7 @@ export function nowIso(): string {
 
 /** Every mutation records a timeline event. */
 export function recordActivity(entity: EntityRef, event: Omit<ActivityEvent, 'id' | 'at' | 'actor' | 'entity'>): ActivityEvent {
+  assertWritable()
   const entry: ActivityEvent = { id: nextId('act'), at: nowIso(), actor: CURRENT_USER, entity, ...event }
   db.activity.push(entry)
   // Every mutation records activity, so this is the single save point.
@@ -286,7 +330,7 @@ export function recordCollections(): [EntityRef['type'], { id: string; links: En
   ]
 }
 
-/** Make fixture links bidirectional once at load, and link executions to the issues they raised. */
+/** Make links bidirectional at load, and link executions to the issues they raised. */
 function normalizeLinks(): void {
   for (const e of db.testExecutions) {
     if (e.issueId && !e.links.some((l) => l.type === 'issue' && l.id === e.issueId)) e.links.push({ type: 'issue', id: e.issueId })

@@ -8,7 +8,7 @@
 
 declare const __APP_VERSION__: string | undefined
 
-type Env = Partial<Record<'VITE_LOCAL_AGENT_URL' | 'VITE_DEPLOY_MODE' | 'VITE_MIN_AGENT_VERSION', string>>
+type Env = Partial<Record<'VITE_LOCAL_AGENT_URL' | 'VITE_DEPLOY_MODE' | 'VITE_MIN_AGENT_VERSION' | 'VITE_AGENT_DOWNLOAD_URL', string>>
 const env: Env = (import.meta as { env?: Env }).env ?? {}
 
 /** The portal's version, e.g. `1.0.0-rc.1`. */
@@ -30,12 +30,23 @@ export const MIN_AGENT_API = 1
 /** The oldest agent release this portal works with. */
 export const MIN_AGENT_VERSION: string = env.VITE_MIN_AGENT_VERSION || '1.0.0-rc.1'
 
+/** Where to download a newer agent (the release page). Set by the release build; empty = no link. */
+export const AGENT_DOWNLOAD_URL: string = env.VITE_AGENT_DOWNLOAD_URL || ''
+
 /** Every localStorage key the portal uses, in one place. */
 export const STORAGE_KEYS = {
+  /** Records as they were kept before 1.0 (browser storage). Read once for the migration to disk. */
   db: 'rootline.db.v1',
+  /** Read-only copy of the records last loaded from disk, shown while the agent is unreachable. */
+  dbCache: 'rootline.db.cache.v1',
+  /** This browser's pairing token for the agent. */
+  agent: 'rootline.agent.v1',
+  /** The last two sessions (metadata only), see lib/sessionHistory.ts. */
+  sessions: 'rootline.sessions.v1',
   builtInToolsRemoved: 'rootline.builtInTools.removed',
   builtInToolsHiddenApplied: 'rootline.builtInTools.hiddenApplied',
   bundledWorkbook: 'rootline.bundled.acCharger',
+  /** Display name shown in the user menu (the actor on records is always the Windows user). */
   user: 'rootline.user',
   theme: 'rootline.theme',
   sidebar: 'rootline.sidebar',

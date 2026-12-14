@@ -1,24 +1,36 @@
 import { useEffect, useRef, useState, type ChangeEvent } from 'react'
-import { useNavigate } from 'react-router'
+import { Link, useNavigate } from 'react-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { ChevronDown, Download, HardDrive, Pencil, Trash2, Upload } from 'lucide-react'
+import { ChevronDown, Download, HardDrive, Link2, Pencil, Settings, Trash2, Unlink, Upload } from 'lucide-react'
+import { APP_VERSION } from '@/config'
 import { CURRENT_USER, dataService } from '@/services'
+import { agentClient } from '@/services/agentClient'
+import { initStore } from '@/services/storeSync'
 import { Button } from '@/components/ui/Button'
 import { Modal } from '@/components/ui/Modal'
 import { Field, TextInput } from '@/components/ui/form'
+import { downloadBackup } from '@/lib/backup'
+import { useIsAdmin, useSync, useWritable } from '@/features/agent/hooks'
+import { PairDialog } from '@/features/agent/PairDialog'
 
 const initials = (name: string) =>
-  (name.trim().split(/\s+/).length > 1 ? name.trim().split(/\s+/).map((w) => w[0]).join('') : name.trim()).slice(0, 2).toUpperCase()
+  (name.trim().split(/\s+/).length > 1 ? name.trim().split(/\s+/).map((w) => w[0]).join('') : name.trim().replace(/^.*\\/, '')).slice(0, 2).toUpperCase()
 
-/** User button. Holds the data menu: all records live in this browser until there is a backend. */
+/** User button: who you are on this PC, the agent connection, and the records menu. */
 export function UserMenu() {
   const navigate = useNavigate()
   const client = useQueryClient()
+  const sync = useSync()
+  const admin = useIsAdmin()
+  const writable = useWritable()
   const [open, setOpen] = useState(false)
   const [erasing, setErasing] = useState(false)
   const [confirmText, setConfirmText] = useState('')
   const [renaming, setRenaming] = useState(false)
-  const [newName, setNewName] = useState(CURRENT_USER)
+  const [pairing, setPairing] = useState(false)
+  const [importing, setImporting] = useState<{ name: string; text: string } | null>(null)
+  const [name, setName] = useState(() => dataService.displayName())
+  const [newName, setNewName] = useState(name)
   const [message, setMessage] = useState('')
   const ref = useRef<HTMLDivElement>(null)
   const fileRef = useRef<HTMLInputElement>(null)
@@ -41,33 +53,34 @@ export function UserMenu() {
     navigate('/')
   }
 
-  const exportBackup = async () => {
-    const json = await dataService.exportJson()
-    const url = URL.createObjectURL(new Blob([json], { type: 'application/json' }))
-    const a = document.createElement('a')
-    a.href = url
-    a.download = `rootline-backup-${new Date().toISOString().slice(0, 10)}.json`
-    a.click()
-    URL.revokeObjectURL(url)
-    setOpen(false)
-  }
-
-  const importBackup = async (e: ChangeEvent<HTMLInputElement>) => {
+  const pickImport = async (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
     e.target.value = ''
     if (!file) return
-    if (!window.confirm(`Replace ALL current data with "${file.name}"? Export a backup first if you need the current data.`)) return
+    setImporting({ name: file.name, text: await file.text() })
+    setOpen(false)
+  }
+
+  const runImport = async (mode: 'merge' | 'replace') => {
+    if (!importing) return
+    if (mode === 'replace' && !window.confirm(`Replace ALL records on this PC with "${importing.name}"? Export a backup first if you need the current records.`)) return
     try {
-      const s = await dataService.importJson(await file.text())
-      setMessage(`Imported ${s.records} records.`)
+      const s = await dataService.importJson(importing.text, mode)
+      setMessage(`${mode === 'merge' ? 'Merged' : 'Imported'} ${importing.name}: ${s.records} records now.`)
+      setImporting(null)
       refreshAll()
     } catch (err) {
       setMessage((err as Error).message)
+      setImporting(null)
     }
   }
 
   const erase = async () => {
-    await dataService.eraseAll()
+    try {
+      await dataService.eraseAll()
+    } catch (err) {
+      setMessage((err as Error).message)
+    }
     setErasing(false)
     setConfirmText('')
     setOpen(false)
@@ -76,10 +89,26 @@ export function UserMenu() {
 
   const rename = async () => {
     await dataService.setUserName(newName.trim())
-    window.location.reload()
+    setName(newName.trim())
+    setRenaming(false)
   }
 
-  const item = 'flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left text-xs text-fg hover:bg-surface-2'
+  const unpair = async () => {
+    setOpen(false)
+    try {
+      await agentClient.unpair()
+    } finally {
+      await initStore()
+    }
+  }
+
+  const item = 'flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left text-xs text-fg hover:bg-surface-2 disabled:cursor-not-allowed disabled:opacity-50'
+  const where =
+    sync.mode === 'disk'
+      ? 'Records are saved on this PC (data folder) through the Rootline agent'
+      : sync.mode === 'readonly'
+        ? 'Read-only: the Rootline agent or the data folder is not available'
+        : 'Records are not loaded yet'
 
   return (
     <div ref={ref} className="relative">
@@ -90,53 +119,97 @@ export function UserMenu() {
         aria-haspopup="menu"
         className="flex items-center gap-1.5 rounded-md py-1 pl-1 pr-1.5 hover:bg-topbar-hover"
       >
-        <span className="flex size-6 items-center justify-center rounded-full bg-white text-2xs font-bold text-topbar">{initials(CURRENT_USER)}</span>
-        <span className="hidden text-xs font-medium sm:inline">{CURRENT_USER}</span>
+        <span className="flex size-6 items-center justify-center rounded-full bg-white text-2xs font-bold text-topbar">{initials(name)}</span>
+        <span className="hidden text-xs font-medium sm:inline">{name}</span>
         <ChevronDown className="size-3.5 text-topbar-muted" aria-hidden />
       </button>
 
       {open && (
-        <div role="menu" className="absolute right-0 top-full z-40 mt-1 w-64 rounded-md border border-border bg-surface p-1.5 text-fg shadow-pop">
+        <div role="menu" className="absolute right-0 top-full z-40 mt-1 w-72 rounded-md border border-border bg-surface p-1.5 text-fg shadow-pop">
           <div className="flex items-start gap-2 border-b border-border px-2 pb-2 pt-1">
             <HardDrive className="mt-0.5 size-4 shrink-0 text-fg-muted" aria-hidden />
             <p className="text-2xs text-fg-muted">
-              Data is saved in this browser only
-              {stats && ` (${stats.records} records, ${stats.sizeKb} KB)`}. Export a backup regularly.
+              {where}
+              {stats && ` (${stats.records} records, ${stats.sizeKb} KB)`}.
+              <br />
+              Signed in on this PC as <span className="font-medium text-fg">{CURRENT_USER}</span>
+              {sync.who && ` (${sync.who.role})`}.
             </p>
           </div>
-          <button
-            type="button"
-            role="menuitem"
-            className={item}
-            onClick={() => {
-              setRenaming(true)
-              setOpen(false)
-            }}
-          >
+          <Link to="/settings" role="menuitem" className={item} onClick={() => setOpen(false)}>
+            <Settings className="size-3.5 text-fg-muted" aria-hidden />
+            Settings
+          </Link>
+          {sync.agent.kind === 'not_paired' && (
+            <button type="button" role="menuitem" className={item} onClick={() => { setPairing(true); setOpen(false) }}>
+              <Link2 className="size-3.5 text-fg-muted" aria-hidden />
+              This PC: Connect
+            </button>
+          )}
+          {sync.agent.kind === 'connected' && (
+            <button type="button" role="menuitem" className={item} onClick={unpair}>
+              <Unlink className="size-3.5 text-fg-muted" aria-hidden />
+              This PC: Unpair
+            </button>
+          )}
+          <button type="button" role="menuitem" className={item} onClick={() => { setRenaming(true); setOpen(false) }}>
             <Pencil className="size-3.5 text-fg-muted" aria-hidden />
-            Change your name…
+            Change display name…
           </button>
-          <button type="button" role="menuitem" className={item} onClick={exportBackup}>
+          <button type="button" role="menuitem" className={item} onClick={() => { void downloadBackup(); setOpen(false) }}>
             <Download className="size-3.5 text-fg-muted" aria-hidden />
             Export backup (JSON)
           </button>
-          <button type="button" role="menuitem" className={item} onClick={() => fileRef.current?.click()}>
+          <button type="button" role="menuitem" className={item} disabled={!writable} onClick={() => fileRef.current?.click()}>
             <Upload className="size-3.5 text-fg-muted" aria-hidden />
             Import backup…
           </button>
-          <button type="button" role="menuitem" className={`${item} text-danger-ink`} onClick={() => setErasing(true)}>
-            <Trash2 className="size-3.5" aria-hidden />
-            Erase all data…
-          </button>
+          {admin && (
+            <button type="button" role="menuitem" className={`${item} text-danger-ink`} disabled={!writable} onClick={() => setErasing(true)}>
+              <Trash2 className="size-3.5" aria-hidden />
+              Erase all data…
+            </button>
+          )}
           {message && <p className="px-2 pt-1 text-2xs text-fg-muted">{message}</p>}
-          <input ref={fileRef} type="file" accept="application/json,.json" className="hidden" onChange={importBackup} />
+          <p className="border-t border-border px-2 pt-1.5 text-2xs text-fg-subtle">
+            Rootline v{APP_VERSION}
+            {sync.agent.kind === 'connected' && ` · agent v${sync.agent.version}`}
+          </p>
+          <input ref={fileRef} type="file" accept="application/json,.json" className="hidden" onChange={pickImport} />
         </div>
+      )}
+
+      {pairing && <PairDialog onClose={() => setPairing(false)} />}
+
+      {importing && (
+        <Modal
+          title={`Import ${importing.name}`}
+          description="Merge adds the file's records to the records on this PC: records are matched by id and the newer one is kept. Nothing is deleted."
+          onClose={() => setImporting(null)}
+          footer={
+            <>
+              <Button size="sm" onClick={() => setImporting(null)}>
+                Cancel
+              </Button>
+              {admin && (
+                <Button size="sm" className="text-danger-ink" onClick={() => void runImport('replace')} title="Admin only: deletes every record on this PC first">
+                  Replace all…
+                </Button>
+              )}
+              <Button size="sm" variant="primary" onClick={() => void runImport('merge')}>
+                Merge
+              </Button>
+            </>
+          }
+        >
+          <p className="text-xs text-fg-muted">{admin ? 'Replace all (admin) deletes every record on this PC and loads the file instead.' : 'Only a Rootline admin can replace all records.'}</p>
+        </Modal>
       )}
 
       {renaming && (
         <Modal
-          title="Change your name"
-          description="Shown on the records you create from now on. Existing records keep the name they were made with."
+          title="Change display name"
+          description={`Shown in this menu. Records always name your Windows user (${CURRENT_USER}).`}
           onClose={() => setRenaming(false)}
           footer={
             <>
@@ -149,7 +222,7 @@ export function UserMenu() {
             </>
           }
         >
-          <Field label="Your name">
+          <Field label="Display name">
             {(id) => <TextInput id={id} autoFocus value={newName} onChange={(e) => setNewName(e.target.value)} />}
           </Field>
         </Modal>
@@ -158,7 +231,7 @@ export function UserMenu() {
       {erasing && (
         <Modal
           title="Erase all data"
-          description="Deletes every task, issue, plan, case, knowledge entry, tool and activity from this browser. This cannot be undone."
+          description="Deletes every task, issue, plan, case, knowledge entry, tool and activity on this PC. The agent keeps the last saves in the data folder, but treat this as final."
           onClose={() => setErasing(false)}
           footer={
             <>

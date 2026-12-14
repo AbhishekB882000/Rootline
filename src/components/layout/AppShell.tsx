@@ -5,6 +5,8 @@ import { STORAGE_KEYS } from '@/config'
 import { Sidebar } from './Sidebar'
 import { Topbar } from './Topbar'
 import { CommandPalette } from './CommandPalette'
+import { PersistentBanners } from './PersistentBanners'
+import { StoreDialogs } from '@/features/agent/StoreDialogs'
 
 const COLLAPSE_KEY = STORAGE_KEYS.sidebar
 const desktopQuery = '(min-width: 768px)'
@@ -42,6 +44,7 @@ export function AppShell() {
   return (
     <div className="flex h-full flex-col">
       <Topbar onToggleNav={toggleNav} onOpenCommandPalette={() => setPaletteOpen(true)} />
+      <PersistentBanners />
       <div className="flex min-h-0 flex-1">
         <Sidebar collapsed={collapsed} mobileOpen={mobileNavOpen} onCloseMobile={() => setMobileNavOpen(false)} />
         <main className="min-w-0 flex-1 overflow-y-auto bg-bg">
@@ -53,6 +56,7 @@ export function AppShell() {
         </main>
       </div>
       {paletteOpen && <CommandPalette onClose={() => setPaletteOpen(false)} />}
+      <StoreDialogs />
     </div>
   )
 }

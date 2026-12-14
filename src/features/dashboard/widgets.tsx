@@ -276,6 +276,7 @@ const activityIcon: Record<ActivityAction, LucideIcon> = {
   closed: CheckCircle2,
   reopened: RotateCcw,
   signed_off: CheckCircle2,
+  imported: FilePlus2,
 }
 
 const activityTone: Partial<Record<ActivityAction, string>> = {

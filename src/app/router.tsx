@@ -18,6 +18,8 @@ const pages: Record<ModuleId, LazyExoticComponent<ComponentType>> = {
   energy: lazy(() => import('@/features/energy-meter/EnergyMeterPage')),
   learning: lazy(() => import('@/features/learning/LearningPage')),
 }
+/** Pages outside the module navigation (reached from the user menu). */
+const other = { settings: lazy(() => import('@/features/settings/SettingsPage')) }
 
 export const router = createBrowserRouter([
   {
@@ -33,6 +35,7 @@ export const router = createBrowserRouter([
           { path: `${path.slice(1)}/:id`, element: <Page /> },
         ]
       }),
+      { path: 'settings', element: <other.settings /> },
       { path: '*', element: <NotFoundPage /> },
     ],
   },

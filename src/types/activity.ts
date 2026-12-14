@@ -20,6 +20,8 @@ export type ActivityAction =
   | 'closed'
   | 'reopened'
   | 'signed_off'
+  /** Copied in from another browser's records when they were merged into this PC's records. */
+  | 'imported'
 
 /** Timeline entry for every change. The basis for traceability across modules. */
 export interface ActivityEvent {

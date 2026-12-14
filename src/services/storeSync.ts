@@ -1,0 +1,462 @@
+/**
+ * Keeps the record store on disk through the Rootline agent (D3, A5-001):
+ *
+ * - start-up: agent connected and a data folder set → load {dataRoot}\portal\db.json; otherwise
+ *   read-only on the last copy this browser saw (or the seed);
+ * - first time on a PC: offer to copy the records this browser kept before 1.0, or to merge them;
+ * - saving: 500 ms after a change, PUT with If-Match; a conflict with another tab or the other
+ *   portal is merged when the two touched different records, otherwise the user reloads;
+ * - any failure: changes are refused (rolled back) and a banner says why. Nothing is lost silently.
+ */
+import { STORAGE_KEYS } from '@/config'
+import { readStoredText, writeStored } from '@/lib/storage'
+import type { ActivityEvent } from '@/types'
+import {
+  agentClient,
+  AgentError,
+  DbConflict,
+  refreshLnaPermission,
+  type AgentState,
+  type Role,
+  type WhoAmI,
+} from './agentClient'
+import {
+  configureSaving,
+  CURRENT_USER,
+  db,
+  emptyStore,
+  isStore,
+  loadInto,
+  nextId,
+  nowIso,
+  persist,
+  setCurrentUser,
+  STORE_KEYS,
+  type Store,
+  type WriteBlock,
+} from './db'
+import { applyBundledWorkbook } from './validationExcelService'
+
+export type SyncMode = 'loading' | 'disk' | 'readonly' | 'choose' | 'corrupt'
+
+export interface Migration {
+  /** copy: no records on disk yet; merge: both have records. */
+  kind: 'copy' | 'merge'
+  count: number
+}
+
+export interface SyncState {
+  mode: SyncMode
+  agent: AgentState
+  /** Why records are read-only (mode readonly / corrupt). */
+  reason: string
+  who: WhoAmI | null
+  saving: boolean
+  /** The last save failed: the NOT SAVED banner. */
+  saveError: { message: string; fix: string } | null
+  /** Another tab or the other portal changed the same records. */
+  conflict: boolean
+  migration: Migration | null
+  /** Backups the agent listed for a damaged records file. */
+  backups: string[]
+}
+
+const SAVE_DELAY_MS = 500
+const CACHE_KEY = STORAGE_KEYS.dbCache
+const LEGACY_KEY = STORAGE_KEYS.db
+
+let state: SyncState = {
+  mode: 'loading', agent: { kind: 'not_running' }, reason: '', who: null, saving: false, saveError: null, conflict: false, migration: null, backups: [],
+}
+const listeners = new Set<() => void>()
+
+function set(patch: Partial<SyncState>): void {
+  state = { ...state, ...patch }
+  for (const l of listeners) l()
+}
+
+export function getSyncState(): SyncState {
+  return state
+}
+
+export function subscribeSync(listener: () => void): () => void {
+  listeners.add(listener)
+  return () => listeners.delete(listener)
+}
+
+/** Called after records change underneath the UI (load, merge, restore): main.tsx refetches. */
+let onRecordsReplaced: () => void = () => {}
+export function setOnRecordsReplaced(fn: () => void): void {
+  onRecordsReplaced = fn
+}
+
+// ------------------------------------------------------------------ messages
+
+export const NOT_RUNNING_MESSAGE = "Rootline agent not running on this PC. Start 'Rootline Agent' (Rootline-Agent.bat in the Rootline folder), then click Retry."
+export const BLOCKED_MESSAGE = "This browser blocked access to the agent on this PC. Use Chrome, Edge or Firefox and allow 'local network access' when asked."
+
+export function agentStateMessage(a: AgentState): string {
+  switch (a.kind) {
+    case 'not_running':
+      return NOT_RUNNING_MESSAGE
+    case 'not_paired':
+      return 'This browser is not connected to the agent on this PC. Click "Connect this PC" (Tools page or user menu).'
+    case 'too_old':
+      return `Update the Rootline agent (have v${a.have}, need ≥ v${a.need}).`
+    case 'blocked':
+      return BLOCKED_MESSAGE
+    case 'connected':
+      if (!a.dataRootSet) return 'No data folder is set on this PC yet. Set it in Settings.'
+      if (!a.dataRootOk) return 'The data folder on this PC can’t be used right now. See Settings.'
+      return ''
+  }
+}
+
+// ------------------------------------------------------------------ write gate
+
+const ROLE_BLOCK: WriteBlock = { message: 'You have the viewer role on this PC, so you can’t change records.', fix: 'Ask a Rootline admin on this PC (listed in roles.json).' }
+
+function block(): WriteBlock | null {
+  switch (state.mode) {
+    case 'loading':
+      return { message: 'Records are still loading.', fix: 'Wait a moment and try again.' }
+    case 'readonly':
+      return { message: `Read-only: records are saved on this PC through the Rootline agent. ${state.reason}`, fix: 'Fix that, then click Retry in the banner.' }
+    case 'choose':
+      return { message: 'Decide first what to do with the records found in this browser.', fix: 'Choose Copy or Skip in the dialog.' }
+    case 'corrupt':
+      return { message: 'The records file on this PC is damaged.', fix: 'Restore it from a backup first.' }
+  }
+  if (state.saveError) return { message: `NOT SAVED: ${state.saveError.message}`, fix: 'Fix the problem in the banner and click Retry, or export a backup now.' }
+  if (state.conflict) return { message: 'This record was changed in another tab or window. Reload to see the latest.', fix: 'Reload the page.' }
+  if (state.who?.role === 'viewer') return ROLE_BLOCK
+  return null
+}
+
+export function role(): Role | null {
+  return state.who?.role ?? null
+}
+
+// ------------------------------------------------------------------ saving
+
+let etag: string | null = null
+/** The records as last saved to (or loaded from) disk: the base for merging a conflict. */
+let synced: Store | null = null
+let latest: string | null = null
+let timer: ReturnType<typeof setTimeout> | undefined
+let inFlight: Promise<void> | null = null
+
+function onBatch(json: string): void {
+  if (state.mode !== 'disk') return
+  latest = json
+  clearTimeout(timer)
+  timer = setTimeout(() => void flush(), SAVE_DELAY_MS)
+}
+
+/** Save now (the debounced save, or Retry in the NOT SAVED banner). */
+export async function flush(): Promise<void> {
+  if (inFlight) {
+    await inFlight
+    if (latest !== null) return flush()
+    return
+  }
+  if (latest === null || state.mode !== 'disk' || state.conflict) return
+  const text = latest
+  latest = null
+  set({ saving: true })
+  inFlight = (async () => {
+    try {
+      etag = await agentClient.putDb(text, etag ?? '*')
+      synced = JSON.parse(text) as Store
+      writeStored(CACHE_KEY, text)
+      set({ saveError: null })
+    } catch (err) {
+      if (err instanceof DbConflict) {
+        await resolveConflict(text)
+      } else {
+        latest ??= text // keep it for Retry
+        const e = err instanceof AgentError ? err : null
+        set({ saveError: { message: e?.message ?? (err as Error).message, fix: e?.fix || 'Check that the Rootline agent is running and the data folder is reachable, then click Retry.' } })
+      }
+    }
+  })()
+  try {
+    await inFlight
+  } finally {
+    inFlight = null
+    set({ saving: false })
+  }
+  if (latest !== null && !state.saveError && !state.conflict) await flush()
+}
+
+type Rec = { id: string }
+const COLLECTIONS = STORE_KEYS.filter((k) => k !== 'activity')
+
+/** `key:id` of every record that differs between two stores (added, removed or changed). */
+export function changedRecords(base: Partial<Store>, next: Partial<Store>): Set<string> {
+  const out = new Set<string>()
+  for (const k of COLLECTIONS) {
+    const a = new Map(((base[k] ?? []) as Rec[]).map((r) => [r.id, JSON.stringify(r)]))
+    const b = new Map(((next[k] ?? []) as Rec[]).map((r) => [r.id, JSON.stringify(r)]))
+    for (const [id, v] of b) if (a.get(id) !== v) out.add(`${k}:${id}`)
+    for (const id of a.keys()) if (!b.has(id)) out.add(`${k}:${id}`)
+  }
+  return out
+}
+
+/** `disk` with this tab's changes (`changed`, taken from `local`) applied; activity is a union by id. */
+export function applyChanges(disk: Partial<Store>, local: Partial<Store>, changed: Set<string>): Store {
+  const out = { ...emptyStore(), ...structuredClone(disk) } as Store
+  for (const key of changed) {
+    const [k, id] = key.split(/:(.*)/s) as [keyof Store, string]
+    const list = out[k] as Rec[]
+    const mine = ((local[k] ?? []) as Rec[]).find((r) => r.id === id)
+    const i = list.findIndex((r) => r.id === id)
+    if (mine && i >= 0) list[i] = structuredClone(mine)
+    else if (mine) list.push(structuredClone(mine))
+    else if (i >= 0) list.splice(i, 1)
+  }
+  const acts = new Map<string, ActivityEvent>()
+  for (const e of [...(disk.activity ?? []), ...(local.activity ?? [])]) acts.set(e.id, e)
+  out.activity = [...acts.values()].sort((a, b) => a.at.localeCompare(b.at))
+  return out
+}
+
+async function resolveConflict(text: string): Promise<void> {
+  try {
+    const fresh = await agentClient.getDb()
+    if (fresh === 'none' || !isStore(fresh.db)) throw new Error('records file missing')
+    const local = JSON.parse(text) as Store
+    const base = synced ?? emptyStore()
+    const mine = changedRecords(base, local)
+    const theirs = changedRecords(base, fresh.db)
+    const overlap = [...mine].some((k) => theirs.has(k))
+    if (overlap) {
+      set({ conflict: true })
+      return
+    }
+    const merged = applyChanges(fresh.db, local, mine)
+    synced = fresh.db as Store
+    etag = fresh.etag
+    loadInto(merged)
+    onRecordsReplaced()
+    latest = JSON.stringify(db)
+  } catch {
+    set({ conflict: true })
+  }
+}
+
+// ------------------------------------------------------------------ start-up
+
+function readLegacy(): Partial<Store> | null {
+  try {
+    const raw = readStoredText(LEGACY_KEY)
+    if (!raw) return null
+    const v: unknown = JSON.parse(raw)
+    return isStore(v) ? v : null
+  } catch {
+    return null
+  }
+}
+
+function recordCount(s: Partial<Store>): number {
+  return COLLECTIONS.reduce((n, k) => n + ((s[k] as unknown[] | undefined)?.length ?? 0), 0)
+}
+
+function readCache(): Partial<Store> | null {
+  try {
+    const v: unknown = JSON.parse(readStoredText(CACHE_KEY) || 'null')
+    return isStore(v) ? v : null
+  } catch {
+    return null
+  }
+}
+
+function becomeWritable(): void {
+  set({ mode: 'disk' })
+  try {
+    applyBundledWorkbook()
+  } catch {
+    /* the library is optional; a failure here must not block the portal */
+  }
+}
+
+/** Load the records. Safe to call again (Retry, after pairing or choosing the data folder). */
+export async function initStore(): Promise<void> {
+  configureSaving(block, onBatch)
+  clearTimeout(timer)
+  latest = null
+  set({ mode: 'loading', saveError: null, conflict: false, migration: null, backups: [] })
+  await refreshLnaPermission()
+  const agent = await agentClient.health()
+  let who: WhoAmI | null = null
+  if (agent.kind === 'connected') who = await agentClient.whoami().catch(() => null)
+  setCurrentUser(who?.windowsUser ?? null)
+  set({ agent, who })
+
+  if (agent.kind === 'connected' && agent.dataRootSet && agent.dataRootOk) {
+    try {
+      const found = await agentClient.getDb()
+      const legacy = readLegacy()
+      if (found === 'none') {
+        etag = null
+        synced = emptyStore()
+        if (legacy && recordCount(legacy) > 0) {
+          loadInto(legacy)
+          set({ mode: 'choose', migration: { kind: 'copy', count: recordCount(legacy) } })
+        } else {
+          loadInto({})
+          becomeWritable()
+        }
+      } else {
+        const data = isStore(found.db) ? found.db : {}
+        etag = found.etag
+        synced = { ...emptyStore(), ...structuredClone(data) } as Store
+        const changed = loadInto(data)
+        writeStored(CACHE_KEY, JSON.stringify(db))
+        becomeWritable()
+        if (legacy && recordCount(legacy) > 0) set({ migration: { kind: 'merge', count: recordCount(legacy) } })
+        if (changed) persist() // built-in tools added or corrected
+      }
+      onRecordsReplaced()
+      return
+    } catch (err) {
+      if (err instanceof AgentError && err.code === 'db_corrupt') {
+        loadInto(readCache() ?? {})
+        const backups = Array.isArray(err.body.backups) ? (err.body.backups as string[]) : []
+        set({ mode: 'corrupt', reason: err.message, backups })
+        onRecordsReplaced()
+        return
+      }
+      loadInto(readCache() ?? readLegacy() ?? {})
+      set({ mode: 'readonly', reason: err instanceof Error ? err.message : String(err) })
+      onRecordsReplaced()
+      return
+    }
+  }
+  loadInto(readCache() ?? readLegacy() ?? {})
+  set({ mode: 'readonly', reason: agentStateMessage(agent) })
+  onRecordsReplaced()
+}
+
+const today = () => new Date().toISOString().slice(0, 10)
+
+function retireLegacy(suffix: 'migrated' | 'skipped'): void {
+  const raw = readStoredText(LEGACY_KEY)
+  if (!raw) return
+  writeStored(`${LEGACY_KEY}.${suffix}-${today()}`, raw)
+  try {
+    localStorage.removeItem(LEGACY_KEY)
+  } catch {
+    /* blocked storage: the key stays, and the question comes back next time */
+  }
+}
+
+/** "Copy": the records this browser kept become this PC's records. */
+export async function migrateCopy(): Promise<void> {
+  const legacy = readLegacy() ?? {}
+  loadInto(legacy)
+  becomeWritable()
+  set({ migration: null })
+  latest = JSON.stringify(db)
+  await flush()
+  if (!state.saveError) retireLegacy('migrated')
+  onRecordsReplaced()
+}
+
+/** "Skip": start from the seed; the browser's old records are kept aside, not deleted. */
+export function migrateSkip(): void {
+  retireLegacy('skipped')
+  loadInto({})
+  becomeWritable()
+  set({ migration: null })
+  onRecordsReplaced()
+}
+
+/** Union of the disk records and this browser's old records by id; on a clash the newer updatedAt wins. */
+export function mergeStores(disk: Partial<Store>, local: Partial<Store>): { merged: Store; imported: { key: keyof Store; id: string }[] } {
+  const merged = { ...emptyStore(), ...structuredClone(disk) } as Store
+  const imported: { key: keyof Store; id: string }[] = []
+  for (const k of COLLECTIONS) {
+    const list = merged[k] as (Rec & { updatedAt?: string })[]
+    for (const r of (local[k] ?? []) as (Rec & { updatedAt?: string })[]) {
+      const i = list.findIndex((x) => x.id === r.id)
+      if (i < 0) {
+        list.push(structuredClone(r))
+        imported.push({ key: k, id: r.id })
+      } else if ((r.updatedAt ?? '') > (list[i].updatedAt ?? '')) {
+        list[i] = structuredClone(r)
+        imported.push({ key: k, id: r.id })
+      }
+    }
+  }
+  const acts = new Map<string, ActivityEvent>()
+  for (const e of [...merged.activity, ...(local.activity ?? [])]) acts.set(e.id, e)
+  merged.activity = [...acts.values()].sort((a, b) => a.at.localeCompare(b.at))
+  return { merged, imported }
+}
+
+const ENTITY_OF: Partial<Record<keyof Store, ActivityEvent['entity']['type']>> = {
+  tasks: 'task', issues: 'issue', testPlans: 'test_plan', testSuites: 'test_suite', testCases: 'test_case', testExecutions: 'test_execution',
+  fieldCases: 'field_case', productionCases: 'production_case', knowledge: 'knowledge', tools: 'tool', automationScripts: 'automation_script',
+}
+
+/** "Merge": this browser's old records join the PC's records; each one is logged as imported. */
+export async function migrateMerge(): Promise<number> {
+  const legacy = readLegacy() ?? {}
+  const { merged, imported } = mergeStores(db, legacy)
+  loadInto(merged)
+  const at = nowIso()
+  for (const { key, id } of imported) {
+    const type = ENTITY_OF[key]
+    if (type) db.activity.push({ id: nextId('act'), at, actor: CURRENT_USER, entity: { type, id }, action: 'imported', summary: 'Merged in from this browser’s records' })
+  }
+  set({ migration: null })
+  latest = JSON.stringify(db)
+  await flush()
+  if (!state.saveError) retireLegacy('migrated')
+  onRecordsReplaced()
+  return imported.length
+}
+
+/** "Keep separate": don't merge; the browser's old records are kept aside. */
+export function migrateDismiss(): void {
+  retireLegacy('skipped')
+  set({ migration: null })
+}
+
+/**
+ * When the tab comes back into view: if another tab or the other portal saved meanwhile and this
+ * tab has nothing unsaved, load the newer records.
+ */
+export async function refreshIfChanged(): Promise<boolean> {
+  if (state.mode !== 'disk' || latest !== null || inFlight || state.saveError || state.conflict) return false
+  try {
+    const fresh = await agentClient.getDb()
+    if (fresh === 'none' || fresh.etag === etag || !isStore(fresh.db) || latest !== null || inFlight) return false
+    etag = fresh.etag
+    synced = { ...emptyStore(), ...structuredClone(fresh.db) } as Store
+    loadInto(fresh.db)
+    writeStored(CACHE_KEY, JSON.stringify(db))
+    onRecordsReplaced()
+    return true
+  } catch {
+    return false // the next save reports a real problem
+  }
+}
+
+/** Admin: restore the records file from a backup, then load it. */
+export async function restoreFromBackup(from: string): Promise<void> {
+  await agentClient.restoreDb(from)
+  await initStore()
+}
+
+/** For tests: forget every module-level state. */
+export function resetSyncForTests(): void {
+  etag = null
+  synced = null
+  latest = null
+  inFlight = null
+  clearTimeout(timer)
+  state = { mode: 'loading', agent: { kind: 'not_running' }, reason: '', who: null, saving: false, saveError: null, conflict: false, migration: null, backups: [] }
+}
