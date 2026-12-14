@@ -81,10 +81,12 @@ export async function startAgent(o = {}) {
   const procs = fakeProcs()
   const codes = []
   const logs = []
+  const opened = []
   const agent = createAgent({
     configDir, agentJson, localDir: path.join(tmp, 'local'), windowsUser: USER, version: '9.9.9-test',
     showCode: (c) => codes.push(c), log: (m) => logs.push(m),
     pickFolder: o.picker ?? (async () => null),
+    openFolder: async (dir) => void opened.push(dir),
     toolsDeps: { spawn: procs.spawn, kill: procs.kill, shutdown: procs.shutdown, pidAlive: procs.pidAlive, sleep: procs.sleep, graceMs: procs.graceMs, platform: o.platform ?? 'win32' },
   })
   const port = await agent.listen(0, '127.0.0.1')
@@ -138,5 +140,5 @@ export async function startAgent(o = {}) {
     await rm(tmp, { recursive: true, force: true })
   }
 
-  return { agent, port, req, pair, codes, logs, procs, tmp, configDir, dataRoot, install, tad, auditLines, done }
+  return { agent, port, req, pair, codes, logs, opened, procs, tmp, configDir, dataRoot, install, tad, auditLines, done }
 }

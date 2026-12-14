@@ -132,6 +132,29 @@ test('sessions?limit=2 returns the 2 newest of 3, newest first; no data root is 
   }
 })
 
+test('open a session folder: only folders inside the data root that are in the index', async () => {
+  const a = await startAgent()
+  try {
+    const token = await a.pair()
+    const inside = path.join(a.dataRoot, 'SERIAL', '2026-12', 'SERIAL_COM3_x')
+    await mkdir(inside, { recursive: true })
+    const sessions = [
+      { id: 'ok', tool: 'SERIAL', start: '2026-12-14T09:00:00.000+05:30', dir: inside },
+      { id: 'evil', tool: 'X', start: '2026-12-14T09:00:00.000+05:30', dir: a.install },
+      { id: 'gone', tool: 'X', start: '2026-12-14T09:00:00.000+05:30', dir: path.join(a.dataRoot, 'nope') },
+    ]
+    await writeFile(path.join(a.dataRoot, 'sessions_index.json'), JSON.stringify({ schema: 1, sessions }))
+    assert.equal((await a.req('POST', '/v1/sessions/ok/open', { token })).status, 200)
+    assert.deepEqual(a.opened, [inside])
+    assert.equal((await a.req('POST', '/v1/sessions/evil/open', { token })).json.error, 'outside_data_root')
+    assert.equal((await a.req('POST', '/v1/sessions/gone/open', { token })).json.error, 'session_folder_missing')
+    assert.equal((await a.req('POST', '/v1/sessions/nobody/open', { token })).json.error, 'unknown_session')
+    assert.equal(a.opened.length, 1)
+  } finally {
+    await a.done()
+  }
+})
+
 test('sessions: no index yet is an empty list; a damaged index is reported and left alone', async () => {
   const a = await startAgent()
   try {

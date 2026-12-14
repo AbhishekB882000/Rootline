@@ -3,7 +3,7 @@
 // Launches, stops and reports on the test tools, picks the data folder, stores the portal's records
 // ({dataRoot}\portal\db.json, D3) and lists recent sessions. The hosted and the local portal both use it.
 // Design: Review/04_Local_Agent_Design.md. Node standard library only.
-import { execFile } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import os from 'node:os'
@@ -17,7 +17,8 @@ import { createDb } from './lib/db.mjs'
 import { BODY_LIMIT, DB_BODY_LIMIT, createHandler, readBody } from './lib/http.mjs'
 import { latestSessions } from './lib/sessions.mjs'
 import { createTools } from './lib/tools.mjs'
-import { AgentError, agentLocalDir, configDir as defaultConfigDir, windowsUser as defaultUser } from './lib/util.mjs'
+import { AgentError, agentLocalDir, configDir as defaultConfigDir, isInside, windowsUser as defaultUser } from './lib/util.mjs'
+import { stat } from 'node:fs/promises'
 
 export const API_VERSION = 1
 
@@ -37,6 +38,19 @@ export function agentVersion(dir = AGENT_DIR) {
   return '0.0.0'
 }
 
+/** Explorer on this PC, showing the folder. */
+function openFolderWindows(dir) {
+  if (process.platform !== 'win32') return Promise.reject(new AgentError(501, 'not_windows', 'Opening folders only works on Windows.', ''))
+  return new Promise((resolve, reject) => {
+    const child = spawn('explorer.exe', [dir], { detached: true, stdio: 'ignore' })
+    child.once('error', (err) => reject(new AgentError(500, 'open_failed', `Explorer could not open ${dir}: ${err.message}`, 'Open it from Explorer.')))
+    child.once('spawn', () => {
+      child.unref()
+      resolve()
+    })
+  })
+}
+
 function printCode(code, expiresAt) {
   const t = expiresAt.toLocaleTimeString()
   console.log(`\n  ==============================================\n    Rootline pairing code:   ${code.slice(0, 3)} ${code.slice(3)}\n    Type it in the portal. Valid until ${t}.\n  ==============================================\n`)
@@ -47,6 +61,7 @@ function printCode(code, expiresAt) {
  * @param {{
  *   configDir: string, agentJson: object, localDir?: string, windowsUser?: string, version?: string,
  *   pickFolder?: (title: string) => Promise<string|null>, showCode?: Function, toolsDeps?: object,
+ *   openFolder?: (dir: string) => Promise<void>,
  *   log?: (msg: string) => void }} opts
  */
 export function createAgent(opts) {
@@ -56,6 +71,7 @@ export function createAgent(opts) {
   const version = opts.version ?? agentVersion()
   const pickFolder = opts.pickFolder ?? pickFolderWindows
   const log = opts.log ?? console.error
+  const openFolder = opts.openFolder ?? openFolderWindows
   let port = 0
   let picking = false
 
@@ -204,6 +220,18 @@ export function createAgent(opts) {
       await ensureRoot(origin, c.minFreeSpaceMB)
       healthCache = { at: 0, value: null }
       return dataRootStatus()
+    }],
+    ['POST', /^\/v1\/sessions\/([^/]+)\/open$/, async (req, { origin, m }) => {
+      await json(req)
+      const root = await ensureRoot(origin)
+      const id = decodeURIComponent(m[1])
+      const s = (await latestSessions(root, 100000)).find((x) => x.id === id)
+      if (!s) throw new AgentError(404, 'unknown_session', 'That session is not in sessions_index.json.', 'Refresh the list of sessions.')
+      const dir = typeof s.dir === 'string' ? path.resolve(root, s.dir) : ''
+      if (!dir || !isInside(dir, root)) throw new AgentError(403, 'outside_data_root', 'That session folder is not inside the data folder.', 'Open it from Explorer.')
+      if (!(await stat(dir).then((x) => x.isDirectory(), () => false))) throw new AgentError(404, 'session_folder_missing', `The folder ${dir} no longer exists.`, 'It was moved or deleted.')
+      await openFolder(dir)
+      return { opened: true }
     }],
     ['GET', /^\/v1\/sessions$/, async (req, { url, origin }) => ({ sessions: await latestSessions(await ensureRoot(origin), url.searchParams.get('limit') ?? 2) })],
     ['GET', /^\/v1\/db$/, async () => {
