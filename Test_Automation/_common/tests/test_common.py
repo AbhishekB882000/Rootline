@@ -391,6 +391,37 @@ def test_close_stale_ends_a_crashed_session_once(data_root):
     assert session.close_stale(s.dir.parent / "nope", "aborted", "x") is False
 
 
+def test_reopen_continues_the_same_session(data_root):
+    s = Session.start("LOAD-SIM", "SMR00", meta={"kind": "ev"})
+    s.add_note("runs", [1])
+    s.abort("window closed; the run goes on next start")
+    again = Session.reopen(s.dir, "run resumed after a restart")
+    assert (again.id, again.stem, again.dir) == (s.id, s.stem, s.dir)
+    assert timeutil.iso(again.start_time) == timeutil.iso(s.start_time) and not again.finished
+    doc = json.loads((s.dir / "session.json").read_text(encoding="utf-8"))
+    assert doc["status"] == "running" and "end" not in doc and doc["notes"] == {"runs": [1]}
+    assert doc["reopened"][0]["was"] == "aborted" and doc["pid"] == os.getpid()
+    again.finish("completed")
+    doc = json.loads((s.dir / "session.json").read_text(encoding="utf-8"))
+    assert doc["status"] == "completed" and doc["durationS"] >= 0
+    entries = [e for e in session.read_index(data_root) if e["id"] == s.id]
+    assert len(entries) == 1 and entries[0]["status"] == "completed"
+
+
+def test_reopen_keeps_a_recorded_failure(data_root):
+    s = Session.start("LOAD-SIM", "SMR00")
+    s.mark_failed("log write error: disk full")
+    s.abort("closed")
+    again = Session.reopen(s.dir, "resumed")
+    again.finish("completed")
+    assert json.loads((s.dir / "session.json").read_text(encoding="utf-8"))["status"] == "failed"
+
+
+def test_reopen_without_session_json_raises(data_root):
+    with pytest.raises(OSError):
+        Session.reopen(data_root / "LOAD-SIM" / "2026-01" / "nope", "x")
+
+
 def test_pid_alive():
     import subprocess
     from rootline_common import platform

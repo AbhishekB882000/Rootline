@@ -9,6 +9,7 @@ time is read ONCE and used for the folder, the file names and session.json [A3-0
 from __future__ import annotations
 
 import contextlib
+import datetime as _dt
 import json
 import logging
 import os
@@ -182,6 +183,35 @@ class Session:
         s._write()
         update_index(root, s._index_entry())
         log.info("session started: %s", directory)
+        return s
+
+    @classmethod
+    def reopen(cls, directory: os.PathLike[str] | str, reason: str) -> "Session":
+        """Continue a session this tool started before, in the same folder (Load_Sim: a run that
+        goes on after a crash, a power cut or a restart of the app). session.json is 'running'
+        again, with this process's pid; the previous ending is kept in ``reopened[]``. The start
+        time, id, notes and a recorded failure are kept. Raises OSError / ValueError (no readable
+        session.json): the caller starts a new session instead."""
+        folder = Path(directory)
+        doc = json.loads((folder / "session.json").read_text(encoding="utf-8"))
+        if not isinstance(doc, dict) or not doc.get("id") or not doc.get("start") or not doc.get("tool"):
+            raise ValueError(f"{folder / 'session.json'} is not a session")
+        root = folder.parents[2]                                 # {root}\{TOOL}\{YYYY-MM}\{stem}
+        start = _dt.datetime.fromisoformat(doc["start"])
+        s = cls(doc["tool"], doc.get("device") or "NA", root, folder, start, doc.get("operator"), doc.get("meta"))
+        now = timeutil.now()
+        history = list(doc.get("reopened") or [])
+        history.append({"at": timeutil.iso(now), "was": doc.get("status"), "end": doc.get("end"),
+                        "reason": reason})
+        s.id = doc["id"]
+        s.doc = {k: v for k, v in doc.items() if k not in ("end", "durationS", "summary")}
+        s.doc.update(status="running", pid=os.getpid(), dir=str(folder), reopened=history)
+        s.failure = doc.get("failure")
+        s.notes = dict(doc.get("notes") or {})
+        s._t0 = time.monotonic() - max(0.0, (now - start).total_seconds())   # durationS from the first start
+        s._write()
+        update_index(root, s._index_entry())
+        log.info("session reopened: %s (was %s; %s)", folder, doc.get("status"), reason)
         return s
 
     # ---------------------------------------------------------------- files
