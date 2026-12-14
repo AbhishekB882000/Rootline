@@ -115,6 +115,27 @@ def update_index(root: Path, entry: dict[str, Any]) -> None:
         _atomic_write_json(path, data)
 
 
+def close_stale(directory: os.PathLike[str] | str, status: str, reason: str) -> bool:
+    """End a session that a dead process left 'running' (crash, kill, power cut): session.json and
+    the index entry get ``status`` and ``reason``. Returns False when there is no session.json or
+    the session had already ended. The tool's own data files are not touched."""
+    folder = Path(directory)
+    p = folder / "session.json"
+    try:
+        doc = json.loads(p.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return False
+    if doc.get("status") != "running":
+        return False
+    doc.update(status=status, end=timeutil.iso(timeutil.now()), summary={"reason": reason})
+    _atomic_write_json(p, doc)
+    root = folder.parents[2]                                 # {root}\{TOOL}\{YYYY-MM}\{stem}
+    keys = ("id", "tool", "device", "stem", "start", "end", "durationS", "status", "dir")
+    update_index(root, {k: doc[k] for k in keys if k in doc})
+    log.warning("session %s left running by a stopped process: marked %s (%s)", folder.name, status, reason)
+    return True
+
+
 def read_index(root: Path | None = None) -> list[dict[str, Any]]:
     root = root or paths.data_root()
     return list(_read_index(root / INDEX_NAME)["sessions"])

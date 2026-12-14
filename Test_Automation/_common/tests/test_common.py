@@ -377,3 +377,15 @@ def test_console_variant_exits_3(cfg_dir, capsys):
         ui.require_data_root_console()
     assert e.value.code == 3
     assert "portal" in capsys.readouterr().err
+
+
+def test_close_stale_ends_a_crashed_session_once(data_root):
+    from rootline_common import session
+    s = session.Session.start("SCOPE", "DSOX1204G-CN123")       # the process "dies" here: never finished
+    assert session.close_stale(s.dir, "aborted", "recovered after a crash") is True
+    doc = json.loads((s.dir / "session.json").read_text(encoding="utf-8"))
+    assert doc["status"] == "aborted" and doc["summary"] == {"reason": "recovered after a crash"} and doc["end"]
+    [entry] = session.read_index(data_root)
+    assert entry["status"] == "aborted" and entry["end"] == doc["end"]
+    assert session.close_stale(s.dir, "failed", "again") is False
+    assert session.close_stale(s.dir.parent / "nope", "aborted", "x") is False
