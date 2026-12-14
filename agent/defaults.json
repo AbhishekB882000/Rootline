@@ -1,0 +1,4 @@
+{
+  "note": "Copied into %APPDATA%\\Rootline\\agent.json on the agent's first run. Set hostedOrigin to the hosted portal's https origin before the release (P8 8.2); null = only the local portal can connect.",
+  "hostedOrigin": null
+}

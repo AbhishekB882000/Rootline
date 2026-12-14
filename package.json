@@ -11,6 +11,8 @@
     "build": "tsc -b && vite build",
     "lint": "eslint .",
     "preview": "vite preview",
+    "test:agent": "node --test \"agent/test/*.test.mjs\"",
+    "agent": "node agent/agent.mjs",
     "check:data": "tsx --tsconfig tsconfig.app.json scripts/check-fixtures.ts",
     "gen:workbook": "tsx --tsconfig tsconfig.app.json scripts/generate-bundled-workbook.ts"
   },
