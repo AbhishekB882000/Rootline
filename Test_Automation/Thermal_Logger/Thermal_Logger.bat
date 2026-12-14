@@ -5,6 +5,6 @@ title MW100 Thermal Logger
 call "%~dp0..\_common\launch_tool.cmd" "Thermal_Logger" "thermal_logger.py" "requests, openpyxl" %*
 if errorlevel 1 exit /b %errorlevel%
 echo.
-echo Logging stopped. Workbooks are in "%~dp0logs"
+echo Logging stopped. The session folder is shown above.
 pause
 exit /b 0

@@ -2,33 +2,41 @@
 Live logger for a Yokogawa MW100 data acquisition unit (Lite Monitor).
 
 Polls the same endpoint the Lite Monitor page uses (/gene.cgi FF11 command),
-decodes the values and appends them to an Excel workbook in real time.
+decodes the values and appends them to the session CSV in real time, one flushed
+line per sample. The Excel workbook is built once from the CSV when logging stops.
 
 Usage:
     python thermal_logger.py                       # asks for IP / group / interval (Enter keeps the last values)
     python thermal_logger.py --interval 5          # sample every 5 s, no questions
-    python thermal_logger.py --ip 192.168.1.100 --group 1 --outdir D:\\Logs
+    python thermal_logger.py --ip 192.168.1.100 --group 1
 
-Stop with Ctrl+C (pending rows are saved before exit).
-A new workbook is started each day: logs\\thermal_log_YYYY-MM-DD.xlsx
+Stop with Ctrl+C. Files go to the Rootline data folder:
+    {dataRoot}\\THERMAL\\{YYYY-MM}\\THERMAL_MW100-<ip>_<start>_UTC+HHMM\\<same>.csv / .xlsx
 """
 
 import argparse
-import json
+import csv
 import os
 import re
 import sys
 import time
 from datetime import datetime
 from decimal import Decimal
+from pathlib import Path
 
 import requests
-from openpyxl import Workbook, load_workbook
+from openpyxl import Workbook
 from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
 
-APP_DIR = os.path.dirname(os.path.abspath(__file__))
-SETTINGS_FILE = os.path.join(APP_DIR, "thermal_logger_settings.json")
+from rootline_common import applog, config, lifecycle, migrate, runinfo, timeutil, ui
+from rootline_common.datafile import SessionFile
+from rootline_common.errors import ConfigError, DataRootNotSet, DataRootUnavailable
+from rootline_common.session import Session
+
+CODE = "THERMAL"
+APP_DIR = Path(__file__).resolve().parent
+OLD_SETTINGS_FILE = APP_DIR / "thermal_logger_settings.json"   # before Rootline 1.0; migrated once
 DEFAULTS = {"ip": "192.168.1.100", "group": 1, "interval": 1.0}
 
 ALARM_TYPES =["", "H", "L", "dH", "dL", "rH", "rL", "tH", "tL"]
@@ -167,102 +175,106 @@ class MW100:
         return label
 
 
-# ---------------------------------------------------------------- Excel output
-class ExcelLog:
-    HEADER_FILL = PatternFill("solid", fgColor="1F3864")
-    ALARM_FILL = PatternFill("solid", fgColor="F8CBAD")
+# ---------------------------------------------------------------- session output
+def _cell(value) -> str:
+    """CSV text for a decoded value: numbers as they are, +Over/-Over/Error as text, None empty."""
+    return "" if value is None else str(value)
 
-    def __init__(self, outdir, headers, save_every):
-        self.outdir = outdir
+
+class SessionLog:
+    """The session's CSV: one line per sample, flushed at once (a crash loses nothing written)."""
+
+    def __init__(self, session: Session, headers: list):
+        self.session = session
         self.headers = headers
-        self.save_every = save_every
-        self.day = None
-        self.path = None
-        self.wb = None
-        self.ws = None
-        self.unsaved = 0
-        self.last_save = time.monotonic()
-        self.locked_warned = False
-        os.makedirs(outdir, exist_ok=True)
+        self.rows = 0
+        self.file = SessionFile(session, f"{session.stem}.csv", header=headers)
+        self.reported_failure = False
 
-    def _open_for(self, now: datetime):
-        if self.wb is not None:
-            self.flush(force=True)
-        self.day = now.date()
-        self.path = os.path.join(self.outdir, f"thermal_log_{self.day:%Y-%m-%d}.xlsx")
-        if os.path.exists(self.path):
-            self.wb = load_workbook(self.path)
-            self.ws = self.wb.active
-            existing = [c.value for c in self.ws[1]]
-            if existing != self.headers:
-                # Channel set changed: continue in a new sheet.
-                self.ws = self.wb.create_sheet(f"Log {now:%H%M%S}")
-                self._write_header()
-        else:
-            self.wb = Workbook()
-            self.ws = self.wb.active
-            self.ws.title = "Log"
-            self._write_header()
-        print(f"Logging to {self.path}")
+    def append(self, now: datetime, values: list, alarms: str) -> bool:
+        if self.file.closed:          # the console is closing (on_exit ran on another thread)
+            return False
+        ok = self.file.write_row([timeutil.iso(now)] + [_cell(v) for v in values] + [alarms])
+        if ok:
+            self.rows += 1
+            if self.reported_failure:
+                print("  Writing again: rows are being saved.")
+                self.reported_failure = False
+        elif not self.reported_failure:
+            st = self.file.status()
+            print(f"  LOGGING FAILED: {st['last_error']} - rows are NOT being saved "
+                  f"({st['write_errors']} lost so far). Retrying once a minute.")
+            self.reported_failure = True
+        return ok
 
-    def _write_header(self):
-        self.ws.append(self.headers)
-        for i, cell in enumerate(self.ws[1], start=1):
-            cell.font = Font(bold=True, color="FFFFFF")
-            cell.fill = self.HEADER_FILL
-            cell.alignment = Alignment(horizontal="center", wrap_text=True)
-            self.ws.column_dimensions[get_column_letter(i)].width = 22 if i == 1 else 18
-        self.ws.freeze_panes = "B2"
+    def close(self):
+        self.file.close()
 
-    def append(self, now: datetime, values: list, alarms: str):
-        if now.date() != self.day:
-            self._open_for(now)
-        self.ws.append([now.replace(microsecond=0)] + values + [alarms])
-        row = self.ws.max_row
-        self.ws.cell(row, 1).number_format = "yyyy-mm-dd hh:mm:ss"
-        if alarms:
-            self.ws.cell(row, len(values) + 2).fill = self.ALARM_FILL
-        self.unsaved += 1
-        self.flush()
 
-    def flush(self, force=False):
-        if not self.unsaved:
-            return
-        if not force and time.monotonic() - self.last_save < self.save_every:
-            return
-        try:
-            self.wb.save(self.path)
-            self.unsaved = 0
-            self.last_save = time.monotonic()
-            if self.locked_warned:
-                print("  Excel file writable again - buffered rows saved.")
-                self.locked_warned = False
-        except PermissionError:
-            self.last_save = time.monotonic()  # retry after next interval
-            if not self.locked_warned:
-                print(f"  ! {self.path} is open in Excel - rows are buffered in memory "
-                      f"and will be saved once it is closed.")
-                self.locked_warned = True
+# ---------------------------------------------------------------- Excel, built once at stop
+HEADER_FILL = PatternFill("solid", fgColor="1F3864")
+ALARM_FILL = PatternFill("solid", fgColor="F8CBAD")
+
+
+def _excel_value(text: str):
+    if text == "":
+        return None
+    try:
+        return float(text)
+    except ValueError:
+        return text            # +Over / -Over / Error
+
+
+def build_xlsx(csv_path: Path, xlsx_path: Path) -> int:
+    """Workbook from the session CSV. Written to <name>.tmp, then renamed: a half-written workbook
+    never has the final name. Returns the number of rows."""
+    with open(csv_path, encoding="utf-8", newline="") as f:
+        rows = list(csv.reader(f))
+    if not rows:
+        raise ValueError(f"{csv_path.name} is empty")
+    headers, data = rows[0], rows[1:]
+    first = datetime.fromisoformat(data[0][0]) if data else timeutil.now()
+    headers = [f"Timestamp ({timeutil.utc_offset_tag(first)})"] + headers[1:]
+
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Log"
+    ws.append(headers)
+    for i, cell in enumerate(ws[1], start=1):
+        cell.font = Font(bold=True, color="FFFFFF")
+        cell.fill = HEADER_FILL
+        cell.alignment = Alignment(horizontal="center", wrap_text=True)
+        ws.column_dimensions[get_column_letter(i)].width = 22 if i == 1 else 18
+    ws.freeze_panes = "B2"
+    alarm_col = len(headers)
+    for r in data:
+        when = datetime.fromisoformat(r[0]).replace(tzinfo=None, microsecond=0)   # Excel has no time zones
+        ws.append([when] + [_excel_value(v) for v in r[1:-1]] + [r[-1] if len(r) > 1 else ""])
+        row = ws.max_row
+        ws.cell(row, 1).number_format = "yyyy-mm-dd hh:mm:ss"
+        if len(r) > 1 and r[-1]:
+            ws.cell(row, alarm_col).fill = ALARM_FILL
+    tmp = xlsx_path.with_name(xlsx_path.name + ".tmp")
+    wb.save(tmp)
+    os.replace(tmp, xlsx_path)
+    return len(data)
 
 
 # ---------------------------------------------------------------- settings
 def load_settings() -> dict:
+    """config.json tools.THERMAL (the old thermal_logger_settings.json is moved there once)."""
     s = dict(DEFAULTS)
-    try:
-        with open(SETTINGS_FILE, encoding="utf-8") as f:
-            saved = json.load(f)
-        s.update({k: saved[k] for k in DEFAULTS if k in saved})
-    except (OSError, ValueError):
-        pass  # missing or unreadable: use defaults
+    saved = migrate.migrate_settings(CODE, OLD_SETTINGS_FILE, keys=DEFAULTS)
+    s.update({k: saved[k] for k in DEFAULTS if k in saved})
     return s
 
 
-def save_settings(s: dict):
+def save_settings(s: dict, log):
     try:
-        with open(SETTINGS_FILE, "w", encoding="utf-8") as f:
-            json.dump({k: s[k] for k in DEFAULTS}, f, indent=2)
-    except OSError:
-        pass
+        config.save_tool_settings(CODE, {k: s[k] for k in DEFAULTS})
+    except (OSError, ConfigError) as exc:
+        log.warning("settings not saved: %s", exc)
+        print(f"  (Your answers were not saved for next time: {exc})")
 
 
 def ask(label, current, cast):
@@ -277,22 +289,26 @@ def ask(label, current, cast):
 
 
 # ---------------------------------------------------------------- main loop
-def main():
-    ap = argparse.ArgumentParser(description="Log MW100 Lite Monitor values to Excel.")
+def main(argv=None):
+    ap = argparse.ArgumentParser(description="Log MW100 Lite Monitor values to the Rootline data folder.")
     ap.add_argument("--ip")
     ap.add_argument("--group", type=int, help="Display group number (1-18)")
     ap.add_argument("--interval", type=float, help="Sampling interval in seconds")
-    ap.add_argument("--save-every", type=float, default=5.0, help="Write to disk at most every N seconds")
-    ap.add_argument("--outdir", default=os.path.join(APP_DIR, "logs"))
-    args = ap.parse_args()
+    args = ap.parse_args(argv)
+    log = applog.setup(CODE)
 
-    s = load_settings()
+    try:
+        ui.require_data_root_console()        # before any question: no data folder -> exit 3 with the fix
+        s = load_settings()
+    except ConfigError as exc:
+        print(f"\n{exc}")
+        return 3
     if args.ip is None and args.group is None and args.interval is None and sys.stdin.isatty():
         print("MW100 Thermal Logger - press Enter to keep the value in brackets.")
         s["ip"] = ask("Logger IP address", s["ip"], str)
         s["group"] = ask("Display group (1-18)", s["group"], int)
         s["interval"] = ask("Sampling interval, seconds", s["interval"], float)
-        save_settings(s)
+        save_settings(s, log)
         print()
     args.ip = args.ip or s["ip"]
     args.group = args.group or s["group"]
@@ -308,12 +324,40 @@ def main():
     headers = ["Timestamp"] + [dev.header(c) for c in dev.channels] + ["Alarms"]
     print("Channels: " + ", ".join(headers[1:-1]))
 
-    log = ExcelLog(args.outdir, headers, args.save_every)
+    # The session starts here, when logging starts (D6).
+    try:
+        session = Session.start(CODE, f"MW100-{args.ip}",
+                                meta={"ip": args.ip, "group": args.group, "interval_s": args.interval,
+                                      "channels": headers[1:-1]})
+    except (DataRootNotSet, DataRootUnavailable) as exc:
+        print(f"\n{exc}\nSet the data folder: open the Rootline portal -> Settings, or run this tool "
+              "from the portal once.")
+        return 3
+    try:
+        out = SessionLog(session, headers)
+    except OSError as exc:
+        session.finish("failed", {"reason": f"could not create the CSV: {exc.strerror or exc}"})
+        print(f"Could not create the log file in {session.dir}: {exc.strerror or exc}")
+        return 1
+    print(f"Logging to {out.file.path}")
+
+    def on_exit():
+        """Console window closed, logoff or shutdown (4.5 s): keep the CSV, record 'aborted'."""
+        out.close()
+        if not session.finished:
+            session.add_note("rows", out.rows)
+            session.abort("closed (console window, logoff or shutdown)")
+        runinfo.unregister(CODE)
+
+    lifecycle.install_shutdown(on_exit)
+    runinfo.register(CODE)
+
+    reason = "stopped with Ctrl+C"
     errors = 0
     next_t = time.monotonic()
     try:
         while True:
-            now = datetime.now()
+            now = timeutil.now()
             try:
                 _, data = dev.read()
                 errors = 0
@@ -324,13 +368,12 @@ def main():
                     if alm:
                         alarm_txt.append(f"CH{ch}:{'/'.join(alm)}")
                 alarms = " ".join(alarm_txt)
-                log.append(now, values, alarms)
+                out.append(now, values, alarms)
                 shown = "  ".join(f"CH{c}={v}" for c, v in zip(dev.channels, values))
                 print(f"{now:%H:%M:%S}  {shown}" + (f"  [ALARM {alarms}]" if alarms else ""))
             except requests.RequestException as e:
                 errors += 1
                 print(f"{now:%H:%M:%S}  read failed ({errors}): {e.__class__.__name__}")
-                log.flush()
 
             next_t += args.interval
             delay = next_t - time.monotonic()
@@ -340,12 +383,40 @@ def main():
                 next_t = time.monotonic()  # fell behind; don't burst
     except KeyboardInterrupt:
         print("\nStopping...")
+    except Exception as exc:
+        reason = f"error: {exc!r}"
+        log.exception("logging stopped by an error")
+        raise
     finally:
-        log.flush(force=True)
-        if log.unsaved:
-            print(f"WARNING: {log.unsaved} rows could not be saved (file still open in Excel?).")
-        else:
-            print(f"Saved: {log.path}")
+        out.close()
+        finish(session, out, reason, log)
+        runinfo.unregister(CODE)
+    return 0
+
+
+def finish(session: Session, out: SessionLog, reason: str, log):
+    """Build the workbook from the CSV and close the session."""
+    if session.finished:
+        return
+    xlsx = session.path(f"{session.stem}.xlsx")
+    try:
+        build_xlsx(out.file.path, xlsx)
+        session.add_note("xlsx", xlsx.name)
+        print(f"Saved: {xlsx}")
+    except (OSError, ValueError) as exc:
+        log.error("workbook not built: %s", exc)
+        print(f"WARNING: the Excel workbook was not built ({exc}). The CSV has every row: {out.file.path}")
+    st = out.file.status()
+    try:
+        session.add_note("rows", out.rows)
+        if st["write_errors"]:
+            session.add_note("write_errors", st["write_errors"])
+        session.abort(reason)
+    except OSError as exc:
+        print(f"WARNING: session.json could not be updated ({exc.strerror or exc}).")
+    if st["write_errors"]:
+        print(f"WARNING: {st['write_errors']} rows could not be written ({st['last_error']}).")
+    print(f"Session folder: {session.dir}")
 
 
 if __name__ == "__main__":
