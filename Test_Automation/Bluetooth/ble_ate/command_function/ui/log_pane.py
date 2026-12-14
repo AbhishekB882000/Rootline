@@ -1,13 +1,12 @@
 """Request/reply log: time | command | operation | TX | RX | decoded | result, with CSV export."""
 from __future__ import annotations
 
-from pathlib import Path
+from collections.abc import Callable
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QAbstractItemView,
-    QFileDialog,
     QHBoxLayout,
     QHeaderView,
     QLabel,
@@ -17,7 +16,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from ... import config
+from ... import config, rootline
 from ...ui.theme import TOKENS, mono_font
 from ...ui.widgets import make_button, muted_label
 from .. import log as logfile
@@ -33,6 +32,8 @@ class LogPane(QWidget):
     snapshot_requested = Signal()
 
     def __init__(self, parent: QWidget | None = None) -> None:
+        #: The connected charger, for the export's session name (set by the window).
+        self.device_text: Callable[[], str] = lambda: ""
         super().__init__(parent)
         self._entries: list[LogEntry] = []
         layout = QVBoxLayout(self)
@@ -104,15 +105,18 @@ class LogPane(QWidget):
         if not self._entries:
             self._count.setText("Nothing to export yet.")
             return
-        folder = config.LOG_DIR if config.LOG_DIR.is_dir() else config.APP_DIR
-        name = f"BLE_Command_Function_Log_{self._entries[0].time:%Y%m%d_%H%M%S}.csv"
-        path, _ = QFileDialog.getSaveFileName(self, "Export log", str(folder / name), "CSV files (*.csv)")
-        if not path:
-            return
+        # An export is a short Rootline session of its own [A3-006]: {dataRoot}\BLE-ATE\...
+        entries = list(self._entries)
+        rows = len(entries)
         try:
-            rows = logfile.export_csv(self._entries, Path(path))
+            path = rootline.export_into_session(
+                self, rootline.device_label(name=self.device_text()), "command_log", ".csv",
+                lambda p: logfile.export_csv(entries, p), {"rows": rows})
         except OSError as exc:
             self._count.setText(f"Export failed: {exc}")
+            return
+        if path is None:
+            self._count.setText("Not exported: no Rootline data folder.")
             return
         self._count.setText(f"{rows} row(s) saved to {path}")
         self._count.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)

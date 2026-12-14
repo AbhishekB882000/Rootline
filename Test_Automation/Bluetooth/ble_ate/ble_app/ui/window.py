@@ -551,24 +551,33 @@ class BleAppWindow(QDialog):
             self.notify("Nothing read yet.", "info")
             return
         import csv
-        from pathlib import Path
-        from PySide6.QtWidgets import QFileDialog
-        from ... import config
-        folder = config.LOG_DIR if config.LOG_DIR.is_dir() else config.APP_DIR
-        path, _ = QFileDialog.getSaveFileName(self, "Export values", str(folder / "BLE_APP_values.csv"),
-                                              "CSV files (*.csv)")
-        if not path:
-            return
+
+        from ... import rootline
         by_key = {f.key: f for f in self.catalog.fields}
-        with open(Path(path), "w", newline="", encoding="utf-8") as handle:
-            w = csv.writer(handle)
-            w.writerow(["time", "screen", "field", "opcode/sub", "value", "confirmed", "result", "rx"])
-            for key, v in self.values.items():
-                f = by_key.get(key)
-                w.writerow([f"{v.at:%Y-%m-%d %H:%M:%S}" if v.at else "", f.category if f else "", f.name if f else key,
-                            f.code_text if f else "", v.text, v.confirmed, v.result.value,
-                            v.rx.hex(" ").upper() if v.rx else ""])
-        self.notify(f"{len(self.values)} value(s) saved to {path}", "success")
+        values = dict(self.values)
+
+        def write(path) -> None:
+            # A file reserved by naming.unique in a new session folder: appended to, never overwritten.
+            with open(path, "a", newline="", encoding="utf-8") as handle:
+                w = csv.writer(handle)
+                w.writerow(["time", "screen", "field", "opcode/sub", "value", "confirmed", "result", "rx"])
+                for key, v in values.items():
+                    f = by_key.get(key)
+                    w.writerow([v.at.isoformat(timespec="seconds") if v.at else "", f.category if f else "",
+                                f.name if f else key, f.code_text if f else "", v.text, v.confirmed,
+                                v.result.value, v.rx.hex(" ").upper() if v.rx else ""])
+
+        # An export is a short Rootline session of its own [A3-006].
+        try:
+            path = rootline.export_into_session(self, rootline.device_label(name=self.windowTitle()),
+                                                "ble_app_values", ".csv", write, {"values": len(values)})
+        except OSError as exc:
+            self.notify(f"Values not saved: {exc}", "danger")
+            return
+        if path is None:
+            self.notify("Values not saved: no Rootline data folder.", "danger")
+            return
+        self.notify(f"{len(values)} value(s) saved to {path}", "success")
 
     # ---- window state ------------------------------------------------------------------
 

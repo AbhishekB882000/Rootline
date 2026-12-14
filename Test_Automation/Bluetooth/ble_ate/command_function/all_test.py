@@ -26,6 +26,8 @@ from enum import Enum
 from pathlib import Path
 from typing import Any
 
+from rootline_common import timeutil
+
 from . import codec, operations
 from .registry import Command, Registry
 from .service import CommandService, Job, LogEntry, Result
@@ -311,7 +313,7 @@ def csv_row(r: ItemResult) -> tuple[str, ...]:
 class Report:
     results: list[ItemResult]
     device: str = ""
-    started: _dt.datetime = field(default_factory=_dt.datetime.now)
+    started: _dt.datetime = field(default_factory=timeutil.now)
     finished: _dt.datetime | None = None
     end_text: str = ""
     options: Options = Options()
@@ -334,14 +336,16 @@ class Report:
         }
 
     def save(self, csv_path: Path) -> Path:
-        """Writes the CSV and a JSON next to it (same name); returns the JSON path. Raises OSError."""
+        """Writes the CSV (a new file, or one reserved by naming.unique: appended to, never
+        overwritten) and a JSON next to it (same name); returns the JSON path. Raises OSError."""
         csv_path = Path(csv_path)
         doc = self.document()
-        with csv_path.open("w", newline="", encoding="utf-8-sig") as f:      # BOM: Excel reads it as UTF-8
+        with csv_path.open("a", newline="", encoding="utf-8-sig") as f:      # BOM: Excel reads it as UTF-8
             writer = csv.writer(f)
             writer.writerow(("All Command Test", doc["device"], doc["started"], doc["verdict"], doc["end"]))
             writer.writerow(CSV_COLUMNS)
             writer.writerows(csv_row(r) for r in self.results)
         json_path = csv_path.with_suffix(".json")
-        json_path.write_text(json.dumps(doc, indent=2, ensure_ascii=False), encoding="utf-8")
+        with json_path.open("x", encoding="utf-8") as f:          # never overwrites an existing file
+            f.write(json.dumps(doc, indent=2, ensure_ascii=False))
         return json_path

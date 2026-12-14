@@ -1,8 +1,6 @@
 """All Command Test tab: send every command one by one, then show the result of each."""
 from __future__ import annotations
 
-import datetime as _dt
-from pathlib import Path
 from typing import Protocol
 
 from PySide6.QtCore import Qt
@@ -10,7 +8,6 @@ from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QCheckBox,
-    QFileDialog,
     QHBoxLayout,
     QHeaderView,
     QLabel,
@@ -23,7 +20,9 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from ... import config
+from rootline_common import timeutil
+
+from ... import rootline
 from ...ui.theme import TOKENS, mono_font
 from ...ui.widgets import ToneLabel, make_button, muted_label
 from .. import all_test, operations
@@ -97,8 +96,10 @@ class AllTestPanel(QWidget):
         self._problems = QCheckBox("Problems only")
         self._problems.setToolTip("Show only FAIL, REJECTED and NOT SUPPORTED rows")
         self._problems.toggled.connect(lambda _c: self._apply_filter())
-        self._save = make_button("Save report…", tooltip="CSV, plus a JSON with the summary, next to it")
+        self._save = make_button("Open report folder", tooltip="The run's session folder: the CSV report, a "
+                                                               "JSON with the summary, session.json")
         self._save.clicked.connect(self._on_save)
+        self._session = None          # the Rootline session of the current / last run
         self._save.setEnabled(False)
         self._verdict = ToneLabel("Chip", "NOT RUN", "neutral")
         for widget in (self._start, self._stop, self._verdict):
@@ -201,12 +202,20 @@ class AllTestPanel(QWidget):
         if not self._confirm(runnable, frames):
             return
         self._rebuild()
+        # Each run is a Rootline session [A3-001]: no data folder, no run (nothing is sent).
+        session = rootline.start_session(self, rootline.device_label(name=self._runner.device_text()),
+                                         {"test": all_test.TITLE, "tests": len(runnable)})
+        if session is None:
+            self._show_status("Not started: no Rootline data folder (every run is saved there).", "danger")
+            return
+        self._session = session
         service = self._runner.service
         self._report = all_test.Report([], self._runner.device_text(), options=self.options())
         error = service.run(all_test.TITLE, all_test.job(service, self._items, self._on_result,
                                                          self._max_silent.value()))
         if error:
             self._report = None
+            rootline.end_session(session, "failed", reason=error)
             self._show_status(error, "danger")
             return
         self._running = True
@@ -284,9 +293,9 @@ class AllTestPanel(QWidget):
                           "danger" if verdict is Verdict.FAIL else "warning")
         if self._report is not None:
             self._report.results = self._all_results()
-            self._report.finished = _dt.datetime.now()
+            self._report.finished = timeutil.now()
             self._report.end_text = outcome.text
-            self._save.setEnabled(True)
+            self._save_report(verdict)
         self._problems.setChecked(verdict is Verdict.FAIL)
         self._apply_filter()
         self.set_context(self._can_send, self._reason)
@@ -313,19 +322,33 @@ class AllTestPanel(QWidget):
         self._status.style().unpolish(self._status)
         self._status.style().polish(self._status)
 
-    def _on_save(self) -> None:
-        if self._report is None:
+    def _save_report(self, verdict: Verdict) -> None:
+        """The report goes into the run's session folder; then the session ends (a stopped run is
+        aborted; FAIL is a result, so the session is completed; a report not written: failed)."""
+        session = self._session
+        if session is None or self._report is None:
             return
-        folder = config.BROWNOUT_REPORT_DIR if config.BROWNOUT_REPORT_DIR.is_dir() else config.APP_DIR
-        name = f"BLE_All_Command_Test_{self._report.started:%Y%m%d_%H%M%S}.csv"
-        path, _ = QFileDialog.getSaveFileName(self, "Save All Command Test report", str(folder / name),
-                                              "CSV files (*.csv)")
-        if not path:
-            return
+        path = None
         try:
-            json_path = self._report.save(Path(path))
+            path = rootline.session_file(session, "all_command_test", ".csv")
+            json_path = self._report.save(path)
         except OSError as exc:
+            rootline.end_session(session, "failed", reason=f"report not written: {exc}")
             self._show_status(f"Report not saved: {exc}", "danger")
             return
-        self._show_status(f"Report saved: {path} and {json_path.name}", "success")
+        status = "aborted" if verdict is Verdict.STOPPED else "completed"
+        rootline.end_session(session, status, {"verdict": verdict.value, "report": path.name},
+                             reason="stopped by the operator")
+        self._save.setEnabled(True)
+        self._show_status(f"{self._status.text()}  Report: {path} and {json_path.name}",
+                          "success" if verdict is Verdict.PASS else
+                          "danger" if verdict is Verdict.FAIL else "warning")
         self._status.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+
+    def _on_save(self) -> None:
+        if self._session is None:
+            return
+        try:
+            rootline.open_folder(self._session.dir)
+        except OSError as exc:
+            self._show_status(f"Could not open the folder: {exc}", "danger")

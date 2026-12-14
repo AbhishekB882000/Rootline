@@ -2,11 +2,12 @@
 from __future__ import annotations
 
 import csv
-import datetime as _dt
 import json
 from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
+
+from rootline_common import timeutil
 
 from .codec import to_hex
 from .service import LogEntry
@@ -22,7 +23,8 @@ def row(entry: LogEntry) -> tuple[str, ...]:
 def export_csv(entries: Iterable[LogEntry], path: Path) -> int:
     """Write the log; returns the number of rows. Raises OSError."""
     rows = [row(e) for e in entries]
-    with Path(path).open("w", newline="", encoding="utf-8-sig") as f:   # BOM: Excel opens it as UTF-8
+    # A new file, or one reserved by naming.unique (empty): appended to, never overwritten.
+    with Path(path).open("a", newline="", encoding="utf-8-sig") as f:   # BOM: Excel opens it as UTF-8
         writer = csv.writer(f)
         writer.writerow(COLUMNS)
         writer.writerows(rows)
@@ -32,6 +34,7 @@ def export_csv(entries: Iterable[LogEntry], path: Path) -> int:
 def save_snapshot(values: dict[str, Any], path: Path, device: str = "") -> None:
     """GET of every active RW command, with a timestamp, so values can be restored later."""
     document = {"kind": "BLE Command Function configuration snapshot",
-                "taken": _dt.datetime.now().isoformat(timespec="seconds"),
+                "taken": timeutil.iso(timeutil.now()),
                 "device": device, "values": values}
-    Path(path).write_text(json.dumps(document, indent=2, ensure_ascii=False), encoding="utf-8")
+    with Path(path).open("a", encoding="utf-8") as f:    # reserved by naming.unique: never overwritten
+        f.write(json.dumps(document, indent=2, ensure_ascii=False))

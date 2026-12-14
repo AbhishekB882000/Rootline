@@ -13,8 +13,9 @@ import json
 import logging
 import os
 from dataclasses import dataclass, field
-from datetime import datetime
 from pathlib import Path
+
+from rootline_common import timeutil
 
 from .model import CommandDefinition
 
@@ -56,11 +57,17 @@ class LoadResult:
 
 
 class CommandStore:
-    def __init__(self, path: Path) -> None:
+    def __init__(self, path: Path, default: Path | None = None) -> None:
+        """``path``: your command list (written on save). ``default``: the shipped list, read
+        only, used until you save one."""
         self.path = path
+        self.default = default
 
     def load(self) -> LoadResult:
-        if not self.path.exists():
+        source = self.path
+        if not source.exists() and self.default is not None and self.default.exists():
+            source = self.default
+        if not source.exists():
             commands = default_commands()
             try:
                 self.save(commands)
@@ -68,14 +75,15 @@ class CommandStore:
                 return LoadResult(commands, [f"Could not create {self.path}: {exc}"])
             return LoadResult(commands)
         try:
-            data = json.loads(self.path.read_text(encoding="utf-8"))
+            data = json.loads(source.read_text(encoding="utf-8"))
             raw = data["commands"]
             if not isinstance(raw, list):
                 raise TypeError("'commands' is not a list")
         except (OSError, ValueError, KeyError, TypeError) as exc:
-            backup = self._move_aside()
-            message = (f"Command file {self.path.name} is unreadable ({exc}); "
-                       f"moved to {backup.name if backup else '(could not move)'} and restored defaults.")
+            # Only your own file is moved aside; the shipped one is never touched.
+            backup = self._move_aside() if source == self.path else None
+            message = (f"Command file {source.name} is unreadable ({exc}); "
+                       f"moved to {backup.name if backup else '(not moved)'} and restored defaults.")
             logger.error(message)
             return LoadResult(default_commands(), [message])
 
@@ -101,7 +109,7 @@ class CommandStore:
         os.replace(tmp, self.path)
 
     def _move_aside(self) -> Path | None:
-        stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+        stamp = timeutil.now().strftime("%Y%m%d-%H%M%S")
         backup = self.path.with_name(f"{self.path.stem}.broken-{stamp}{self.path.suffix}")
         try:
             os.replace(self.path, backup)

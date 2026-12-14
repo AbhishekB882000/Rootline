@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import json
 import logging
-import os
 from pathlib import Path
 
 from PySide6.QtCore import Qt, Signal, Slot
@@ -35,7 +34,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .. import config
+from .. import config, rootline
 from ..brownout.model import BrownoutReport, BrownoutState, EventEntry, EventType, FirmwareStep, format_duration
 from ..brownout.runner import BrownoutRunner
 from ..firmware import FirmwareError, FirmwareImage, format_size, load_image
@@ -178,7 +177,8 @@ class FirmwareRow(QFrame):
 
 class BrownoutDialog(QDialog):
     TITLE = "Firmware Brownout"
-    SETTINGS_FILE = config.BROWNOUT_SETTINGS_FILE
+    SETTINGS_KEY = "brownout"            # config.json tools.BLE-ATE.<key>
+    DEFAULTS_FILE: Path | None = None    # shipped starting values for a PC with nothing saved
     NO_ACK = False
 
     def __init__(self, runner: BrownoutRunner, parent: QWidget | None = None) -> None:
@@ -328,9 +328,11 @@ class BrownoutDialog(QDialog):
         buttons.addWidget(self._stop_btn, 1)
         outer.addLayout(buttons)
         foot = QHBoxLayout()
-        self._report_btn = make_button("Generate report…", tooltip="Save the PDF report of the last run")
+        self._report_btn = make_button("Generate report", tooltip="Write the PDF report of the last run again, "
+                                                                  "into its session folder")
         self._report_btn.clicked.connect(self._save_report_as)
-        self._open_btn = make_button("Open last report", tooltip="Open the most recently saved report")
+        self._open_btn = make_button("Open session folder", tooltip="The last run's folder: report, trace, "
+                                                                    "session.json")
         self._open_btn.clicked.connect(self._open_last_report)
         close = make_button("Close", tooltip="Hide this window; a running automation continues")
         close.clicked.connect(self.close)
@@ -422,22 +424,21 @@ class BrownoutDialog(QDialog):
     # ---- settings -----------------------------------------------------------
 
     def _load_settings(self) -> None:
+        """config.json tools.BLE-ATE.<SETTINGS_KEY>; nothing saved yet: the shipped defaults file."""
         rows: list[dict[str, str]] = []
-        # Bridge until Phase 2 moves settings to %APPDATA%: a fresh clone has no per-PC file,
-        # so start from the committed *.defaults.json next to it [A1-001].
-        source = self.SETTINGS_FILE
-        defaults = source.with_name(source.stem + ".defaults.json")
-        if not source.exists() and defaults.exists():
-            source = defaults
+        data = rootline.load_settings(self.SETTINGS_KEY)
+        if data is None and self.DEFAULTS_FILE is not None and self.DEFAULTS_FILE.exists():
+            try:
+                data = json.loads(self.DEFAULTS_FILE.read_text(encoding="utf-8"))
+            except (OSError, ValueError) as exc:
+                logger.warning("Could not read %s: %s", self.DEFAULTS_FILE, exc)
         try:
-            data = json.loads(source.read_text(encoding="utf-8"))
-            rows = [r for r in data.get("firmware", []) if isinstance(r, dict)]
-            self._cycles.setValue(int(data.get("cycles", 1)))
-            self._gap.setValue(int(data.get("gap_ms", config.OTA_PACKET_GAP_MS)))
-        except FileNotFoundError:
-            pass
-        except (OSError, ValueError, TypeError, AttributeError) as exc:
-            logger.warning("Could not read %s: %s", self.SETTINGS_FILE, exc)
+            if data:
+                rows = [r for r in data.get("firmware", []) if isinstance(r, dict)]
+                self._cycles.setValue(int(data.get("cycles", 1)))
+                self._gap.setValue(int(data.get("gap_ms", config.OTA_PACKET_GAP_MS)))
+        except (ValueError, TypeError, AttributeError) as exc:
+            logger.warning("The saved %s settings are not valid: %s", self.SETTINGS_KEY, exc)
         for r in rows or [{}, {}]:
             saved = str(r.get("path", ""))
             # A file missing here (settings from another PC) leaves the row empty, not an error.
@@ -454,14 +455,8 @@ class BrownoutDialog(QDialog):
                          for row in self._rows],
             "gap_ms": self._gap.value(),
         }
-        path = self.SETTINGS_FILE
-        try:
-            path.parent.mkdir(parents=True, exist_ok=True)
-            tmp = path.with_suffix(".tmp")
-            tmp.write_text(json.dumps(data, indent=2), encoding="utf-8")
-            os.replace(tmp, path)
-        except OSError as exc:
-            logger.warning("Could not save %s: %s", path, exc)
+        if not rootline.save_settings(self.SETTINGS_KEY, data):
+            logger.warning("The %s settings were not saved (see above)", self.SETTINGS_KEY)
 
     # ---- actions ------------------------------------------------------------
 
@@ -503,13 +498,24 @@ class BrownoutDialog(QDialog):
         if answer != QMessageBox.StandardButton.Yes:
             return
         self._save_settings()
+        if not self._runner.can_start(steps, cycles):
+            self._set_status("Could not start: check the connection and the sequence.", "danger")
+            return
+        address = self._device.address if self._device else ""
+        name = f"{self._device.display_name} ({address})" if self._device else address
+        # The run is a Rootline session from here: no data folder, no run [D6].
+        session = rootline.start_session(self, rootline.device_label(address, name), {
+            "automation": self.TITLE, "cycles": cycles, "gapMs": self._gap.value(),
+            "firmware": [{"file": s.image.name, "expected": s.expected_version} for s in steps]})
+        if session is None:
+            self._set_status("Not started: no Rootline data folder (every run is saved there).", "danger")
+            return
         self._runner.gap_ms = self._gap.value()
         self._log.setRowCount(0)
         self._trace.clear()
         self._last_report_path = None
-        address = self._device.address if self._device else ""
-        name = f"{self._device.display_name} ({address})" if self._device else address
-        if not self._runner.start(steps, cycles, address, name):
+        if not self._runner.start(steps, cycles, address, name, session):
+            rootline.end_session(session, "failed", reason="the automation could not start")
             self._set_status("Could not start: check the connection and the sequence.", "danger")
 
     @Slot()
@@ -530,17 +536,14 @@ class BrownoutDialog(QDialog):
     def _save_report_as(self) -> None:
         if not self._runner.has_results:
             return
-        from ..brownout.report import default_filename, write_report
+        from ..brownout.report import write_report
 
         report = self._runner.report()
-        config.BROWNOUT_REPORT_DIR.mkdir(parents=True, exist_ok=True)
-        path, _filter = QFileDialog.getSaveFileName(
-            self, f"Save {self.TITLE} report",
-            str(config.BROWNOUT_REPORT_DIR / default_filename(report)), "PDF report (*.pdf)")
-        if not path:
+        session = self._runner.session
+        if session is None:
             return
         try:
-            self._last_report_path = write_report(report, path)
+            self._last_report_path = write_report(report, rootline.session_file(session, "report", ".pdf"))
         except Exception as exc:  # noqa: BLE001 - report errors must not break the window
             logger.exception("Report generation failed")
             QMessageBox.critical(self, "Report", f"Could not write the report:\n{exc}")
@@ -550,17 +553,19 @@ class BrownoutDialog(QDialog):
 
     @Slot()
     def _open_last_report(self) -> None:
-        if self._last_report_path and self._last_report_path.exists():
-            os.startfile(self._last_report_path)  # noqa: S606 - Windows: open with the PDF viewer
+        folder = self._last_report_path or (self._runner.session.dir if self._runner.session else None)
+        if folder is None:
+            return
+        try:
+            rootline.open_folder(folder)
+        except OSError as exc:
+            self._set_status(f"Could not open the folder: {exc}", "danger")
 
     def _auto_save(self, report: BrownoutReport) -> str:
-        try:
-            from ..brownout.report import default_filename, write_report
-
-            self._last_report_path = write_report(report, config.BROWNOUT_REPORT_DIR / default_filename(report))
-        except Exception as exc:  # noqa: BLE001
-            logger.exception("Report generation failed")
-            return f"The report could not be saved automatically ({exc}). Use Generate report…"
+        """The runner wrote the report into the session folder when the run ended."""
+        self._last_report_path = self._runner.report_path
+        if self._last_report_path is None:
+            return "The report could not be saved automatically (see the log). Use Generate report."
         return f"Report saved to {self._last_report_path}"
 
     # ---- runner events ------------------------------------------------------

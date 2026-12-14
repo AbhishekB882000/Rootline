@@ -22,7 +22,8 @@ class NoAckUpdateDialog(UpdateDialog):
 
 class NoAckBrownoutDialog(BrownoutDialog):
     TITLE = "Firmware Brownout No Ack"
-    SETTINGS_FILE = config.BROWNOUT_NO_ACK_SETTINGS_FILE
+    SETTINGS_KEY = "brownout_no_ack"
+    DEFAULTS_FILE = config.BROWNOUT_NO_ACK_DEFAULTS_FILE
     NO_ACK = True
 
     def _estimated_kb_per_s(self) -> float:

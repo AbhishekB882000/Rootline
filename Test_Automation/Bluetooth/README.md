@@ -67,7 +67,8 @@ or `01` = Set. Responses echo the header and function, and only the bytes after 
 are parsed.
 
 - **Commands** opens the command library. This button is no longer in the header (removed
-  2026-12-11), so edit `data/commands.json` directly; the terminal's command list still uses it. Use it to add, edit and delete commands,
+  2026-12-11), so edit your command list (see [Where are my files?](#where-are-my-files)) directly;
+  the terminal's command list still uses it. Use it to add, edit and delete commands,
   then **Save**. Each command has a name, description, header, default function,
   cardinality and data type, plus the parsing options its type uses:
 
@@ -80,7 +81,8 @@ are parsed.
 
   **Payload length** (0 = any) rejects responses of the wrong size. The **Test** box parses
   a pasted sample response before you save.
-- The library is stored in `data/commands.json`, which is versioned JSON written atomically.
+- The library is stored in `%APPDATA%\Rootline\BLE-ATE\commands.json`, which is versioned JSON
+  written atomically. Until you save one, the shipped `data/commands.json` is read (never written).
   It is seeded with Software Version and R Phase Voltage. Fields the app doesn't recognise
   are kept, and an unreadable file is moved aside and reported rather than lost.
 - **Run a saved command:** pick it in the terminal's **Command** bar and click **Get**.
@@ -193,7 +195,7 @@ charger's update logic:
   - cancellation
 
   Filters show retries and failures only, or full packet bytes. Every line, with full
-  bytes, also goes to `logs/ble_ate.log` (`ble_ate.ota.trace`; turn it off with
+  bytes, also goes to the app log `BLE-ATE.log` (`ble_ate.ota.trace`; turn it off with
   `OTA_TRACE_LOG`).
 - **Gap between data packets** is the minimum time from one packet to the next (default
   50 ms). Each packet still waits for its ACK, so the gap only adds a wait when the ACK comes
@@ -214,7 +216,12 @@ firmware in a sequence, for N cycles.
 3. Connect to the charger, then click **Start automation**.
 
 **Gap between data packets** works as in Software Update. It is listed in the report's event
-timeline. The sequence, cycle count and gap are remembered in `data/brownout.json`.
+timeline. The sequence, cycle count and gap are remembered in Rootline's `config.json`
+(`tools.BLE-ATE.brownout`).
+
+Each run is a Rootline session: **Start automation** needs the Rootline data folder (it asks for
+it if it isn't set, and nothing starts without it). A stopped run ends **aborted**, an error that
+ends the run **failed**, otherwise **completed** (a FAIL verdict is a result, not a failure).
 
 **How it runs:**
 
@@ -247,14 +254,15 @@ timeline. The sequence, cycle count and gap are remembered in `data/brownout.jso
   with its location (`DATA #43/2950 @0x0028A0`) and cause.
 - The **Packet trace (TX / RX)** tab shows every packet, as in Software Update.
 - Every TX and RX, with full bytes and a header line per transfer, is also written live to
-  `reports/Firmware_Brownout_Trace_<start>.log`.
+  `<session>_trace.log` in the run's session folder.
 - The progress panel and the report count **packet retries** separately from firmware
   retries.
 - Terminal commands still work between transfers.
 - Software Update's **Start** is disabled.
 
-**Report:** at the end, a PDF is saved to `reports/Firmware_Brownout_Report_<start>.pdf`.
-**Generate report…** saves one at any time. The PDF contains:
+**Report:** at the end, a PDF is saved to `<session>_report.pdf` in the session folder.
+**Generate report…** saves another one there at any time (never overwriting); **Open session
+folder** shows it. The PDF contains:
 
 - A summary and statistics: verifications, passed, failed, retries and success rate.
 - The firmware sequence, with each file's path, size and CRC32.
@@ -284,9 +292,10 @@ The windows work like the originals, with these differences:
   (`OTA_NO_ACK_FIRST_GAP_S`).
 - Dropped packets only show up at VERIFY, as `EE EE`. In Brownout No Ack that is recorded
   as a FAIL straight away, as in Firmware Brownout.
-- Brownout No Ack keeps its sequence, cycle count and gap in `data/brownout_no_ack.json`. Its
-  files are `reports/Firmware_Brownout_No_Ack_Report_<start>.pdf` and
-  `reports/Firmware_Brownout_No_Ack_Trace_<start>.log`. The gap is in the report's event timeline.
+- Brownout No Ack keeps its sequence, cycle count and gap in `config.json`
+  (`tools.BLE-ATE.brownout_no_ack`; the shipped defaults are `data/brownout_no_ack.defaults.json`).
+  Each run is a session, like Firmware Brownout, with `<session>_report.pdf` and
+  `<session>_trace.log`. The gap is in the report's event timeline.
 
 Only one update or brownout can run at a time; the others have **Start** disabled.
 
@@ -341,8 +350,9 @@ Appendix B copied verbatim (231 commands); none are hard-coded.
   when included) is **NOT SUPPORTED**, not a failure. The overall verdict is **PASS** when nothing
   failed or was rejected. **Stop** ends the run; tests not reached are **STOPPED**. The run also
   stops when 10 tests in a row get no reply (**Stop after**), or when the link drops. **Problems
-  only** shows the FAIL, REJECTED and NOT SUPPORTED rows. **Save report…** writes a CSV of every
-  row and a JSON with the summary (per test and per command) next to it, in `reports/`. Every frame
+  only** shows the FAIL, REJECTED and NOT SUPPORTED rows. Each run is a Rootline session: when it
+  ends, a CSV of every row (`<session>_all_command_test.csv`) and a JSON with the summary (per test
+  and per command) next to it are saved in the session folder; **Open report folder** shows it. Every frame
   is also in the log below.
 - **Safety:** the commands the sheet flags ask for confirmation first, also when sent as a raw
   frame. After a frame that reboots the charger or its BLE module (0x3B, 0x53, 0x5B sub 0x31, the
@@ -350,7 +360,8 @@ Appendix B copied verbatim (231 commands); none are hard-coded.
   connection if auto-reconnect has stopped. If the link hasn't dropped after 15 s, the window
   carries on.
 - **Log:** every frame, with time, command, operation, TX, RX, decoded value and result (OK, ECHO,
-  REJECTED (FF), TIMEOUT, VERIFY PASS, VERIFY FAIL, ERROR). **Export CSV** saves it.
+  REJECTED (FF), TIMEOUT, VERIFY PASS, VERIFY FAIL, ERROR). **Export CSV** saves it (no Save-As
+  dialog: see [Where are my files?](#where-are-my-files)).
   **Export configuration snapshot** reads every active read/write command and saves the values as
   JSON.
 - **One request at a time:** the window doesn't send while a terminal command is waiting for its
@@ -376,7 +387,7 @@ Appendix B copied verbatim (231 commands); none are hard-coded.
 **Info** (top right) opens connection details, GATT verification results, the full
 service list and the activity log. Errors (adapter off, out of range, timeouts, missing
 characteristics, failed writes) appear as an inline banner or in the terminal. A rotating
-log file is written to `logs/ble_ate.log`.
+log file is written to `%LOCALAPPDATA%\Rootline\Logs\BLE-ATE.log`.
 
 ## BLE_APP (Engineer app commands)
 
@@ -443,6 +454,23 @@ Edit the CSV and re-copy it to change the commands; a test checks the two copies
 - **One request at a time:** the terminal, BLE Command Function and BLE_APP wait for each other.
   Timeouts and gaps come from `data/ble_command_function.json`.
 - **Export values** (log pane) saves every value read as CSV. **Export CSV** saves the frame log.
+
+## Where are my files?
+
+| What | Where |
+|------|-------|
+| Test runs: Firmware Brownout, Brownout No Ack, All Command Test | `{dataRoot}\BLE-ATE\<YYYY-MM>\BLE-ATE_<charger>_<date>_<time>_UTC+HHMM\`: one session folder per run, with `session.json`, the trace, the PDF or CSV/JSON report |
+| Exports: command log (**Export CSV**), configuration snapshot, BLE_APP values | A short session of its own in the same place, holding just that file (`…_command_log.csv`, `…_config_snapshot.json`, `…_ble_app_values.csv`). Names never collide; nothing is overwritten |
+| Brownout and Brownout No Ack settings | `%APPDATA%\Rootline\config.json`, `tools.BLE-ATE` |
+| Your command list | `%APPDATA%\Rootline\BLE-ATE\commands.json` (the shipped `data/commands.json` is the default) |
+| App log | `%LOCALAPPDATA%\Rootline\Logs\BLE-ATE.log` (Rootline: **Open logs**) |
+
+`{dataRoot}` is the Rootline data folder set in Rootline. Without it no run starts and nothing is
+exported (the app asks for it). Nothing is written in the program folder:
+`data/ble_command_function.json` and the shipped `data/*.json` are read only, and `firmware/` is
+an input. On the first start the old per-PC `data/brownout.json` and `data/brownout_no_ack.json`
+move into `config.json` (renamed `*.migrated`). Old `reports/` and `logs/` folders are left as
+they are.
 
 ## Tests
 

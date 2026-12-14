@@ -255,7 +255,7 @@ class InfoDialog(QDialog):
         self._verify_summary.set_tone("ERROR", "danger")
 
     def append_log(self, level: str, message: str) -> None:
-        stamp = datetime.now().strftime("%H:%M:%S")
+        stamp = datetime.now().strftime("%H:%M:%S")  # display-only
         colour = _LOG_COLOURS.get(level, TOKENS["text"])
         self._log.appendHtml(
             f'<span style="color:{TOKENS["muted"]}">{stamp}</span>&nbsp;&nbsp;'

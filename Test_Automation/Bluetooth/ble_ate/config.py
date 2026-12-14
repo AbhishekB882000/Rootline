@@ -65,9 +65,9 @@ GET_DATA_PADDING = 0
 
 APP_NAME = "Bluetooth ATE"
 APP_DIR = Path(__file__).resolve().parent.parent
-LOG_DIR = APP_DIR / "logs"
-LOG_FILE = LOG_DIR / "ble_ate.log"
-COMMANDS_FILE = APP_DIR / "data" / "commands.json"
+# Read-only inputs in the program folder. Test data, settings and logs go elsewhere: see
+# ble_ate/rootline.py (the Rootline data folder, config.json, %LOCALAPPDATA%\Rootline\Logs).
+COMMANDS_FILE = APP_DIR / "data" / "commands.json"   # the shipped command list (the default)
 
 # Software update: the file browser opens here first (falls back to APP_DIR if missing).
 FIRMWARE_DIR = APP_DIR / "firmware"
@@ -147,6 +147,7 @@ BROWNOUT_RETRY_DELAY_S = RETRY_DELAY_S
 BROWNOUT_PACKET_RETRIES = 0
 BROWNOUT_STEP_DELAY_S = 1.0  # pause between a verified firmware and the next transfer
 BROWNOUT_STOP_ON_FAIL = False  # False: record the FAIL and continue with the next firmware
-BROWNOUT_SETTINGS_FILE = APP_DIR / "data" / "brownout.json"  # last sequence + cycle count
-BROWNOUT_NO_ACK_SETTINGS_FILE = APP_DIR / "data" / "brownout_no_ack.json"  # the same, plus the gap
-BROWNOUT_REPORT_DIR = APP_DIR / "reports"  # PDF reports are saved here automatically
+# The last sequence, cycle count and gap are kept in config.json (tools.BLE-ATE.brownout /
+# brownout_no_ack); a fresh PC starts from data/brownout_no_ack.defaults.json. Each run's trace and
+# PDF report go into its session folder.
+BROWNOUT_NO_ACK_DEFAULTS_FILE = APP_DIR / "data" / "brownout_no_ack.defaults.json"

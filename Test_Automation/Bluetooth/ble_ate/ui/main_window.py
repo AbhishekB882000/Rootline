@@ -30,7 +30,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .. import config
+from .. import config, rootline
 from ..ble_controller import BleController
 from ..brownout.model import BrownoutState
 from ..brownout.runner import BrownoutRunner
@@ -89,7 +89,7 @@ class MainWindow(QMainWindow):
         self._update_target: UpdateDialog = self._update  # the window showing the current update
         self._verify_pending = False
         self._verify_after_reconnect = False
-        self._store = CommandStore(config.COMMANDS_FILE)
+        self._store = CommandStore(rootline.commands_file(), default=config.COMMANDS_FILE)
         loaded = self._store.load()
         self._commands: list[CommandDefinition] = loaded.commands
         self._runner = CommandRunner(controller.send, self)
@@ -698,8 +698,8 @@ class MainWindow(QMainWindow):
         if not self._shut_down and running:
             answer = QMessageBox.question(
                 self, f"{running} running",
-                f"{running} is still running. Stop it and quit? The report is saved to "
-                f"{config.BROWNOUT_REPORT_DIR}.",
+                f"{running} is still running. Stop it and quit? The report is saved in the run's "
+                "session folder (Rootline data folder).",
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
                 QMessageBox.StandardButton.No,
             )

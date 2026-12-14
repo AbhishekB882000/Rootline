@@ -323,7 +323,7 @@ def write_report(report: BrownoutReport, path: Path | str) -> Path:
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     st = _styles()
-    generated = f"Generated {_stamp(datetime.now())}"
+    generated = f"Generated {_stamp(datetime.now())}"  # display-only
     right = report.automation_name if not report.device else f"{report.automation_name} · {report.device}"
 
     def decorate(canvas, doc) -> None:  # noqa: ANN001 - ReportLab callback

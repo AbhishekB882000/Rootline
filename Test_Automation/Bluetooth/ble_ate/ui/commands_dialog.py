@@ -517,7 +517,7 @@ class CommandsDialog(QDialog):
         self._original = [c.to_dict() for c in self._commands]
         count = len(self._commands)
         self._show_status(f"✓  Saved {count} command{'s' if count != 1 else ''} "
-                          f"at {datetime.now():%H:%M:%S}.", "success")
+                          f"at {datetime.now():%H:%M:%S}.", "success")  # display-only
         self.saved.emit([replace(c, extra=dict(c.extra)) for c in self._commands])
         return True
 

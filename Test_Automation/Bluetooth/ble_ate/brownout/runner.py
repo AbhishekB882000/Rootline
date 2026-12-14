@@ -20,17 +20,25 @@ received the whole image and refused it, so the update a customer attempted fail
 The runner drives the shared BleController and CommandRunner, so every TX/RX
 still appears in the terminal. Callbacks scheduled for an earlier step are
 ignored via a generation counter.
+
+Each run is one Rootline session [A3-001], made by the dialog when Start is pressed: the packet
+trace ({stem}_trace.log, line-buffered, write errors counted and shown) and the PDF report
+({stem}_report.pdf) go into its folder. PASS / FAIL end it completed (a FAIL is a result),
+Stop ends it aborted, a fatal error failed.
 """
 from __future__ import annotations
 
 import logging
 import time
 from collections.abc import Callable, Sequence
-from datetime import datetime
+from pathlib import Path
+from typing import Any
 
 from PySide6.QtCore import QObject, QTimer, Signal, Slot
+from rootline_common import timeutil
+from rootline_common.datafile import SessionFile
 
-from .. import config
+from .. import config, rootline
 from ..ble_controller import BleController
 from ..commands.model import CommandDefinition
 from ..commands.runner import CommandResult, CommandRunner
@@ -107,12 +115,14 @@ class BrownoutRunner(QObject):
         self._transfer_s = 0.0
         self._packet_retries = 0  # packet resends for the current step (all its transfers)
         self._crc_rejected = False  # the current transfer failed CRC verification
-        self._trace_file = None
+        self._trace: SessionFile | None = None
         self._trace_path = ""
+        self._session: Any = None
+        self._report_path: Path | None = None
         self._awaiting_version = False
         self._stop_requested = False
         self._fatal = False
-        self._started_at = datetime.now()
+        self._started_at = timeutil.now()
         self._ended_at = self._started_at
         self._history: list[HistoryEntry] = []
         self._events: list[EventEntry] = []
@@ -156,14 +166,31 @@ class BrownoutRunner(QObject):
     def has_results(self) -> bool:
         return bool(self._events)
 
-    def start(self, steps: Sequence[FirmwareStep], cycles: int, address: str, device: str) -> bool:
-        if self.running or not steps or cycles < 1 or not self._connected:
+    def can_start(self, steps: Sequence[FirmwareStep], cycles: int) -> bool:
+        return not self.running and bool(steps) and cycles >= 1 and self._connected
+
+    @property
+    def session(self) -> Any:
+        """The Rootline session of the current or last run (None before the first run)."""
+        return self._session
+
+    @property
+    def report_path(self) -> Path | None:
+        """The PDF report the last run wrote into its session folder (None: not written)."""
+        return self._report_path
+
+    def start(self, steps: Sequence[FirmwareStep], cycles: int, address: str, device: str,
+              session: Any) -> bool:
+        """``session``: the run's Rootline session (rootline.start_session); this runner ends it."""
+        if not self.can_start(steps, cycles):
             return False
         self._reset()
+        self._session = session
         self._steps = list(steps)
         self._cycle_count = cycles
         self._address = address
         self._device = device
+        self._started_at = session.start_time
         self._open_trace()
         self._log(EventType.INFO, f"{self.automation_name} started on {device}.")
         if self._trace_path:
@@ -189,7 +216,7 @@ class BrownoutRunner(QObject):
         self._finish(BrownoutState.STOPPED)
 
     def report(self) -> BrownoutReport:
-        end = self._ended_at if not self.running and self._state is not BrownoutState.IDLE else datetime.now()
+        end = self._ended_at if not self.running and self._state is not BrownoutState.IDLE else timeutil.now()
         return BrownoutReport(
             automation_name=self.automation_name,
             device=self._device,
@@ -252,7 +279,7 @@ class BrownoutRunner(QObject):
         self._crc_rejected = False
         marker = (f"Cycle {self._cycle} · FW {self._current_index + 1} · {image.name}"
                   f"{retry} · {image.size:,} bytes · CRC32 0x{image.crc32:08X}")
-        self._trace_line(f"==== {datetime.now():%Y-%m-%d %H:%M:%S}  {marker} ====")
+        self._trace_line(f"==== {timeutil.iso(timeutil.now())}  {marker} ====")
         self.transfer_marker.emit(marker)
         self.transfer_progress.emit(0, image.size)
         self._start_transfer(pad_image(image.data, config.OTA_PAD_TO))
@@ -316,7 +343,7 @@ class BrownoutRunner(QObject):
         self._history.append(HistoryEntry(
             cycle=self._cycle, fw_index=self._current_index, file_name=step.image.name,
             expected=step.expected_version, actual=actual, passed=passed,
-            timestamp=datetime.now(), retries=self._retry, transfer_s=self._transfer_s,
+            timestamp=timeutil.now(), retries=self._retry, transfer_s=self._transfer_s,
             packet_retries=self._packet_retries,
         ))
 
@@ -510,34 +537,58 @@ class BrownoutRunner(QObject):
         QTimer.singleShot(int(seconds * 1000), self, fire)
 
     def _log(self, kind: EventType, message: str) -> None:
-        entry = EventEntry(datetime.now(), kind, message)
+        entry = EventEntry(timeutil.now(), kind, message)
         self._events.append(entry)
         logger.info("[brownout] %s", message)
         self._trace_line(f"#### {entry.timestamp:%H:%M:%S} {kind.value.upper()}: {message}")
         self.event_logged.emit(entry)
 
     def _open_trace(self) -> None:
-        path = config.BROWNOUT_REPORT_DIR / f"{self.trace_prefix}_{self._started_at:%Y%m%d_%H%M%S}.log"
+        name = f"{self._session.stem}_trace.log"
         try:
-            path.parent.mkdir(parents=True, exist_ok=True)
-            self._trace_file = path.open("w", encoding="utf-8", buffering=1)  # line-buffered: live
+            self._trace = SessionFile(self._session, name, on_error=self._trace_failed)
         except OSError as exc:
-            logger.warning("Could not open the packet trace %s: %s", path, exc)
+            logger.error("Could not create the packet trace %s: %s", name, exc)
+            self._session.mark_failed(f"packet trace not created: {exc}")
             return
-        self._trace_path = str(path)
+        self._trace_path = str(self._trace.path)
+
+    def _trace_failed(self, log_file: SessionFile) -> None:
+        """First write error of the trace (SessionFile counts the rest and marks the session
+        failed). Called inside the trace's own lock: logs without writing to the trace."""
+        entry = EventEntry(timeutil.now(), EventType.ERROR,
+                           f"LOGGING FAILED: {log_file.path.name}: {log_file.last_error}")
+        self._events.append(entry)
+        logger.error("[brownout] %s", entry.message)
+        self.event_logged.emit(entry)
 
     def _trace_line(self, line: str) -> None:
-        if self._trace_file is None:
+        if self._trace is None or self._trace.closed:
             return
-        try:
-            self._trace_file.write(line + "\n")
-        except OSError:
-            self._trace_file = None
+        self._trace.write_line(line)
 
     def _close_trace(self) -> None:
-        if self._trace_file is not None:
-            self._trace_file.close()
-            self._trace_file = None
+        if self._trace is not None:
+            self._trace.close()
+
+    def _write_report(self, report: BrownoutReport) -> Path | None:
+        """The PDF into the session folder. A failure is shown and marks the session failed."""
+        try:
+            from .report import write_report
+            return Path(write_report(report, rootline.session_file(self._session, "report", ".pdf")))
+        except Exception as exc:  # noqa: BLE001 - a report error must not break the window
+            logger.exception("Report generation failed")
+            self._session.mark_failed(f"report not written: {exc}")
+            return None
+
+    def _end_session(self, report: BrownoutReport) -> None:
+        result = report.overall_result
+        status = "aborted" if result == "STOPPED" else "failed" if self._fatal else "completed"
+        rootline.end_session(self._session, status,
+                             {"result": result, "passed": report.passed, "failed": report.failed,
+                              "report": self._report_path.name if self._report_path else None},
+                             reason="stopped by the operator" if status == "aborted" else
+                             f"{self.automation_name} ended with an error")
 
     def _overall_result(self) -> str:
         if self._stop_requested:
@@ -550,7 +601,7 @@ class BrownoutRunner(QObject):
 
     def _finish(self, state: BrownoutState) -> None:
         self._awaiting_version = False
-        self._ended_at = datetime.now()
+        self._ended_at = timeutil.now()
         self._set_state(state)
         report = self.report()
         self._log(
@@ -560,4 +611,7 @@ class BrownoutRunner(QObject):
             f"{report.retries} retries, {report.packet_retries} packet retries in "
             f"{format_duration(report.duration_s)}")
         self._close_trace()
+        report = self.report()
+        self._report_path = self._write_report(report)
+        self._end_session(report)
         self.finished.emit(self.report())

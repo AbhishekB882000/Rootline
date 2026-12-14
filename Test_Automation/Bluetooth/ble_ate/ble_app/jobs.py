@@ -12,6 +12,8 @@ from collections.abc import Callable, Generator, Sequence
 from dataclasses import dataclass
 from typing import Any
 
+from rootline_common import timeutil
+
 from ..command_function import codec as cf_codec
 from ..command_function.registry import Registry
 from ..command_function.service import AwaitReboot, CommandService, Job, LogEntry, Outcome, Pause, Result, Send
@@ -48,7 +50,7 @@ class EngineerService(CommandService):
         """Send one frame; log and return it decoded with an Engineer decoder."""
         reply = yield Send(tx, long_reply)
         rx = reply.data
-        now = _dt.datetime.now()
+        now = timeutil.now()
 
         def done(result: Result, text: str, message: str = "", details: tuple[str, ...] = (),
                  confirmed: bool = True) -> Value:

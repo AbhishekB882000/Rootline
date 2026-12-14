@@ -7,13 +7,11 @@ the registry: every send control is disabled.
 from __future__ import annotations
 
 from collections.abc import Callable
-from pathlib import Path
 
 from PySide6.QtCore import Qt, QTimer, Slot
 from PySide6.QtWidgets import (
     QCheckBox,
     QDialog,
-    QFileDialog,
     QHBoxLayout,
     QLabel,
     QLineEdit,
@@ -25,7 +23,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from ... import config
+from ... import rootline
 from ...ble_controller import BleController
 from ...models import ConnectionState, DeviceInfo
 from ...ui.info_dialog import STATE_TONES
@@ -97,6 +95,7 @@ class BleCommandWindow(QDialog):
         top.setStretchFactor(0, 5)
         top.setStretchFactor(1, 6)
         self.log = LogPane()
+        self.log.device_text = self.device_text
         self.log.snapshot_requested.connect(self._snapshot)
         body = QSplitter(Qt.Orientation.Vertical)
         body.setChildrenCollapsible(False)
@@ -363,17 +362,19 @@ class BleCommandWindow(QDialog):
             self._banner.show_message(f"Reading {len(commands)} read/write commands for the snapshot…", "info")
 
     def _save_snapshot(self, outcome: Outcome) -> None:
-        folder = config.LOG_DIR if config.LOG_DIR.is_dir() else config.APP_DIR
-        stamp = outcome.entries[0].time.strftime("%Y%m%d_%H%M%S") if outcome.entries else "empty"
-        path, _ = QFileDialog.getSaveFileName(self, "Save configuration snapshot",
-                                              str(folder / f"BLE_Config_Snapshot_{stamp}.json"), "JSON (*.json)")
-        if not path:
-            return
+        """A short Rootline session holding the snapshot [A3-006]: named after the charger and the
+        time it is saved, never "..._empty" and never overwriting (naming.unique)."""
+        device = f"{self._device.display_name} ({self._device.address})" if self._device else ""
+        address = self._device.address if self._device else ""
         try:
-            logfile.save_snapshot(outcome.data or {}, Path(path),
-                                  f"{self._device.display_name} ({self._device.address})" if self._device else "")
+            path = rootline.export_into_session(
+                self, rootline.device_label(address, device), "config_snapshot", ".json",
+                lambda p: logfile.save_snapshot(outcome.data or {}, p, device))
         except OSError as exc:
             self._banner.show_message(f"Snapshot not saved: {exc}", "danger")
+            return
+        if path is None:
+            self._banner.show_message("Snapshot not saved: no Rootline data folder.", "danger")
             return
         self._banner.show_message(f"Snapshot saved to {path}: {outcome.text}", "success")
 

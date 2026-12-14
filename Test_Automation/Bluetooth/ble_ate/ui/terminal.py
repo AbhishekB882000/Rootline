@@ -440,4 +440,4 @@ class TerminalPanel(Card):
 
     @staticmethod
     def _now() -> str:
-        return datetime.now().strftime("%H:%M:%S.%f")[:-3]
+        return datetime.now().strftime("%H:%M:%S.%f")[:-3]  # display-only

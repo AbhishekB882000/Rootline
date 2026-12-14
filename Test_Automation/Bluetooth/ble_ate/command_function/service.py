@@ -17,6 +17,8 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any, Protocol
 
+from rootline_common import timeutil
+
 from ..codec import from_hex_text
 from . import codec, operations
 from .registry import Command, Registry
@@ -98,7 +100,7 @@ class Scheduler(Protocol):
 
 
 def _now() -> _dt.datetime:
-    return _dt.datetime.now()
+    return timeutil.now()
 
 
 # ---- classifying one exchange ----------------------------------------------------

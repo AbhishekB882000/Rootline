@@ -273,7 +273,7 @@ class UpdateDialog(QDialog):
         self._rate.setText(f"{format_size(total)} in {chunk}-byte packets.")
         self._verify.clear()
         self._status.hide()
-        self._trace.add_marker(f"{time.strftime('%H:%M:%S')}  transfer started · {total:,} bytes")
+        self._trace.add_marker(f"{time.strftime('%H:%M:%S')}  transfer started · {total:,} bytes")  # display-only
         self._refresh_controls()
 
     def on_packet(self, event: PacketEvent) -> None:
