@@ -14,7 +14,7 @@
       2
     ]
   },
-  "verified": false,
-  "verified_note": "Relay roles from the bench, 2026-12-07: relay 0 = simulator ON, relay 1 = 12 V to 9 V, relay 2 = 9 V to 6 V. Tick Verified after measuring the CP levels.",
+  "verified": true,
+  "verified_note": "Marked verified by the bench engineer, 2026-12-10. Relay roles from the bench, 2026-12-07: relay 0 = simulator ON, relay 1 = 12 V to 9 V, relay 2 = 9 V to 6 V.",
   "on_failure": null
 }

@@ -297,6 +297,9 @@ class OscilloscopeWindow(QMainWindow):
         self.autoscale_btn.clicked.connect(self.autoscale)
         self.freeze_check = QCheckBox("Freeze display")
         self.freeze_check.toggled.connect(lambda on: setattr(self, "frozen", on))
+        self.fit_btn = QPushButton("Fit view")
+        self.fit_btn.setToolTip("Rescale the plot to the waveform (zooming with the mouse turns automatic scaling off)")
+        self.fit_btn.clicked.connect(self.fit_view)
         self.save_wf_btn = QPushButton("Save waveform…")
         # lambdas: clicked sends checked=False, which these would take for their optional path
         self.save_wf_btn.clicked.connect(lambda: self.save_waveforms())
@@ -314,7 +317,9 @@ class OscilloscopeWindow(QMainWindow):
                    self.load_wf_btn, self.csv_btn, self.png_btn, self.shot_btn, self.settings_btn)
         for i, b in enumerate(buttons):
             grid.addWidget(b, i // 2, i % 2)
-        grid.addWidget(self.freeze_check, len(buttons) // 2 + 1, 0, 1, 2)
+        row = (len(buttons) + 1) // 2
+        grid.addWidget(self.freeze_check, row, 0)
+        grid.addWidget(self.fit_btn, row, 1)
         return box
 
     def _simulator_group(self) -> QGroupBox:
@@ -734,6 +739,7 @@ class OscilloscopeWindow(QMainWindow):
                 self.sessions.record_configuration(channel=s)
             self.sessions.log(EventLevel.INFO, EventCategory.CONFIG_CHANGE, "Channel settings applied")
             self._append_log("Channel settings applied")
+            self.fit_view()
         self._guard("Channels", work)
 
     def apply_timebase_trigger(self) -> None:
@@ -745,6 +751,7 @@ class OscilloscopeWindow(QMainWindow):
             self.connection.comms.call("configure_timebase", tb.sec_per_div, tb.position)
             self.connection.comms.call("configure_trigger", tr.source, tr.level, tr.slope, tr.mode)
             self.trigger_line.setPos(tr.level)
+            self.fit_view()
             self.sessions.record_configuration(timebase=tb, trigger=tr)
             self.sessions.log(EventLevel.INFO, EventCategory.CONFIG_CHANGE, "Timebase and trigger applied",
                               {"timebase": tb.to_dict(), "trigger": tr.to_dict()})
@@ -805,6 +812,11 @@ class OscilloscopeWindow(QMainWindow):
 
     # ================================================================ acquisition
 
+    def fit_view(self) -> None:
+        """Turn automatic scaling back on. A mouse wheel or drag on the plot turns it off, which can leave
+        the trace far outside the view (axes in MV / Ms) until it is reset."""
+        self.plot.enableAutoRange()
+
     def _enabled_channels(self) -> list[str]:
         count = self.info.channels if self.info else 4
         return [ch for ch in CHANNELS[:count] if self.ch_widgets[ch]["enabled"].isChecked()]
@@ -816,6 +828,7 @@ class OscilloscopeWindow(QMainWindow):
             if not channels:
                 raise ValueError("Enable at least one channel")
             self.acquisition.start(channels)
+            self.fit_view()
             self.sessions.log(EventLevel.INFO, EventCategory.ACQ_START, f"Live acquisition on {', '.join(channels)}")
         self._guard("Run", work)
         self._refresh_enabled()
@@ -832,6 +845,7 @@ class OscilloscopeWindow(QMainWindow):
         def work() -> None:
             assert self.acquisition is not None
             frame = self.acquisition.single(self._enabled_channels())
+            self.fit_view()
             self._show_frame(frame.waveforms)
             self.sessions.log(EventLevel.INFO, EventCategory.CAPTURE, "Single capture")
         self._guard("Single", work)
@@ -843,6 +857,7 @@ class OscilloscopeWindow(QMainWindow):
             self.connection.comms.call("autoscale")
             self._sync_from_simulator()
             self._sync_from_instrument()
+            self.fit_view()
             self.sessions.log(EventLevel.INFO, EventCategory.CONFIG_CHANGE, "Autoscale")
         self._guard("Autoscale", work)
 
