@@ -18,6 +18,8 @@ def main() -> int:
     except OSError as exc:
         logging.basicConfig(level=logging.INFO)
         logging.getLogger("calibration").error("File logging disabled: %s", exc)
+    from rootline_common import ui as rl_ui
+    rl_ui.check_config(gui=True)  # invalid config.json: message, exit 4 [B6-001]
 
     from PySide6.QtWidgets import QApplication, QMessageBox
 

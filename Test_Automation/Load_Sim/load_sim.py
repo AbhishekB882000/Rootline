@@ -1424,6 +1424,8 @@ def main() -> None:
     import faulthandler
     import webview
     applog.setup(CODE)
+    from rootline_common import ui as rl_ui
+    rl_ui.check_config(gui=True)  # invalid config.json: message, exit 4 [B6-001]
     try:
         move_out_of_install_folder()
     except Exception:  # an old file that can't be moved must not stop the app: logged

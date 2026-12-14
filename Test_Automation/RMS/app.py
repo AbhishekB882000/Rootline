@@ -465,6 +465,8 @@ def _log_to_file() -> None:
     except OSError as error:
         logging.basicConfig(level=logging.WARNING)
         LOGGER.error("File logging disabled: %s", error)
+    from rootline_common import ui as rl_ui
+    rl_ui.check_config()  # invalid config.json: message, exit 4 [B6-001]
 
 
 def move_out_of_install_folder() -> None:

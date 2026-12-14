@@ -16,6 +16,8 @@ def main() -> int:
     except OSError as exc:
         logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)-7s %(name)s: %(message)s")
         logging.getLogger("oscilloscope").error("File logging disabled: %s", exc)
+    from rootline_common import ui as rl_ui
+    rl_ui.check_config(gui=True)  # invalid config.json: message, exit 4 [B6-001]
 
     from PySide6.QtWidgets import QApplication
 

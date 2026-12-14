@@ -408,6 +408,8 @@ def main() -> int:
         applog.setup("DLB")
     except OSError as exc:
         print(f"File logging disabled: {exc}", file=sys.stderr)
+    from rootline_common import ui as rl_ui
+    rl_ui.check_config(gui=True)  # invalid config.json: message, exit 4 [B6-001]
     app = QApplication(sys.argv)
     app.setStyleSheet(STYLE)
     session = MonitorSession()

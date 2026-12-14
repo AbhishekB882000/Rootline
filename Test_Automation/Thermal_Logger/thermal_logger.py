@@ -296,6 +296,8 @@ def main(argv=None):
     ap.add_argument("--interval", type=float, help="Sampling interval in seconds")
     args = ap.parse_args(argv)
     log = applog.setup(CODE)
+    from rootline_common import ui as rl_ui
+    rl_ui.check_config()  # invalid config.json: message, exit 4 [B6-001]
 
     try:
         ui.require_data_root_console()        # before any question: no data folder -> exit 3 with the fix
