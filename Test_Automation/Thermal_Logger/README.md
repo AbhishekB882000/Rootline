@@ -1,5 +1,7 @@
 # MW100 Thermal Logger
 
+Runs on **Windows 10/11 only** (Python 3.12). On another OS it stops with a message saying so.
+
 Logs the live channel values of a Yokogawa MW100 data acquisition unit (the values shown on its
 **Lite Monitor** page, `http://<ip>/web/mon_lite.shtm`) into a CSV file and an Excel workbook while a test runs.
 

@@ -1,5 +1,7 @@
 # Oscilloscope Module — Universal DSO & IEC 61851-1 CP Test Automation
 
+Runs on **Windows 10/11 only** (Python 3.12). On another OS it stops with a message saying so.
+
 Part of the **Test Automation** application. Location: `Test_Automation/Oscilloscope`.
 Navigation: **Test Automation → Oscilloscope**.
 

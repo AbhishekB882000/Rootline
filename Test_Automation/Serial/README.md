@@ -1,5 +1,7 @@
 # Serial Debug Dashboard
 
+Runs on **Windows 10/11 only** (Python 3.12). On another OS it stops with a message saying so.
+
 Desktop tool for firmware validation over a USB-to-serial link: connect to a COM port,
 log everything with timestamps, and read the firmware's debug output decoded into plain
 words as it arrives: boot, gun/pilot state, Wi-Fi/BLE and cellular modems, network, OCPP,
@@ -19,7 +21,7 @@ python -m venv .venv
 .venv\Scripts\python.exe main.py
 ```
 
-Requirements: Python 3.11+, Windows 10/11. Only dependency: PySide6 (its QtSerialPort and
+Requirements: Python 3.12, Windows 10/11. Only dependency: PySide6 (its QtSerialPort and
 QtCharts modules provide the serial port and the charts). It is also a built-in tool in the
 Rootline portal (Test Automation → Testing Tools → Launch).
 

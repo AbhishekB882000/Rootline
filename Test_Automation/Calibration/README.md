@@ -1,5 +1,7 @@
 # Calibration
 
+Runs on **Windows 10/11 only** (Python 3.12). On another OS it stops with a message saying so.
+
 Calibrates an EV charger's voltage, current and active power measurements against a reference
 energy meter. The PC talks to the charger over **BLE** and to the meter over **RS485 / Modbus RTU**
 (USB-RS485 converter). Launch it from Rootline (**Test Automation → Calibration**) or with

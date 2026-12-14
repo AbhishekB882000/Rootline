@@ -1,5 +1,7 @@
 # Bluetooth ATE Dashboard
 
+Runs on **Windows 10/11 only** (Python 3.12). On another OS it stops with a message saying so.
+
 Desktop tool for BLE validation of EV charger units: scan for nearby devices, select the
 unit under test, connect / disconnect, and verify the configured GATT characteristics.
 
@@ -12,9 +14,9 @@ Brownout automation (repeated update + version verification with a PDF report).
 
 ## Requirements
 
-- Python 3.11+ (tested on 3.12)
+- Python 3.12
 - A Bluetooth Low Energy adapter, turned on
-- Windows 10/11 (also runs on Linux/BlueZ and macOS via Bleak)
+- Windows 10/11 (Rootline supports only Windows; Bleak itself is cross-platform)
 
 ## Setup and run
 

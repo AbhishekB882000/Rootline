@@ -1,5 +1,7 @@
 # Exicom RMS Logger
 
+Runs on **Windows 10/11 only** (Python 3.12). On another OS it stops with a message saying so.
+
 A browser dashboard for testing AC chargers over RMS. It connects to the RMS MQTT broker through the MQTTX CLI, streams and decodes live packets, sends commands and configuration changes, and runs two automations with PDF reports. The specification is in [md_files/](md_files/00-README.md).
 
 ## Run it
@@ -94,7 +96,7 @@ MQTTX writes only payloads to the log file, not topics. **Save Log** exports the
 ```powershell
 .venv\Scripts\python.exe -m pip install -r requirements-dev.txt
 .venv\Scripts\python.exe -m pytest
-.venv\Scripts\python.exe -m flake8
+.venv\Scripts\python.exe -m ruff check .   # rules in the repo's root ruff.toml
 ```
 
 The tests use `tests/fake_mqttx.py`, which prints what real MQTTX 1.10.1 was seen to print, and they never run the real `powercfg`. `tests/fixtures/` holds real packet shapes with passwords, RFID tags, SIM numbers and serials replaced.

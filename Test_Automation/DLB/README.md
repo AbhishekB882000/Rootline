@@ -1,5 +1,7 @@
 # DLB Intercharger Monitor
 
+Runs on **Windows 10/11 only** (Python 3.12). On another OS it stops with a message saying so.
+
 Live monitoring and commands for Exicom DLB networks: decodes the 25-byte status packets from a COM port or Docklight logs. The full specification is in [MD_Files/](MD_Files/README.md); this page covers how to run it and where the build differs from that specification.
 
 ## Run

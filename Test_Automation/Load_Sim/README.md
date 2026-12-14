@@ -1,5 +1,7 @@
 # Load_Sim
 
+Runs on **Windows 10/11 only** (Python 3.12). On another OS it stops with a message saying so.
+
 The load-test jig. It drives **one Infy BEG1K075G bidirectional 22 kW module** (the "SMR") on
 **CAN bus 1**, always in load (grid-inverter) mode, in three ways:
 

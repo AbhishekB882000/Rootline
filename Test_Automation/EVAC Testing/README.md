@@ -1,5 +1,7 @@
 # EVAC Testing
 
+Runs on **Windows 10/11 only** (Python 3.12). On another OS it stops with a message saying so.
+
 R&D validation and test automation for the Exicom EVAC AC chargers (Spin Air HC / LC / NAND / GD,
 Spin Free 13 / 16 / 32 A). Part of Rootline, under **Test Automation**.
 

@@ -1,5 +1,7 @@
 # EV Simulator
 
+Runs on **Windows 10/11 only** (Python 3.12). On another OS it stops with a message saying so.
+
 Sets the EV simulator's Control Pilot to **12 V, 9 V or 6 V** through the custom I/O relay card.
 It is a window around the same Modbus calls as `main.py`, the original console tool. `main.py` is
 kept unchanged next to it.

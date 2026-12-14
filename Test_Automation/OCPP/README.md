@@ -1,5 +1,7 @@
 # OCPP
 
+Runs on **Windows 10/11 only** (Python 3.12). On another OS it stops with a message saying so.
+
 Two things live here:
 
 - **The test CSMS** (`csms/`): a central system with a screen, for testing real charge points. See [Test CSMS](#test-csms).
@@ -173,7 +175,7 @@ Central systems listen on `127.0.0.1:9000` (this PC only) and charge points conn
 
 ```powershell
 .venv\Scripts\python.exe -m pytest --cov=ocpp
-.venv\Scripts\python.exe -m flake8 ocpp tests examples scripts
+.venv\Scripts\python.exe -m ruff check .   # rules in the repo's root ruff.toml
 ```
 
 `tests/test_schema_coverage.py` checks every message, field, key name and enum value against the schema files.

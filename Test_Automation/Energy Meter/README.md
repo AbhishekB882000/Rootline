@@ -1,5 +1,7 @@
 # Energy Meter
 
+Runs on **Windows 10/11 only** (Python 3.12). On another OS it stops with a message saying so.
+
 Reads an energy meter over **RS485 / Modbus RTU** through a USB-RS485 converter, and shows the
 readings live. It is launched from Rootline (**Test Automation → Energy Meter (Modbus RTU)**) or
 with `Energy_Meter.bat`. It is meant to become the reference measurement for the EVAC charger
