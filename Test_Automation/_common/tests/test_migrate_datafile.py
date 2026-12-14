@@ -148,3 +148,20 @@ def test_status_and_closed(data_root):
     with pytest.raises(ValueError):
         f.write("late")
     s.finish()
+
+
+def test_migrate_settings_remaps_cert_paths_into_certs_dir(cfg_dir, tmp_path, monkeypatch):
+    from rootline_common import config, migrate, paths
+    install = tmp_path / "install"
+    certs = install / "RMS" / "example_certs" / "RMS_Certs" / "UAT_1"
+    certs.mkdir(parents=True)
+    monkeypatch.setattr(paths, "install_dir", lambda: install)
+    old = install / "RMS" / "profiles.json"
+    old.write_text(json.dumps({"UAT 1": {"ca_path": str(certs / "ca.pem"), "log": str(install / "RMS" / "x.txt"),
+                                         "rms_url": "uat.example"}}), encoding="utf-8")
+    dest = paths.certs_dir()
+    migrate.migrate_settings("RMS", old, section="profiles", remap={certs.parent: dest})
+    profile = config.tool_settings("RMS")["profiles"]["UAT 1"]
+    assert profile["ca_path"] == str(dest / "UAT_1" / "ca.pem")
+    assert "log" not in profile                      # other install-folder paths are still dropped
+    assert profile["rms_url"] == "uat.example"

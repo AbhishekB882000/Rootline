@@ -12,7 +12,7 @@ import logging
 import os
 import shutil
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any, Iterable, Mapping
 
 from . import audit, config, naming, paths
 
@@ -34,27 +34,52 @@ def _inside_install(value: Any) -> bool:
         return False
 
 
-def _strip_install_paths(obj: Any, where: str = "") -> tuple[Any, list[str]]:
+def _remapped(value: str, remap: Mapping[Any, Any] | None) -> str | None:
+    """``value`` moved from a remap source folder to its destination, or None."""
+    for src, dest in (remap or {}).items():
+        try:
+            a = os.path.normcase(os.path.abspath(value.strip()))
+            b = os.path.normcase(os.path.abspath(src))
+            if os.path.commonpath([a, b]) == b:
+                return str(Path(dest) / os.path.relpath(os.path.abspath(value.strip()), os.path.abspath(src)))
+        except ValueError:      # different drives
+            continue
+    return None
+
+
+def _strip_install_paths(obj: Any, where: str = "", remap: Mapping[Any, Any] | None = None) -> tuple[Any, list[str]]:
     """Drop every value that points inside the install folder (e.g. an old log folder: the data
-    root replaces it). Returns (clean copy, dotted keys dropped)."""
+    root replaces it), except those under a ``remap`` source folder: they are rewritten to point
+    into its destination (e.g. certificates copied to certs_dir()). Returns (clean copy, dotted
+    keys dropped)."""
     dropped: list[str] = []
+
+    def keep(value: Any, key: str) -> tuple[bool, Any]:
+        if not _inside_install(value):
+            return True, value
+        moved = _remapped(value, remap)
+        if moved is not None:
+            return True, moved
+        dropped.append(key)
+        return False, None
+
     if isinstance(obj, dict):
         out: dict[str, Any] = {}
         for k, v in obj.items():
             key = f"{where}.{k}" if where else str(k)
-            if _inside_install(v):
-                dropped.append(key)
+            ok, v = keep(v, key)
+            if not ok:
                 continue
-            out[k], sub = _strip_install_paths(v, key)
+            out[k], sub = _strip_install_paths(v, key, remap)
             dropped += sub
         return out, dropped
     if isinstance(obj, list):
         items = []
         for i, v in enumerate(obj):
-            if _inside_install(v):
-                dropped.append(f"{where}[{i}]")
+            ok, v = keep(v, f"{where}[{i}]")
+            if not ok:
                 continue
-            clean, sub = _strip_install_paths(v, f"{where}[{i}]")
+            clean, sub = _strip_install_paths(v, f"{where}[{i}]", remap)
             items.append(clean)
             dropped += sub
         return items, dropped
@@ -62,10 +87,13 @@ def _strip_install_paths(obj: Any, where: str = "") -> tuple[Any, list[str]]:
 
 
 def migrate_settings(code: str, old_file: os.PathLike[str] | str, *,
-                     keys: Iterable[str] | None = None, section: str | None = None) -> dict[str, Any]:
+                     keys: Iterable[str] | None = None, section: str | None = None,
+                     remap: Mapping[Any, Any] | None = None) -> dict[str, Any]:
     """Move ``old_file`` (JSON object) into ``config.json`` ``tools.<code>`` once, and return the
     tool's settings. Values already in config.json win. ``keys`` keeps only those keys; ``section``
-    stores the file under that key of the tool's settings (e.g. RMS ``profiles``).
+    stores the file under that key of the tool's settings (e.g. RMS ``profiles``). ``remap``
+    {old folder: new folder}: paths under an old folder inside the install folder are rewritten,
+    not dropped (certificate paths after ``migrate_certs``).
 
     An unreadable old file is left where it is and logged: the tool starts with its defaults."""
     old = Path(old_file)
@@ -83,7 +111,7 @@ def migrate_settings(code: str, old_file: os.PathLike[str] | str, *,
     if keys is not None and isinstance(data, dict):
         wanted = set(keys)
         data = {k: v for k, v in data.items() if k in wanted}
-    clean, dropped = _strip_install_paths(data)
+    clean, dropped = _strip_install_paths(data, remap=remap)
     if section is not None:
         merged = dict(current)
         merged.setdefault(section, clean)
