@@ -30,6 +30,7 @@ async function loadSessionConfig() {
     RMS.session = config;
     $("fi-client").hidden = false;
     $("fi-client-id").textContent = config.client_id;
+    $("br-log").value = config.session_dir || "";
   }
 }
 
@@ -124,6 +125,9 @@ async function syncStatus() {
       setActive(false);
     }
     $("fi-upt").textContent = status.uptime ? `Uptime ${status.uptime}` : "";
+    if (status.notice) toast("Power plan", status.notice, "s");
+    if (status.log_error && !RMS.loggingFailed) toast("LOGGING FAILED", status.log_error, "e");
+    RMS.loggingFailed = Boolean(status.log_error);
     if (status.active && $("led").classList.contains("conn")) {
       $("status-text").textContent = `LIVE — ${status.uptime}`;
     }

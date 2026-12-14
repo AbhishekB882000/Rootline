@@ -9,6 +9,8 @@ import pytest
 
 import mqtt_session
 from app import create_app
+from rootline_common.session import read_index
+from rootline_common.testing import sessions
 from mqtt_session import OutputParser, SessionError, find_mqttx, validate_start
 
 FAKE = str(Path(__file__).parent / "fake_mqttx.py")
@@ -34,7 +36,6 @@ def body(certs, tmp_path):
         "ca_path": str(certs / "ca.txt"),
         "cert_path": str(certs / "cert.txt"),
         "key_path": str(certs / "key.txt"),
-        "log_file_path": str(tmp_path / "logs" / "run.txt"),
     }
 
 
@@ -43,7 +44,10 @@ class Rig:
         self.folder = folder
         monkeypatch.setenv("FAKE_MQTTX_DIR", str(folder))
         self.app = create_app(
-            root=folder, command=[sys.executable, FAKE], reconnect_delay=delay
+            root=folder,
+            command=[sys.executable, FAKE],
+            reconnect_delay=delay,
+            settings_dir=folder,
         )
         self.parts = self.app.extensions["rms"]
         self.web = self.app.test_client()
@@ -83,8 +87,9 @@ class Rig:
 
 
 @pytest.fixture
-def rig(tmp_path, monkeypatch):
+def rig(tmp_path, monkeypatch, data_root):
     instance = Rig(tmp_path, monkeypatch)
+    instance.root = data_root
     yield instance
     instance.stop()
 
@@ -136,11 +141,9 @@ class TestValidation:
         with pytest.raises(SessionError, match=name):
             validate_start(body)
 
-    @pytest.mark.parametrize("path", ["relative.txt", "."])
-    def test_log_path_must_be_a_full_file_path(self, body, path):
-        body["log_file_path"] = path
-        with pytest.raises(SessionError, match="log_file_path"):
-            validate_start(body)
+    def test_the_log_path_is_not_taken_from_the_request(self, body):  # B5-006
+        config = validate_start({**body, "log_file_path": "C:/Windows/evil.txt"})
+        assert "log_file_path" not in config
 
 
 class TestFindMqttx:
@@ -261,15 +264,21 @@ class TestLifecycle:
         assert f"rms/ser/ac/{CLIENT}/#" in arguments
         assert f"rms/dev/ac/{CLIENT}/#" in arguments
         assert arguments[arguments.index("--ca") + 1] == body["ca_path"]
-        assert arguments[arguments.index("--file-write") + 1] == body["log_file_path"]
-        assert (rig.folder / "logs").is_dir()
+        [folder] = sessions(rig.root, "RMS")
+        assert folder.name.startswith("RMS_DSPIN001_")
+        assert arguments[arguments.index("--file-write") + 1] == str(
+            folder / "mqtt.log"
+        )
+        doc = json.loads((folder / "session.json").read_text("utf-8"))
+        assert (doc["status"], doc["meta"]["client_id"]) == ("running", CLIENT)
 
         status = rig.web.get("/api/status").get_json()
         assert status["active"] and status["pid"]
         config = rig.web.get("/api/session-config").get_json()
         assert config["client_id"] == CLIENT and config["charger_type"] == "ac"
+        assert config["session_dir"] == str(folder)
 
-        assert rig.web.post("/api/stop").get_json()["ok"]
+        assert rig.web.post("/api/stop", json={}).get_json()["ok"]
         rig.wait_for("stopped")
         assert rig.web.get("/api/status").get_json() == {
             "active": False,
@@ -277,6 +286,11 @@ class TestLifecycle:
             "uptime": "",
         }
         assert rig.web.get("/api/session-config").get_json() == {"active": False}
+        assert (
+            json.loads((folder / "session.json").read_text("utf-8"))["status"]
+            == "completed"
+        )
+        assert [e["status"] for e in read_index(rig.root)] == ["completed"]
 
     def test_packets_reach_the_page_decoded(self, rig, body):
         rig.web.post("/api/start", json=body)
@@ -304,16 +318,58 @@ class TestLifecycle:
         assert response.get_json()["error"] == "Session already active"
 
     def test_stop_with_no_session(self, rig):
-        response = rig.web.post("/api/stop")
+        response = rig.web.post("/api/stop", json={})
         assert response.status_code == 400
         assert response.get_json()["error"] == "No active session"
 
-    def test_mqttx_not_installed(self, tmp_path, monkeypatch, body):
+    def test_mqttx_not_installed(self, tmp_path, monkeypatch, body, data_root):
         monkeypatch.setattr(mqtt_session, "find_mqttx", lambda: None)
-        web = create_app(root=tmp_path).test_client()
+        web = create_app(root=tmp_path, settings_dir=tmp_path).test_client()
         response = web.post("/api/start", json=body)
         assert response.status_code == 500
         assert "npm install -g mqttx" in response.get_json()["error"]
+        assert sessions(data_root, "RMS") == []  # no empty session
+
+    def test_no_data_folder_no_session(self, tmp_path, monkeypatch, body):
+        monkeypatch.setenv("FAKE_MQTTX_DIR", str(tmp_path))
+        web = create_app(
+            root=tmp_path, command=[sys.executable, FAKE], settings_dir=tmp_path
+        ).test_client()
+        response = web.post("/api/start", json=body)
+        assert response.status_code == 412
+        data = response.get_json()
+        assert data["error"] == "data_root_not_set" and data["fix"]
+        assert not (tmp_path / "subscribed.jsonl").exists()  # MQTTX never started
+
+    def test_packets_are_in_mqtt_log_and_shutdown_aborts(self, rig, body):
+        rig.web.post("/api/start", json=body)
+        rig.script(f"topic: rms/dev/ac/{CLIENT}/status, qos: 0", '{"51":{}}', "")
+        rig.wait_for("log", topic=f"rms/dev/ac/{CLIENT}/status")
+        [folder] = sessions(rig.root, "RMS")
+        assert '{"51":{}}' in (folder / "mqtt.log").read_text(encoding="utf-8")
+        rig.parts["session"].shutdown("window closed")
+        doc = json.loads((folder / "session.json").read_text("utf-8"))
+        assert (doc["status"], doc["summary"]["reason"]) == ("aborted", "window closed")
+
+    def test_mqtt_log_not_growing_is_logging_failed(self, rig, body, monkeypatch):
+        monkeypatch.setenv("FAKE_MQTTX_WRITE", "no")
+        monkeypatch.setattr(mqtt_session, "LOG_CHECK_EVERY", 2)
+        rig.web.post("/api/start", json=body)
+        for _ in range(4):
+            rig.script(f"topic: rms/dev/ac/{CLIENT}/status, qos: 0", '{"51":{}}', "")
+        message = rig.wait_for("error")
+        assert message["line"].startswith("LOGGING FAILED: mqtt.log")
+        assert (
+            rig.web.get("/api/status")
+            .get_json()["log_error"]
+            .startswith("LOGGING FAILED")
+        )
+        [folder] = sessions(rig.root, "RMS")
+        rig.web.post("/api/stop", json={})
+        assert (
+            json.loads((folder / "session.json").read_text("utf-8"))["status"]
+            == "failed"
+        )
 
     def test_an_unexpected_exit_restarts_it(self, rig, body):
         rig.web.post("/api/start", json=body)
@@ -327,14 +383,14 @@ class TestLifecycle:
         assert rig.web.get("/api/status").get_json()["active"]
 
     def test_stop_during_the_reconnect_wait_stays_stopped(
-        self, tmp_path, monkeypatch, body
+        self, tmp_path, monkeypatch, body, data_root
     ):
         slow = Rig(tmp_path, monkeypatch, delay=30)
         slow.web.post("/api/start", json=body)
         slow.wait_for("log", subscribed=True)
         slow.script("EXIT")
         slow.wait_for("reconnecting")
-        slow.web.post("/api/stop")
+        slow.web.post("/api/stop", json={})
         slow.wait_for("stopped")
         time.sleep(0.2)
         assert len(slow.subscribed()) == 1

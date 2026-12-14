@@ -39,6 +39,15 @@ def main() -> int:
         "- Subscribing to rms/dev/ac/x/#...\n√ Subscribed to rms/dev/ac/x/#", flush=True
     )
     script = folder / "script.txt"
+    # Like MQTTX --file-write: each received packet's payload (not its topic) is
+    # appended to that file, unless the test says the disk is failing.
+    target = (
+        arguments[arguments.index("--file-write") + 1]
+        if "--file-write" in arguments
+        else None
+    )
+    write = os.environ.get("FAKE_MQTTX_WRITE", "ok") == "ok"
+    payload_next = False
     position = 0
     while True:
         if script.exists():
@@ -47,6 +56,10 @@ def main() -> int:
                 if line == "EXIT":
                     script.unlink()
                     return 3
+                if target and write and payload_next and line.strip():
+                    with open(target, "a", encoding="utf-8") as out:
+                        out.write(line + "\n")
+                payload_next = line.startswith("topic:")
                 print(line, flush=True)
             position = len(lines)
         time.sleep(0.02)

@@ -1,4 +1,9 @@
-"""The JSON files on disk: profiles, parameter overrides and automation settings."""
+"""Saved settings: profiles, parameter overrides and automation settings.
+
+They live in config.json ``tools.RMS`` (``profiles``, ``settings_config``,
+``automation_config``), not next to the program [A1-001]. The old JSON files there are
+moved in once (``migrate_old``).
+``ConfigStore(folder)`` keeps them as files in ``folder`` instead (tests)."""
 
 from __future__ import annotations
 
@@ -9,7 +14,13 @@ import re
 import threading
 from pathlib import Path
 
+from rootline_common import config as rl_config
+from rootline_common import migrate
+from rootline_common.errors import ConfigError
+
 LOGGER = logging.getLogger("rms")
+CODE = "RMS"
+FILES = ("profiles.json", "settings_config.json", "automation_config.json")
 
 DEFAULT_AUTOMATION_CONFIG = {
     # What the original tool was set to for real chargers, which report every 60 s and
@@ -98,13 +109,36 @@ def _bad_override(override) -> bool:
     return override.get("dataType", "") not in _DATA_TYPES
 
 
+def migrate_old(app_dir: Path, remap: dict | None = None) -> None:
+    """Move profiles.json, settings_config.json and automation_config.json from the
+    program folder into config.json once (renamed *.migrated). ``remap``: certificate
+    folders copied to
+    certs_dir(), so saved certificate paths follow them."""
+    for name in FILES:
+        try:
+            migrate.migrate_settings(
+                CODE, Path(app_dir) / name, section=name[:-5], remap=remap
+            )
+        except (OSError, ConfigError) as error:
+            LOGGER.error("Could not move %s into config.json: %s", name, error)
+
+
 class ConfigStore:
-    def __init__(self, folder: Path):
-        self._folder = Path(folder)
+    def __init__(self, folder: Path | None = None):
+        """``folder`` None: config.json tools.RMS. A folder: JSON files there
+        (tests)."""
+        self._folder = Path(folder) if folder is not None else None
         self._lock = threading.Lock()
 
     def _read(self, name: str) -> dict:
-        """A missing or damaged file reads as empty, so the tool still starts."""
+        """Missing or damaged settings read as empty, so the tool still starts."""
+        if self._folder is None:
+            try:
+                data = rl_config.tool_settings(CODE).get(name[:-5], {})
+            except ConfigError as error:
+                LOGGER.error("Could not read config.json: %s", error)
+                return {}
+            return data if isinstance(data, dict) else {}
         try:
             data = json.loads((self._folder / name).read_text(encoding="utf-8"))
         except FileNotFoundError:
@@ -115,6 +149,12 @@ class ConfigStore:
         return data if isinstance(data, dict) else {}
 
     def _write(self, name: str, data: dict) -> None:
+        """OSError / ConfigError when it can't be saved (the route reports it)."""
+        if self._folder is None:
+            settings = rl_config.tool_settings(CODE)
+            settings[name[:-5]] = data
+            rl_config.save_tool_settings(CODE, settings)
+            return
         path = self._folder / name
         temporary = path.with_suffix(".tmp")
         temporary.write_text(json.dumps(data, indent=2), encoding="utf-8")

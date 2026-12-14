@@ -9,7 +9,6 @@ const FORM = {
   ca_path: "br-ca",
   cert_path: "br-cert",
   key_path: "br-key",
-  log_file_path: "br-log",
 };
 
 function normalMac() {
@@ -28,7 +27,6 @@ function formValid() {
     "br-ca": Boolean($("br-ca").value.trim()),
     "br-cert": Boolean($("br-cert").value.trim()),
     "br-key": Boolean($("br-key").value.trim()),
-    "br-log": Boolean($("br-log").value.trim()),
   };
   for (const [id, ok] of Object.entries(checks)) {
     const badge = document.querySelector(`.sn[data-for="${id}"]`);
@@ -71,11 +69,24 @@ async function startOrStop() {
   try {
     if (RMS.active) await stopSession();
     else await api("/api/start", formValues());
+    $("btn-pick-root").hidden = true;
   } catch (error) {
-    toast("Session not started", error.message, "e");
+    toast("Session not started", error.fix ? `${error.message} ${error.fix}` : error.message, "e");
+    $("btn-pick-root").hidden = error.code !== "data_root_not_set";
     setLed("err", "ERROR");
   }
   refreshStartButton();
+}
+
+async function pickDataRoot() {
+  try {
+    const { data_root: root } = await api("/api/data-root/pick", {});
+    $("btn-pick-root").hidden = true;
+    toast("Data folder set", root, "s");
+    await startOrStop();
+  } catch (error) {
+    toast("Data folder", error.message, "e");
+  }
 }
 
 async function stopSession() {
@@ -105,25 +116,13 @@ async function browse(button) {
   refreshStartButton();
 }
 
-async function chooseLogFile() {
-  const button = $("br-log-btn");
-  const stamp = new Date().toISOString().replace(/[-:T]/g, "").slice(0, 14);
-  const name = `charger_log_${stamp.slice(0, 8)}_${stamp.slice(8)}.txt`;
-  button.disabled = true;
-  button.textContent = "Waiting…";
+// The log goes to {dataRoot}\RMS\<YYYY-MM>\<session>\mqtt.log: shown, never typed [B5-006].
+async function openSessionFolder() {
   try {
-    const { path } = await api("/api/save-file", {
-      title: "Save Log File",
-      default_name: name,
-      filetypes: [["Text files", "*.txt"], ["All files", "*.*"]],
-    });
-    if (path) $("br-log").value = path;
+    await api("/api/session/open-folder", {});
   } catch (error) {
-    toast("File dialog", error.message, "e");
+    toast("Session folder", error.message, "e");
   }
-  button.disabled = false;
-  button.textContent = "Save As →";
-  refreshStartButton();
 }
 
 // Profiles
@@ -150,11 +149,9 @@ function loadProfileIntoForm() {
     toast("Select a profile first");
     return;
   }
-  for (const [name, id] of Object.entries(FORM)) {
-    if (name !== "log_file_path") $(id).value = profile[name] ?? "";
-  }
+  for (const [name, id] of Object.entries(FORM)) $(id).value = profile[name] ?? "";
   refreshStartButton();
-  toast("Profile loaded", "Choose a log file for this session", "s");
+  toast("Profile loaded", "", "s");
 }
 
 async function saveProfile() {
@@ -162,8 +159,7 @@ async function saveProfile() {
   const name = (window.prompt("Profile name", current) || "").trim();
   if (!name) return;
   try {
-    const { log_file_path: ignored, ...values } = formValues();
-    await api("/api/profiles", { name, ...values });
+    await api("/api/profiles", { name, ...formValues() });
     await loadProfiles(name);
     toast("Profile saved", name, "s");
   } catch (error) {
@@ -193,7 +189,8 @@ function initSetup() {
   document.querySelectorAll("[data-browse]").forEach((button) => {
     button.addEventListener("click", () => browse(button));
   });
-  $("br-log-btn").addEventListener("click", chooseLogFile);
+  $("br-log-btn").addEventListener("click", openSessionFolder);
+  $("btn-pick-root").addEventListener("click", pickDataRoot);
   $("profile-load").addEventListener("click", loadProfileIntoForm);
   $("profile-save").addEventListener("click", saveProfile);
   $("profile-delete").addEventListener("click", deleteProfile);

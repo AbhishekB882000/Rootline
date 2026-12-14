@@ -5,8 +5,33 @@ A browser dashboard for testing AC chargers over RMS. It connects to the RMS MQT
 ## Run it
 
 1. Install [Node.js](https://nodejs.org), then MQTTX: `npm install -g mqttx`.
-2. Double-click `RMS_Launch.bat`, or use **Launch** in the portal. The first run creates `.venv`, which needs Python 3.10+ and internet. The screen opens at `http://127.0.0.1:5200`.
-3. Fill in the host, port, MAC, serial, the three certificates and a log file, then click **Start RMS Logging Session**.
+2. Double-click `RMS_Launch.bat`, or use **Launch** in the portal. The first run creates `.venv`, which needs Python 3.12 and internet. The screen opens at `http://127.0.0.1:5200`.
+3. Fill in the host, port, MAC, serial and the three certificates, then click **Start RMS Logging Session**.
+
+## Where are my files?
+
+In your Rootline data folder: `{dataRoot}\RMS\<YYYY-MM>\<session>\`. Set or change it in the
+portal under Settings. **Start RMS Logging Session** starts a session (without a data folder it
+doesn't start, and the page offers **Choose data folder**); the log path can't be typed any more:
+
+```
+RMS\2026-12\RMS_DSPIN001_2026-12-14_09-30-05_UTC+0530\
+    mqtt.log        what MQTTX receives (payloads), appended by MQTTX
+    session.json    start, end, status, client ID, broker, packets, MQTTX restarts
+```
+
+**Stop** = completed, MQTTX that can't be restarted = failed, the console window closed or Stop
+from Rootline = aborted. MQTTX writes `mqtt.log` itself, so the tool checks the file grows every 20
+packets; if it doesn't, the page shows **LOGGING FAILED** and the session is marked failed.
+**Open folder** opens the session folder. Brownout reports saved automatically go there too
+(`report.pdf`, `report_2.pdf`, ...); the save dialogs start there.
+
+Profiles, parameter overrides and automation settings are in `config.json` (`tools.RMS`). On the
+first start, the old `profiles.json`, `settings_config.json` and `automation_config.json` next to
+the program are moved there (renamed `*.migrated`). Certificates found in
+`example_certs\RMS_Certs\<env>\` are **copied** to `%APPDATA%\Rootline\certs\<env>\` and saved
+profiles point at the copies; the originals are not deleted: delete them yourself, certificates must
+not stay in the program folder.
 
 ## Before you trust a result
 
@@ -28,7 +53,7 @@ The protocol data comes from three sources, because [md_files/](md_files/00-READ
 
 ## What it changes on this PC
 
-During a session it stops Windows sleeping and sets the power plan's **sleep after** and **lid close** actions to "never" and "do nothing", so overnight runs keep going with the lid closed. It restores them when the session stops. What it replaced is saved in `power_restore.json`, so if the tool crashes, the next start puts it back. A setting it can't read is left alone.
+During a session it stops Windows sleeping and sets the power plan's **sleep after** and **lid close** actions to "never" and "do nothing", so overnight runs keep going with the lid closed. It restores them when the session stops. What it replaced is saved in `rms_powerplan.json` in the Rootline `run` folder (`{dataRoot}\run\`, or `%APPDATA%\Rootline\run\` without a data folder), so if the tool crashes or is killed, the next start puts it back and says "Restored your Windows power plan from the last run that did not close cleanly". An old `power_restore.json` next to the program is restored the same way. A setting it can't read is left alone.
 
 To turn this off, start it with `.venv\Scripts\python.exe app.py --keep-power-settings`. Nothing then keeps the PC awake, so a long run can stop if it sleeps or the lid closes.
 
@@ -60,7 +85,7 @@ Both run in the server, so they survive a closed or reloaded page, and browser t
 | Power plan fallback | Restore 30 min AC, 5 min DC if unknown | Only what it read is changed and restored | Never writes values that weren't yours |
 | Keeping awake | `SetThreadExecutionState` | The same, held by its own thread | The request ends with the thread that made it, and web request threads are short-lived |
 | Frontend | One 4000-line file | Separate CSS and JS files | The docs allow this |
-| Settings file additions | Not specified | `fw_*` in `automation_config.json` | The firmware wait and retry limits aren't in the docs' schema |
+| Settings file additions | Not specified | `fw_*` in `automation_config` | The firmware wait and retry limits aren't in the docs' schema |
 
 MQTTX writes only payloads to the log file, not topics. **Save Log** exports the screen's log, which has both.
 

@@ -20,7 +20,7 @@ HOSTILE = '<img src=x onerror="alert(1)"> & </para><b>'
 
 @pytest.fixture
 def web(tmp_path):
-    return create_app(root=tmp_path).test_client()
+    return create_app(root=tmp_path, settings_dir=tmp_path).test_client()
 
 
 class TestLocalOnly:
@@ -105,6 +105,47 @@ class TestProfiles:
     def test_a_damaged_file_reads_as_empty(self, web, tmp_path):
         (tmp_path / "profiles.json").write_text("{oops")
         assert web.get("/api/profiles").get_json() == {}
+
+    def test_saved_in_config_json_not_next_to_the_program(self, tmp_path):
+        from rootline_common import config
+
+        web = create_app(root=tmp_path).test_client()  # the real store: config.json
+        assert web.post("/api/profiles", json=self.PROFILE).get_json() == {"ok": True}
+        assert (
+            config.tool_settings("RMS")["profiles"]["UAT 1"]["rms_url"]
+            == "x.example.com"
+        )
+        web.post("/api/automation-config", json={"test_run_count": 3})
+        assert config.tool_settings("RMS")["automation_config"]["test_run_count"] == 3
+        assert not (tmp_path / "profiles.json").exists()
+
+    def test_old_files_move_into_config_json_with_their_certificates(
+        self, tmp_path, monkeypatch
+    ):
+        import app as rms_app
+        from rootline_common import config, paths
+
+        install = tmp_path / "install"
+        old = install / "RMS"
+        certs = old / "example_certs" / "RMS_Certs" / "UAT_1"
+        certs.mkdir(parents=True)
+        (certs / "ca.pem").write_text("not a real certificate")
+        profile = {**self.PROFILE, "ca_path": str(certs / "ca.pem")}
+        (old / "profiles.json").write_text(json.dumps({"UAT 1": profile}))
+        monkeypatch.setattr(paths, "install_dir", lambda: install)
+        monkeypatch.setattr(rms_app, "APP_DIR", old)
+        monkeypatch.setattr(
+            rms_app, "OLD_CERTS_DIR", old / "example_certs" / "RMS_Certs"
+        )
+        rms_app.move_out_of_install_folder()
+        copied = paths.certs_dir() / "UAT-1" / "ca.pem"  # env names are made file-safe
+        assert (
+            copied.is_file() and (certs / "ca.pem").is_file()
+        )  # copied, original kept
+        saved = config.tool_settings("RMS")["profiles"]["UAT 1"]
+        assert saved["ca_path"] == str(copied)
+        assert not (old / "profiles.json").exists()
+        assert list(old.glob("profiles.json.migrated"))
 
 
 class TestSettingsConfig:
@@ -430,8 +471,21 @@ class TestReports:
         response = web.post("/api/automation/generate-report", json={"report_data": {}})
         assert response.status_code == 500
 
-    def test_auto_save_never_overwrites(self, web, monkeypatch, tmp_path):
-        monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    def test_auto_save_goes_to_the_session_folder(self, tmp_path):
+        app = create_app(root=tmp_path, settings_dir=tmp_path)
+        response = app.test_client().post(
+            "/api/firmware-brownout/generate-report",
+            json={"auto_save": True, "report_data": brownout_data()},
+        )
+        assert response.status_code == 409  # no session yet
+
+    def test_auto_save_never_overwrites(self, monkeypatch, tmp_path):
+        app = create_app(root=tmp_path, settings_dir=tmp_path)
+        folder = tmp_path / "RMS_S1_2026-12-14_09-30-05_UTC+0530"
+        folder.mkdir()
+        session = app.extensions["rms"]["session"]
+        monkeypatch.setattr(session, "session_folder", lambda: folder)
+        web = app.test_client()
         names = []
         for _ in range(2):
             result = web.post(
@@ -443,7 +497,8 @@ class TestReports:
                 },
             ).get_json()
             names.append(Path(result["path"]).name)
-        assert names == ["r.pdf", "r_1.pdf"]
+            assert Path(result["path"]).parent == folder
+        assert names == ["r.pdf", "r_2.pdf"]
 
     @pytest.mark.parametrize(
         "name,expected",
@@ -592,3 +647,40 @@ class TestSleepGuard:
         guard.activate()
         guard.restore()
         assert powercfg.calls == []
+
+
+class TestPowerPlanAfterACrash:
+    """B4-001: a plan saved by a run that died is put back on the next start, and the
+    user is told."""
+
+    def test_restored_from_run_dir_and_the_old_file(
+        self, tmp_path, monkeypatch, data_root
+    ):
+        import app as rms_app
+        from rootline_common import paths
+
+        restored = []
+
+        class FakeGuard:  # never runs the real powercfg on this PC
+            def __init__(self, path):
+                self.path = path
+
+            def restore(self):
+                restored.append(self.path)
+                self.path.unlink()
+                return True
+
+        monkeypatch.setattr(rms_app, "SleepGuard", FakeGuard)
+        monkeypatch.setattr(rms_app, "OLD_POWER_FILE", tmp_path / "power_restore.json")
+        saved = paths.run_dir() / rms_app.POWER_FILE_NAME
+        saved.write_text("{}")
+        assert rms_app.restore_power_plan() == rms_app.POWER_RESTORED
+        assert restored == [saved]
+        assert rms_app.restore_power_plan() == ""  # nothing left to restore
+
+    def test_the_notice_is_shown_once(self, tmp_path):
+        web = create_app(
+            root=tmp_path, settings_dir=tmp_path, notice="Restored"
+        ).test_client()
+        assert web.get("/api/status").get_json()["notice"] == "Restored"
+        assert "notice" not in web.get("/api/status").get_json()

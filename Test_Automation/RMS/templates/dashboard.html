@@ -98,11 +98,12 @@
         </div>
         <hr>
         <div class="fg">
-          <label class="flabel" for="br-log"><span class="sn" data-for="br-log">9</span>Log Output File</label>
+          <label class="flabel" for="br-log">Session folder (mqtt.log)</label>
           <div class="br-row">
-            <input class="br-path" id="br-log" placeholder="Click Save As →" spellcheck="false">
-            <button class="br-btn" type="button" id="br-log-btn">Save As →</button>
+            <input class="br-path" id="br-log" placeholder="Created in the Rootline data folder when the session starts" spellcheck="false" readonly>
+            <button class="br-btn" type="button" id="br-log-btn">Open folder</button>
           </div>
+          <button class="br-btn" type="button" id="btn-pick-root" hidden>Choose data folder</button>
         </div>
       </form>
       <div id="setup-foot">

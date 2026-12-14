@@ -37,7 +37,13 @@ async function api(path, body, method) {
   }
   const response = await fetch(path, options);
   const data = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(data.error || `Request failed (${response.status})`);
+  if (!response.ok) {
+    // {error: "data_root_not_set", message, fix}: the code stays on the error for the caller
+    const error = new Error(data.message || data.error || `Request failed (${response.status})`);
+    error.code = data.message ? data.error : "";
+    error.fix = data.fix || "";
+    throw error;
+  }
   return data;
 }
 

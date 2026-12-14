@@ -8,7 +8,9 @@ import logging
 import threading
 import time
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime
+
+from rootline_common import timeutil
 
 from decoder.enums import CTRL_RESULT
 from decoder.field_map import FIRMWARE_VERSION_KEY
@@ -39,11 +41,12 @@ _STEP_STATE += ("WAIT_SETTINGS", "COLLECT_STATUS")
 
 
 def _iso() -> str:
-    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    """Stored in reports and events: ISO 8601 with the UTC offset [A3-005]."""
+    return timeutil.iso(timeutil.now())
 
 
 def _clock() -> str:
-    return datetime.now().strftime("%H:%M:%S")
+    return datetime.now().strftime("%H:%M:%S")  # display-only
 
 
 def _parse(payload: str):
@@ -547,7 +550,7 @@ class ConnectionVerification(_Sequence):
         config = self._config
         session = self._session.config()
         flat = (packets.get("sysinfo") or {}).get("flat", {})
-        now = datetime.now()
+        now = timeutil.now()
         with self._lock:
             mqtt_log = list(self._mqtt_log)
         report = {
@@ -557,7 +560,7 @@ class ConnectionVerification(_Sequence):
             "fw_version": str(flat.get(FIRMWARE_VERSION_KEY, "")),
             "sw_version": "",
             "test_date": now.strftime("%Y-%m-%d"),
-            "test_time": now.strftime("%H:%M:%S"),
+            "test_time": f"{now:%H:%M:%S} {timeutil.utc_offset_tag(now)}",
             "run_number": number,
             "total_runs": total,
             "rms_version": "1.0",

@@ -111,25 +111,28 @@ class SleepGuard:
             except (OSError, subprocess.SubprocessError):
                 LOGGER.exception("Could not change the power plan")
 
-    def restore(self) -> None:
+    def restore(self) -> bool:
+        """Put the saved power plan back. True when one was put back."""
         if not self._enabled:
-            return
+            return False
         with self._lock:
             if self._stop is not None:
                 self._stop.set()
                 self._stop = None
-            self._restore_plan()
+            return self._restore_plan()
 
-    def _restore_plan(self) -> None:
+    def _restore_plan(self) -> bool:
         try:
             saved = json.loads(self._state_file.read_text(encoding="utf-8"))
         except FileNotFoundError:
-            return
+            return False
         except (OSError, ValueError):
             LOGGER.exception("Could not read the saved power plan")
-            return
+            return False
         try:
             self._write_plan(saved)
             self._state_file.unlink()
         except (OSError, KeyError, TypeError, subprocess.SubprocessError):
             LOGGER.exception("Could not restore the power plan")
+            return False
+        return True

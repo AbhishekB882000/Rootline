@@ -10,11 +10,25 @@ import shutil
 import subprocess
 import sys
 import threading
+import time
 from datetime import datetime
 from pathlib import Path
 from typing import Callable
 
+from rootline_common.errors import DataRootNotSet, DataRootUnavailable
+from rootline_common.session import Session
+
 LOGGER = logging.getLogger("rms")
+CODE = "RMS"
+LOG_NAME = "mqtt.log"  # MQTTX appends every packet here: {session}\mqtt.log [B5-006]
+# After this many packets, mqtt.log must have grown, or MQTTX is not writing it
+# [B3-001].
+LOG_CHECK_EVERY = 20
+DATA_ROOT_NOT_SET = "data_root_not_set"
+DATA_ROOT_FIX = (
+    "Choose the Rootline data folder (Choose data folder, or the portal's Settings), "
+    "then start again."
+)
 
 # Long enough for a broker to drop an old connection, short enough to lose little data.
 RECONNECT_DELAY_SEC = 8
@@ -29,7 +43,6 @@ _REQUIRED = (
     "ca_path",
     "cert_path",
     "key_path",
-    "log_file_path",
 )
 _HOST = re.compile(r"^[A-Za-z0-9][A-Za-z0-9.-]{0,252}$")
 # Serial goes into MQTT topics, where / + # would change which charger is addressed.
@@ -43,13 +56,16 @@ _NOT_FOUND = "mqttx not found. Install it: npm install -g mqttx"
 
 
 class SessionError(Exception):
-    def __init__(self, message: str, status: int = 400):
+    def __init__(self, message: str, status: int = 400, code: str = "", fix: str = ""):
         super().__init__(message)
         self.status = status
+        self.code = code
+        self.fix = fix
 
 
 def now_ts() -> str:
-    now = datetime.now()
+    """Time of a line in the page's live log (not stored)."""
+    now = datetime.now()  # display-only
     return now.strftime("%H:%M:%S.") + f"{now.microsecond // 1000:03d}"
 
 
@@ -114,9 +130,6 @@ def validate_start(body: dict) -> dict:
         paths[name] = str(body[name]).strip()
         if not Path(paths[name]).is_file():
             raise SessionError(f"{name}: no file at {paths[name]}")
-    log_path = Path(str(body["log_file_path"]).strip())
-    if log_path.is_dir() or not log_path.name or not log_path.is_absolute():
-        raise SessionError("log_file_path must be the full path of a file")
     return {
         "client_id": f"{serial}|{mac}",
         "serial": serial,
@@ -125,7 +138,6 @@ def validate_start(body: dict) -> dict:
         "rms_url": host,
         "rms_port": port,
         **paths,
-        "log_file_path": str(log_path),
     }
 
 
@@ -237,8 +249,14 @@ class MqttSession:
         self._process: subprocess.Popen | None = None
         self._config: dict = {}
         self._wanted = False
-        self._started: datetime | None = None
+        self._started: float | None = None  # time.monotonic() at start, for the uptime
         self._stop_event = threading.Event()
+        self.run: Session | None = None  # the Rootline session of this logging run
+        self.last_run_dir: Path | None = None
+        self._restarts = 0
+        self._packets = 0
+        self._log_size = -1
+        self.log_error = ""  # LOGGING FAILED: ... while set
 
     # What the routes ask
 
@@ -253,15 +271,18 @@ class MqttSession:
     def status(self) -> dict:
         with self._lock:
             uptime = ""
-            if self._wanted and self._started:
-                seconds = int((datetime.now() - self._started).total_seconds())
+            if self._wanted and self._started is not None:
+                seconds = int(time.monotonic() - self._started)
                 hours, rest = divmod(seconds, 3600)
                 uptime = f"{hours:02d}:{rest // 60:02d}:{rest % 60:02d}"
-            return {
+            status = {
                 "active": self._wanted,
                 "pid": self._process.pid if self._process else None,
                 "uptime": uptime,
             }
+            if self.log_error:
+                status["log_error"] = self.log_error
+            return status
 
     # Lifecycle
 
@@ -309,24 +330,50 @@ class MqttSession:
         )
 
     def start(self, body: dict) -> int:
+        """Start a logging run: an RMS session (device = the charger serial) whose
+        mqtt.log MQTTX appends to. No data folder: SessionError 412 data_root_not_set,
+        nothing written.
+        """
         config = validate_start(body)
         with self._lock:
             if self._wanted:
                 raise SessionError("Session already active")
             self._executable()
+            meta = {
+                key: config[key] for key in ("client_id", "rms_url", "rms_port", "mac")
+            }
             try:
-                Path(config["log_file_path"]).parent.mkdir(parents=True, exist_ok=True)
+                run = Session.start(CODE, config["serial"], meta=meta)
+            except DataRootNotSet:
+                raise SessionError(
+                    "No Rootline data folder is set: every log goes there.",
+                    412,
+                    DATA_ROOT_NOT_SET,
+                    DATA_ROOT_FIX,
+                ) from None
+            except DataRootUnavailable as error:
+                raise SessionError(str(error), 412, "data_root_unavailable") from None
             except OSError as error:
-                raise SessionError(f"log_file_path: {error}") from error
+                raise SessionError(
+                    f"Could not create the session: {error}", 500
+                ) from error
+            config["log_file_path"] = str(run.path(LOG_NAME))
+            config["session_dir"] = str(run.dir)
             self._config = config
             try:
                 process = self._spawn()
             except OSError as error:
                 self._config = {}
+                self._end_run(run, "failed", f"MQTTX did not start: {error}")
                 raise SessionError(str(error), 500) from error
+            self.run = run
+            self._restarts = 0
+            self._packets = 0
+            self._log_size = -1
+            self.log_error = ""
             self._process = process
             self._wanted = True
-            self._started = datetime.now()
+            self._started = time.monotonic()
             self._stop_event = threading.Event()
             threading.Thread(
                 target=self._watch,
@@ -341,7 +388,8 @@ class MqttSession:
         )
         return process.pid
 
-    def stop(self) -> None:
+    def stop(self, status: str = "completed", reason: str = "") -> None:
+        """End the run: completed (Stop), or aborted (the app closing)."""
         with self._lock:
             if not self._wanted:
                 raise SessionError("No active session")
@@ -351,10 +399,35 @@ class MqttSession:
             self._process = None
             self._config = {}
             self._started = None
+            run, self.run = self.run, None
         if self._guard:
             self._guard.restore()
         code = self._terminate(process)
+        if run is not None:
+            self._end_run(run, status, reason)
         self._hub.broadcast({"type": "stopped", "code": code})
+
+    def _end_run(self, run: Session, status: str, reason: str = "") -> None:
+        self.last_run_dir = run.dir
+        summary = {"packets": self._packets, "mqttx_restarts": self._restarts}
+        if reason:
+            summary["reason"] = reason
+        try:
+            if status == "aborted":
+                run.abort(reason)
+            else:
+                run.finish(status, summary)
+        except OSError as error:
+            LOGGER.error("Could not record the end of the session: %s", error)
+
+    def session_folder(self) -> Path | None:
+        """The running session's folder, else the last one."""
+        with self._lock:
+            if self.run is not None:
+                return self.run.dir
+        if self.last_run_dir is not None and self.last_run_dir.is_dir():
+            return self.last_run_dir
+        return None
 
     @staticmethod
     def _terminate(process: subprocess.Popen | None) -> int:
@@ -368,13 +441,17 @@ class MqttSession:
             process.wait(timeout=STOP_WAIT_SEC)
         return 0
 
-    def shutdown(self) -> None:
-        """For process exit: leaves no MQTTX behind and the power plan restored."""
+    def shutdown(
+        self, reason: str = "closed (console window, logoff or shutdown)"
+    ) -> None:
+        """For process exit: leaves no MQTTX behind, the power plan restored and a
+        running
+        session 'aborted'."""
         try:
             if self.is_active():
-                self.stop()
+                self.stop("aborted", reason)
         except SessionError:
-            pass
+            pass  # reviewed: stopped on another thread meanwhile; nothing to stop
         if self._guard:
             self._guard.restore()
 
@@ -399,6 +476,9 @@ class MqttSession:
             except Exception:
                 LOGGER.exception("Could not process a packet from %s", topic)
                 packet = None
+            self._packets += 1
+            if self._packets % LOG_CHECK_EVERY == 0:
+                self._check_log()
             self._hub.broadcast(
                 {
                     "type": "log",
@@ -416,6 +496,41 @@ class MqttSession:
             if kind == "subscribed":
                 message["subscribed"] = True
             self._hub.broadcast(message)
+
+    def _check_log(self) -> None:
+        """MQTTX writes mqtt.log itself, so its errors can't be caught: check the
+        file grows."""
+        with self._lock:
+            run, path = self.run, self._config.get("log_file_path")
+        if run is None or not path:
+            return
+        try:
+            size = Path(path).stat().st_size
+        except OSError as error:
+            size, reason = -1, error.strerror or str(error)
+        else:
+            reason = "MQTTX is not writing it"
+        if size > self._log_size:
+            if self.log_error:
+                LOGGER.warning("%s is being written again", path)
+                self.log_error = ""
+            self._log_size = size
+            return
+        first = not self.log_error
+        self.log_error = (
+            f"LOGGING FAILED: {LOG_NAME} did not grow after {LOG_CHECK_EVERY} packets "
+            f"({reason}). "
+            "The session is marked failed."
+        )
+        if first:
+            LOGGER.error("%s: %s", path, self.log_error)
+            try:
+                run.mark_failed(f"log write error: {reason}")
+            except OSError as error:
+                LOGGER.error("Could not mark the session failed: %s", error)
+            self._hub.broadcast(
+                {"type": "error", "line": self.log_error, "ts": now_ts()}
+            )
 
     def _watch(self, process: subprocess.Popen, stop: threading.Event) -> None:
         while True:
@@ -449,12 +564,16 @@ class MqttSession:
                     self._wanted = False
                     self._started = None
                     failure = str(error)
+                    run, self.run = self.run, None
                 else:
                     self._process = process
+                    self._restarts += 1
                     failure = None
             if failure:
                 if self._guard:
                     self._guard.restore()
+                if run is not None:
+                    self._end_run(run, "failed", f"Could not restart MQTTX: {failure}")
                 self._hub.broadcast(
                     {
                         "type": "error",

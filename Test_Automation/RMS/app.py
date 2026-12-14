@@ -3,10 +3,9 @@
 from __future__ import annotations
 
 import argparse
-import atexit
 import json
 import logging
-import logging.handlers
+import os
 import queue
 import re
 import socket
@@ -15,14 +14,19 @@ import threading
 import urllib.request
 import webbrowser
 from pathlib import Path
-from urllib.parse import urlsplit
 
 from flask import Flask, jsonify, render_template, request
 from flask_sock import Sock
+from rootline_common import migrate, naming
+from rootline_common import paths as rl_paths
+from rootline_common import platform as rl_platform
+from rootline_common import ui as rl_ui
+from rootline_common import web as rl_web
+from rootline_common.errors import DataRootNotSet, DataRootUnavailable
 
 import dialogs
 from automation.runner import AutomationManager
-from config_store import MAX_PROFILE_NAME, ConfigStore
+from config_store import CODE, MAX_PROFILE_NAME, ConfigStore, migrate_old
 from decoder import field_map as protocol
 from decoder.field_map_loader import build_field_map
 from decoder.packet_decoder import decode_packet
@@ -33,9 +37,16 @@ from power import SleepGuard
 HOST = "127.0.0.1"
 # md_files say 5000, but the DLB Monitor already uses it and both may run together.
 DEFAULT_PORT = 5200
-LOCAL_HOSTS = {"127.0.0.1", "localhost"}
 PING_SEC = 20
 APP_DIR = Path(__file__).resolve().parent
+OLD_CERTS_DIR = (
+    APP_DIR / "example_certs" / "RMS_Certs"
+)  # before Rootline 1.0: copied to certs_dir()
+OLD_POWER_FILE = APP_DIR / "power_restore.json"  # before Rootline 1.0
+POWER_FILE_NAME = "rms_powerplan.json"  # in run_dir() [B4-001]
+POWER_RESTORED = (
+    "Restored your Windows power plan from the last run that did not close cleanly."
+)
 LOGGER = logging.getLogger("rms")
 
 
@@ -45,21 +56,17 @@ def _safe_pdf_name(name, fallback: str) -> str:
     return cleaned if cleaned.lower().endswith(".pdf") else f"{cleaned}.pdf"
 
 
-def _unique(path: Path) -> Path:
-    candidate = path
-    number = 1
-    while candidate.exists():
-        candidate = path.with_name(f"{path.stem}_{number}{path.suffix}")
-        number += 1
-    return candidate
-
-
 def create_app(
     root: Path = APP_DIR,
     guard=None,
     command: list[str] | None = None,
     reconnect_delay: float | None = None,
+    settings_dir: Path | None = None,
+    notice: str = "",
 ) -> Flask:
+    """``root``: where the field-map workbook is looked for. ``settings_dir`` None:
+    saved settings in config.json tools.RMS; a folder: JSON files there (tests).
+    ``notice``: shown once in /api/status (e.g. the power plan was restored)."""
     app = Flask(
         __name__,
         template_folder=str(APP_DIR / "templates"),
@@ -67,7 +74,8 @@ def create_app(
     )
     sock = Sock(app)
     root = Path(root)
-    store = ConfigStore(root)
+    store = ConfigStore(settings_dir)
+    notices = [notice] if notice else []
     hub = Hub()
     fields, workbook = build_field_map(root)
 
@@ -100,21 +108,32 @@ def create_app(
 
     @app.errorhandler(SessionError)
     def session_error(error: SessionError):
+        if error.code:
+            return (
+                jsonify(error=error.code, message=str(error), fix=error.fix),
+                error.status,
+            )
         return jsonify(error=str(error)), error.status
 
     @app.errorhandler(dialogs.DialogError)
     def dialog_error(error: dialogs.DialogError):
         return jsonify(error=str(error)), 500
 
-    @app.before_request
-    def local_only():
-        """This API commands real chargers, so it answers only its own pages."""
-        if urlsplit(f"//{request.host}").hostname not in LOCAL_HOSTS:
-            return jsonify(error="Forbidden"), 403
-        origin = request.headers.get("Origin")
-        if origin and urlsplit(origin).netloc != request.host:
-            return jsonify(error="Forbidden"), 403
-        return None
+    @app.errorhandler(Exception)
+    def unexpected(error):
+        from werkzeug.exceptions import HTTPException
+
+        if isinstance(error, HTTPException):
+            return error
+        return rl_web.error_response(error, LOGGER)
+
+    # This API commands real chargers, so it answers only its own pages (Host, Origin,
+    # JSON-only POSTs).
+    rl_web.local_only(app)
+
+    def session_folder() -> Path | None:
+        """The running or last session folder."""
+        return session.session_folder()
 
     @app.get("/")
     def index():
@@ -137,7 +156,42 @@ def create_app(
 
     @app.get("/api/status")
     def status():
-        return jsonify(session.status())
+        result = session.status()
+        if notices:
+            result["notice"] = notices.pop()
+        return jsonify(result)
+
+    @app.post("/api/session/open-folder")
+    def open_session_folder():
+        folder = session_folder()
+        if folder is None:
+            return jsonify(error="No session yet: start one first"), 404
+        try:
+            rl_platform.open_folder(folder)
+        except OSError as error:
+            return jsonify(error=f"Could not open {folder}: {error}"), 500
+        return jsonify(ok=True, path=str(folder))
+
+    @app.post("/api/data-root/pick")
+    def data_root_pick():
+        """The page's "Choose data folder": a folder dialog on this PC, checked like
+        the portal does."""
+        try:
+            chosen = rl_ui.require_data_root()
+        except DataRootNotSet:
+            return jsonify(error="No data folder chosen"), 400
+        except DataRootUnavailable as error:
+            return jsonify(error=str(error)), 400
+        return jsonify(ok=True, data_root=str(chosen))
+
+    @app.post("/api/shutdown")
+    def shutdown_route():
+        """Stop from the Rootline agent: end the run as 'aborted', restore the power
+        plan, exit."""
+        automation.stop_all()
+        session.shutdown("stopped from Rootline")
+        threading.Timer(0.3, os._exit, args=(0,)).start()
+        return jsonify(ok=True)
 
     @app.post("/api/start")
     def start():
@@ -346,10 +400,11 @@ def create_app(
         name = _safe_pdf_name(
             data.get("default_filename"), "Automation_Test_Report.pdf"
         )
+        folder = session_folder()
         path = dialogs.save_file(
             "Save Automation Report",
             name,
-            data.get("pdf_default_dir") or None,
+            data.get("pdf_default_dir") or (str(folder) if folder else None),
             [["PDF", "*.pdf"]],
         )
         if not path:
@@ -365,15 +420,17 @@ def create_app(
         name = _safe_pdf_name(
             data.get("default_filename"), "Firmware_Brownout_Report.pdf"
         )
+        folder = session_folder()
         if data.get("auto_save"):
-            folder = Path.home() / "Downloads"
-            folder.mkdir(parents=True, exist_ok=True)
-            path = str(_unique(folder / name))
+            # into the run's session folder, never over an existing file [A3-006]
+            if folder is None:
+                return jsonify(error="No session folder: start a session first"), 409
+            path = str(naming.unique(folder / name))
         else:
             path = dialogs.save_file(
                 "Save Firmware Brownout Report",
                 name,
-                data.get("pdf_default_dir") or None,
+                data.get("pdf_default_dir") or (str(folder) if folder else None),
                 [["PDF", "*.pdf"]],
             )
             if not path:
@@ -401,13 +458,58 @@ def _already_running(port: int) -> bool:
 
 
 def _log_to_file() -> None:
-    folder = APP_DIR / "logs"
-    folder.mkdir(parents=True, exist_ok=True)
-    handler = logging.handlers.RotatingFileHandler(
-        folder / "rms_logger.log", maxBytes=1_000_000, backupCount=2, encoding="utf-8"
-    )
-    handler.setFormatter(logging.Formatter("%(asctime)s %(name)s %(message)s"))
-    logging.basicConfig(level=logging.WARNING, handlers=[handler], force=True)
+    from rootline_common import applog
+
+    try:
+        applog.setup(CODE)  # %LOCALAPPDATA%\\Rootline\\Logs\\RMS.log
+    except OSError as error:
+        logging.basicConfig(level=logging.WARNING)
+        LOGGER.error("File logging disabled: %s", error)
+
+
+def move_out_of_install_folder() -> None:
+    """Once: certificates in example_certs\\RMS_Certs\\<env> are COPIED to
+    certs_dir()\\<env> (the originals stay; the log asks the user to delete them),
+    then the saved settings move
+    to config.json with their certificate paths pointing at the copies."""
+    remap = {}
+    if OLD_CERTS_DIR.is_dir():
+        for env in sorted(p for p in OLD_CERTS_DIR.iterdir() if p.is_dir()):
+            try:
+                dest = migrate.migrate_certs(CODE, env, env.name)
+            except OSError as error:
+                LOGGER.error("Certificates in %s not copied: %s", env, error)
+                continue
+            if dest is not None:
+                remap[env] = dest
+        if remap:
+            print(
+                f"RMS certificates were copied to {rl_paths.certs_dir()}. "
+                "Delete the originals in "
+                f"{OLD_CERTS_DIR}: certificates must not stay in the program folder."
+            )
+    migrate_old(APP_DIR, remap)
+
+
+def restore_power_plan() -> str:
+    """Put back a power plan saved by a run that did not close cleanly (this run_dir(),
+    the user folder, or the old file next to the program). Returns the notice for the
+    user, or ''.
+    """
+    candidates = [
+        rl_paths.run_dir() / POWER_FILE_NAME,
+        rl_paths.user_config_dir() / "run" / POWER_FILE_NAME,
+        OLD_POWER_FILE,
+    ]
+    restored = False
+    for path in dict.fromkeys(candidates):
+        if path.is_file() and SleepGuard(path).restore():
+            restored = True
+    if restored:
+        LOGGER.warning(POWER_RESTORED)
+        print(POWER_RESTORED)
+        return POWER_RESTORED
+    return ""
 
 
 def main(argv=None) -> int:
@@ -432,12 +534,24 @@ def main(argv=None) -> int:
         return 1
 
     _log_to_file()
+    move_out_of_install_folder()
+    notice = restore_power_plan()  # the last run died mid-session: power plan put back
     guard = None
     if not args.keep_power_settings:
-        guard = SleepGuard(APP_DIR / "power_restore.json")
-        guard.restore()  # puts back the power plan if the last run died mid-session
-    app = create_app(guard=guard)
-    atexit.register(app.extensions["rms"]["session"].shutdown)
+        guard = SleepGuard(rl_paths.run_dir() / POWER_FILE_NAME)
+    app = create_app(guard=guard, notice=notice)
+
+    from rootline_common import lifecycle, runinfo
+
+    def on_exit() -> None:
+        try:
+            app.extensions["rms"]["automation"].stop_all()
+            app.extensions["rms"]["session"].shutdown()
+        finally:
+            runinfo.unregister(CODE)
+
+    lifecycle.install_shutdown(on_exit)
+    runinfo.register(CODE, url=url, shutdown_url=f"{url}/api/shutdown")
     if not args.no_browser:
         threading.Timer(1.0, webbrowser.open, args=(url,)).start()
     print(f"Exicom RMS Logger: {url}")
