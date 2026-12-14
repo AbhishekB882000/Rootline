@@ -170,7 +170,7 @@ def render_summary(state: MonitorState) -> list:
 
 def draw_screen(state: MonitorState, clear: bool = True) -> None:
     if clear and sys.stdout.isatty():
-        os.system("cls" if os.name == "nt" else "clear")
+        print("[2J[H", end="")  # ANSI clear + home (VT mode is on, see main)
     lines = []
     for addr in sorted(state.chargers):
         lines.extend(render_charger_block(state, addr))
@@ -225,6 +225,8 @@ def default_folder():
 def main(argv=None) -> int:
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    if os.name == "nt":
+        os.system("")  # turns on VT escape codes in a Windows 10+ console (used to clear the screen)
     parser = argparse.ArgumentParser(description="DLB intercharger log monitor")
     parser.add_argument("file", nargs="?", help="log file (default: every .txt in the Read log folder)")
     parser.add_argument("--no-live", action="store_true", help="parse only, don't tail the file")
