@@ -234,19 +234,35 @@ class Confirmations(WindowTest):
 
 
 class MainWindowButton(unittest.TestCase):
+    """The header now has BLE_APP (built on this package's service) instead of BLE Command Function."""
+
+    def test_only_the_ble_and_firmware_buttons(self) -> None:
+        from ble_ate.ble_controller import BleController
+        from ble_ate.ui.main_window import MainWindow
+        controller = BleController()
+        try:
+            main = MainWindow(controller)
+            texts = [b.text() for b in main.findChildren(QPushButton) if b.property("variant") == "header"]
+            self.assertEqual(texts, ["⇪  Software Update", "⇪  Software No Ack", "⟳  Firmware Brownout",
+                                     "⟳  Brownout No Ack", "BLE_APP", "ⓘ  Info"])
+            main._shut_down = True
+            main.close()
+        finally:
+            controller.shutdown()
+
     def test_button_exists_and_opens_the_window(self) -> None:
         from ble_ate.ble_controller import BleController
         from ble_ate.ui.main_window import MainWindow
         controller = BleController()
         try:
             main = MainWindow(controller)
-            buttons = [b for b in main.findChildren(QPushButton) if b.text() == "BLE Command Function"]
+            buttons = [b for b in main.findChildren(QPushButton) if b.text() == "BLE_APP"]
             self.assertEqual(len(buttons), 1)
             buttons[0].click()
             APP.processEvents()
-            self.assertTrue(main._command_function.isVisible())
-            self.assertEqual(len(main._command_function.findChildren(CommandButton)), 231)
-            main._command_function.close()
+            self.assertTrue(main._ble_app.isVisible())
+            self.assertEqual(main._ble_app._nav.count(), 19)
+            main._ble_app.close()
             main._shut_down = True
             main.close()
         finally:
@@ -260,14 +276,14 @@ class MainWindowButton(unittest.TestCase):
         controller.send = sent.append                    # nothing reaches a radio
         try:
             main = MainWindow(controller)
-            service = main._command_function.service
+            service = main._ble_app.service
             terminal = main._terminal
             notes: list[str] = []
             terminal.append_error = notes.append
             service.title = "GET 0x0A"
             service._set_state("busy")
             self.assertTrue(terminal._busy)
-            self.assertIn("BLE Command Function is busy (GET 0x0A)", terminal._busy_reason)
+            self.assertIn("BLE_APP is busy (GET 0x0A)", terminal._busy_reason)
             main._send_terminal(b"\x10\xAC\x52\x00")
             main._run_frame(bytes.fromhex("10AC5200"))
             main._run_get(main._commands[0])

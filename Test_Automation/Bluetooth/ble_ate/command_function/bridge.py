@@ -52,12 +52,13 @@ class ServiceBridge(QObject):
     link_changed = Signal(bool)
 
     def __init__(self, controller: BleController, registry: Registry, settings: Settings,
-                 blocker: Callable[[], str], parent: QObject | None = None) -> None:
+                 blocker: Callable[[], str], parent: QObject | None = None,
+                 service_class: type[CommandService] = CommandService) -> None:
         super().__init__(parent)
         self._controller = controller
         self._address = ""
         self._link_state = ConnectionState.DISCONNECTED
-        self.service = CommandService(
+        self.service = service_class(              # BLE_APP passes its own subclass
             registry, controller.send, QtScheduler(self), settings,
             on_log=self.logged.emit, on_finished=self.finished.emit, on_state=self._on_state, blocker=blocker)
         self._retry = QTimer(self)

@@ -3,6 +3,9 @@
 Desktop tool for BLE validation of EV charger units: scan for nearby devices, select the
 unit under test, connect / disconnect, and verify the configured GATT characteristics.
 
+**Header:** Software Update, Software No Ack, Firmware Brownout, Brownout No Ack, BLE_APP and
+Info.
+
 **Current scope:** discovery, connection, GATT verification, a TX/RX terminal, and a
 configurable command library with response parsing, BLE software update, and the Firmware
 Brownout automation (repeated update + version verification with a PDF report).
@@ -63,7 +66,8 @@ Frames are `[header: 3 bytes][function: 1 byte][payload]`. The function byte is 
 or `01` = Set. Responses echo the header and function, and only the bytes after those four
 are parsed.
 
-- **Commands** (top right) opens the command library. Use it to add, edit and delete commands,
+- **Commands** opens the command library. This button is no longer in the header (removed
+  2026-12-11), so edit `data/commands.json` directly; the terminal's command list still uses it. Use it to add, edit and delete commands,
   then **Save**. Each command has a name, description, header, default function,
   cardinality and data type, plus the parsing options its type uses:
 
@@ -288,7 +292,10 @@ Only one update or brownout can run at a time; the others have **Start** disable
 
 ## BLE Command Function
 
-**BLE Command Function** (top right) shows every command of the UART/BLE command sheet as a
+> **Not in the header since 2026-12-11.** BLE_APP replaces it. The package stays in the code
+> because BLE_APP reuses its request engine (service, bridge, codec, registry, settings).
+
+**BLE Command Function** shows every command of the UART/BLE command sheet as a
 button, grouped into 20 categories. It follows `BLE_Command_Function_Implementation_Spec.md`.
 The buttons come from `ble_ate/command_function/registry/ble_commands.json`, which is the spec's
 Appendix B copied verbatim (231 commands); none are hard-coded.
@@ -371,6 +378,72 @@ service list and the activity log. Errors (adapter off, out of range, timeouts, 
 characteristics, failed writes) appear as an inline banner or in the terminal. A rotating
 log file is written to `logs/ble_ate.log`.
 
+## BLE_APP (Engineer app commands)
+
+**BLE_APP** (top right) puts the Engineer mobile app's BLE commands on the PC, screen by screen,
+as listed in `App_Implementation/ENGINEER_BLE_COMMANDS.md`. The commands come from a copy of
+`App_Implementation/engineer_ble_commands.csv` (`ble_ate/ble_app/data/`, 160 rows, 162 fields).
+Edit the CSV and re-copy it to change the commands; a test checks the two copies match.
+
+- **Screens (left):** Live Parameters, System Settings, Other Settings, LAN, Temperature, Wi-Fi
+  Config, Wi-Fi Scan, OCPP Server, OCPP Auth, RMS, Alarm Settings, Alarm Logs, RFID, Appointment,
+  Home Control, Identity, Session Logs, FOTA / OTA and Advanced Parameters.
+- **Each screen** is a table of its fields: GET frame, decoded value, raw reply and result.
+  - Use **Read selected** (or double-click a row), **Read all** or **Set…**.
+  - **Set…** shows the exact frames before anything is sent. You can always send a raw D4..D7 payload instead.
+  - Public mode (0x5D), Engineer reset (0x3B) and OTA ARM (0x41) ask again before sending.
+- **Decoding** follows the UART/BLE command sheet and EVAC's bench-verified items. Where the md
+  disagrees with the firmware, the firmware wins:
+  - Floats are IEEE-754 **big-endian** (D4 = MSB; 230 V = `43 66 00 00`). The md says little-endian.
+  - Energy 0x35 / 0x65 / 0x4E is uint32 × 10 Wh. Temperatures 0x47 / 0x97 are whole °C in D7.
+    Calibration gains 0x04 / 0x06 / 0x08 / 0x12 are signed int32. PWM duty 0x3E is uint32 ÷ 10 %.
+  - The OCPP port 0x5E is a uint32, not ASCII, and it is written as one.
+  - 0x73 is 0 none, 1 Wi-Fi, 2 GSM/Ethernet. 0x5D is 0 default, 1 private, 2 public.
+    0x59 / 0x6A are seconds.
+  - ASCII strings have non-printable characters removed, and multi-packet strings are joined.
+    IPv4 comes from D4..D7, and alarm bits are shown by name.
+  - Every numeric value's details also list the same 4 bytes as uint32, int32, float BE and
+    float LE, so any remaining mismatch is easy to spot.
+- **SET encodings** come from the CSV `set_command_pattern`:
+  - `{le_float8}` and float `{payload}`: a big-endian float (despite the "le" in the CSV).
+  - Temperature `{payload}`: a big-endian float, or a uint32 for 0x94.
+  - Calibration gains: an int32. PWM duty: a percentage sent ×10.
+  - `{seq}{chunk}` (OCPP, Wi-Fi, auth): 4 ASCII bytes per frame, seq 00..10 (at most 68 characters).
+  - Serial and part numbers (`4A`, `4B`, `4C`, `4D`, `E5`, `E6`) appear as **one row each**. The CSV lists
+    them as four bank rows. Read sends the 4 bank GETs (00, 10, 20, 30) and shows the joined string;
+    the details box lists each bank. SET writes the whole string, 4 characters per bank at SET sub
+    bank | 01 (01, 11, 21, 31: the same rule as `5001`/`5011`), then reads it back.
+  - `{octets}`: IPv4.
+  - Literal frames (`56`, `3D`, `C3` and others): presets.
+  - RMS strings: the UART/BLE command sheet's segmented encoding.
+- **One command = one row** (136 rows). Rows are merged only when one command's value is read over
+  several sub-indices:
+  - the serial / part numbers (4 banks, see below)
+  - alarms `39/00+10`, shown as one list of active alarm names
+  - the alarm mask `50/00+10`
+
+  Different commands are never combined (`GROUPS` in `catalog.py`). The **Value** column gets the
+  width; the GET frame and raw reply columns are compact (drag to widen). Hovering shows the full
+  value or reply, and the details box below the table shows everything.
+- **Read all screens** (window header) reads every readable row of all 19 screens in one run:
+  122 rows, 148 GETs, around half a minute. It leaves out the Wi-Fi scan and the log streams.
+  The tables fill in as replies arrive. Cancel stops the run and keeps the values read so far.
+- **Live Parameters:** Read all, or tick **Poll continuously** to repeat it every N seconds (the md's
+  `Command_List` burst). Any manual request pre-empts the poll. Closing the window stops it.
+- **Wi-Fi Scan:** E2 00 starts the scan, E2 FF is polled until the state is 2 or 3, then the window
+  reads AP 1..count (SSID from `[16:80]`). This needs firmware 35.24.9.47 or later.
+- **Alarm Settings:** the mask editor ticks the 64 bits by name and writes `50/00` and `50/10`.
+- **Alarm / Session Logs:** sends the stream GET (70, 70/10, 68) with D4..D7 as typed and lists
+  every frame received.
+- **Home Control:**
+  - Engineer reset: the window waits for the reboot and reconnect.
+  - Start / stop charge (`3C 01` / `3C 10`): the password goes into D4..D7. Digits are sent as a
+    uint32 (1234567 → `00 12 D6 87`); type `0x` first to send hex as-is.
+- **FOTA / OTA:** opens Software Update / Software No Ack for the binary, and can send the ARM frame.
+- **One request at a time:** the terminal, BLE Command Function and BLE_APP wait for each other.
+  Timeouts and gaps come from `data/ble_command_function.json`.
+- **Export values** (log pane) saves every value read as CSV. **Export CSV** saves the frame log.
+
 ## Tests
 
 ```powershell
@@ -418,6 +491,13 @@ ble_ate/
     log.py                 CSV export, configuration snapshot
     bridge.py              connects the service to BleController (Qt timers and signals)
     ui/                    window, detail panel, sequences tab, log pane, command buttons
+  ble_app/                 BLE_APP: the Engineer app's commands (App_Implementation/ENGINEER_BLE_COMMANDS.md)
+    data/engineer_ble_commands.csv  copy of App_Implementation/engineer_ble_commands.csv
+    catalog.py             CSV -> screens of fields: GET frame, decoder, SET plan (pure)
+    decode.py              Engineer decoders: floats LE/BE, ASCII, IPv4, state, alarms, Wi-Fi scan (pure)
+    encode.py              SET frames per plan: floats, seq strings, banks, IPv4, presets, raw (pure)
+    jobs.py                read / write / Wi-Fi scan / log stream jobs on the shared CommandService
+    ui/                    BLE_APP window (screens, live poll, tools) and the SET / alarm mask dialogs
   errors.py                exception → operator-friendly message
   app.py                   logging, Qt bootstrap
   ui/

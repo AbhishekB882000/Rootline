@@ -1,0 +1,161 @@
+category,field_name,opcode,sub_opcode,get_command_hex,set_command_pattern,set_notes,response_decode,decode_implementation,ui_screen,notes
+live_parameters,Reserved live slot 0,54,00,10AC540000000000,,,Stored _liveParams[0]; no UI binding,BluetoothServices.update_live_parameters,EngineerLiveParamView,Command_List + update_live_parameters
+live_parameters,Charger State,67,00,10AC670000000000,,,reply[14:16] state enum,EngineerLiveParamsState.get_charger_state,EngineerLiveParamView,Command_List + update_live_parameters
+live_parameters,R Phase Voltage,0A,00,10AC0a0000000000,,,Globals.getHexToFloat → V,Globals.getHexToFloat,EngineerLiveParamView,Command_List + update_live_parameters
+live_parameters,Output current (live),14,00,10AC140000000000,,,getHexToFloat → A,Globals.getHexToFloat,EngineerLiveParamView,Command_List + update_live_parameters
+live_parameters,Session time,59,00,10AC590000000000,,,getSessionTime,EngineerLiveParamsState.getSessionTime,EngineerLiveParamView,Command_List + update_live_parameters
+live_parameters,Session kWh,35,00,10AC350000000000,,,getSessionKWH,EngineerLiveParamsState.getSessionKWH,EngineerLiveParamView,Command_List + update_live_parameters
+live_parameters,N-E Voltage,43,00,10AC430000000000,,,getHexToFloat → V,Globals.getHexToFloat,EngineerLiveParamView,Command_List + update_live_parameters
+live_parameters,Earth leakage,16,00,10AC160000000000,,,mA unless spin_ul,Globals.getHexToFloat,EngineerLiveParamView,Command_List + update_live_parameters
+live_parameters,Active alarms bank 1,39,00,10AC390000000000,,,mask [8:16] → labels,engineer_alarm_live_parse.dart,EngineerLiveParamView,Command_List + update_live_parameters
+live_parameters,Active alarms bank 2,39,10,10AC391000000000,,,mask [8:16] → labels,engineer_alarm_live_parse.dart,EngineerLiveParamView,Command_List + update_live_parameters
+live_parameters,Temperature 1,47,00,10AC470000000000,,,getTemperature,EngineerLiveParamsState.getTemperature,EngineerLiveParamView,Command_List + update_live_parameters
+live_parameters,Main board SW version,52,00,10AC520000000000,,,getMainBoardVersion,EngineerLiveParamsState.getMainBoardVersion,EngineerLiveParamView,Command_List + update_live_parameters
+live_parameters,OCPP board version,75,00,10AC750000000000,,,getOcppBoardVersion / float,EngineerLiveParamsState,EngineerLiveParamView,Command_List + update_live_parameters
+live_parameters,PWM positive,1A,00,10AC1a0000000000,,,getHexToFloat → V,Globals.getHexToFloat,EngineerLiveParamView,Command_List + update_live_parameters
+live_parameters,PWM negative,1B,00,10AC1b0000000000,,,getHexToFloat → V,Globals.getHexToFloat,EngineerLiveParamView,Command_List + update_live_parameters
+live_parameters,OCPP connection status,73,00,10AC730000000000,,,getOcppConnectStatus,EngineerLiveParamsState.getOcppConnectStatus,EngineerLiveParamView,Command_List + update_live_parameters
+live_parameters,Charger mode,5D,00,10AC5d0000000000,,,getChargerMode,EngineerLiveParamsState.getChargerMode,EngineerLiveParamView,Command_List + update_live_parameters
+live_parameters,Apparent power,84,00,10AC840000000000,,,W or kW from phase layout,Globals.getHexToFloat,EngineerLiveParamView,Command_List + update_live_parameters
+live_parameters,Cumulative time,6A,00,10AC6a0000000000,,,setTime,EngineerLiveParamsState.setTime,EngineerLiveParamView,Command_List + update_live_parameters
+live_parameters,Cumulative kWh,65,00,10AC650000000000,,,setTotalKWH,EngineerLiveParamsState.setTotalKWH,EngineerLiveParamView,Command_List + update_live_parameters
+live_parameters,Charger timestamp date,40,00,10AC400000000000,,,setTimeStampChargerDate,EngineerLiveParamsState,EngineerLiveParamView,Command_List + update_live_parameters
+live_parameters,Charger timestamp time,3F,00,10AC3F0000000000,,,setTimeStampCharger,EngineerLiveParamsState,EngineerLiveParamView,Command_List + update_live_parameters
+live_parameters,Phase layout,56,00,10AC560000000000,10AC560100000000|10AC560100000001,Live screen is read-only except cross-screen SETs,SetLayoutThreePhase,EngineerLiveParamsState.SetLayoutThreePhase,EngineerLiveParamView,Command_List + update_live_parameters
+live_parameters,Y phase voltage,0B,00,10AC0b0000000000,,,getHexToFloat,Globals.getHexToFloat,EngineerLiveParamView,Command_List + update_live_parameters
+live_parameters,B phase voltage,0C,00,10AC0c0000000000,,,getHexToFloat,Globals.getHexToFloat,EngineerLiveParamView,Command_List + update_live_parameters
+live_parameters,Temperature 2,97,00,10AC970000000000,,,getTemperature,EngineerLiveParamsState.getTemperature,EngineerLiveParamView,Command_List + update_live_parameters
+live_parameters,EM1 version,AE,00,10ACAE0000000000,,,getMainBoardVersion,EngineerLiveParamsState,EngineerLiveParamView,Command_List + update_live_parameters
+live_parameters,EM2 version,AE,10,10ACAE1000000000,,,getMainBoardVersion,EngineerLiveParamsState,EngineerLiveParamView,Command_List + update_live_parameters
+live_parameters,L2 current,A7,00,10ACA70000000000,,,getHexToFloat → A,Globals.getHexToFloat,EngineerLiveParamView,Command_List + update_live_parameters
+live_parameters,L3 current,A9,00,10ACA90000000000,,,getHexToFloat → A,Globals.getHexToFloat,EngineerLiveParamView,Command_List + update_live_parameters
+live_parameters,Track temperature,96,00,10AC960000000000,,,BE float [8:16],Globals.convertHexToFloat,EngineerLiveParamView,Command_List + update_live_parameters
+live_parameters,Dynamic rated current,86,00,10AC860000000000,10AC8601{le_float8},Live screen is read-only except cross-screen SETs,getHexToFloat → A,Globals.getHexToFloat,EngineerLiveParamView,Command_List + update_live_parameters
+system_settings,Card Serial bank 00,4A,00,10AC4a0000000000,10AC4A01{chunk},Chunked ASCII-hex write,convertHexToString(substring(8)); concat banks,EngineerSystemSettingView,EngineerSystemSettingView,4B bank 30 truncates serial to 3 bytes
+system_settings,Card Serial bank 10,4A,10,10AC4a1000000000,10AC4A01{chunk},Chunked ASCII-hex write,convertHexToString(substring(8)); concat banks,EngineerSystemSettingView,EngineerSystemSettingView,4B bank 30 truncates serial to 3 bytes
+system_settings,Card Serial bank 20,4A,20,10AC4a2000000000,10AC4A01{chunk},Chunked ASCII-hex write,convertHexToString(substring(8)); concat banks,EngineerSystemSettingView,EngineerSystemSettingView,4B bank 30 truncates serial to 3 bytes
+system_settings,Card Serial bank 30,4A,30,10AC4a3000000000,10AC4A01{chunk},Chunked ASCII-hex write,convertHexToString(substring(8)); concat banks,EngineerSystemSettingView,EngineerSystemSettingView,4B bank 30 truncates serial to 3 bytes
+system_settings,Card Part bank 00,4C,00,10AC4c0000000000,10AC4C01{chunk},Chunked ASCII-hex write,convertHexToString(substring(8)); concat banks,EngineerSystemSettingView,EngineerSystemSettingView,4B bank 30 truncates serial to 3 bytes
+system_settings,Card Part bank 10,4C,10,10AC4c1000000000,10AC4C01{chunk},Chunked ASCII-hex write,convertHexToString(substring(8)); concat banks,EngineerSystemSettingView,EngineerSystemSettingView,4B bank 30 truncates serial to 3 bytes
+system_settings,Card Part bank 20,4C,20,10AC4c2000000000,10AC4C01{chunk},Chunked ASCII-hex write,convertHexToString(substring(8)); concat banks,EngineerSystemSettingView,EngineerSystemSettingView,4B bank 30 truncates serial to 3 bytes
+system_settings,Card Part bank 30,4C,30,10AC4c3000000000,10AC4C01{chunk},Chunked ASCII-hex write,convertHexToString(substring(8)); concat banks,EngineerSystemSettingView,EngineerSystemSettingView,4B bank 30 truncates serial to 3 bytes
+system_settings,System Serial bank 00,4B,00,10AC4b0000000000,10AC4B01{chunk},Chunked ASCII-hex write,convertHexToString(substring(8)); concat banks,EngineerSystemSettingView,EngineerSystemSettingView,4B bank 30 truncates serial to 3 bytes
+system_settings,System Serial bank 10,4B,10,10AC4b1000000000,10AC4B01{chunk},Chunked ASCII-hex write,convertHexToString(substring(8)); concat banks,EngineerSystemSettingView,EngineerSystemSettingView,4B bank 30 truncates serial to 3 bytes
+system_settings,System Serial bank 20,4B,20,10AC4b2000000000,10AC4B01{chunk},Chunked ASCII-hex write,convertHexToString(substring(8)); concat banks,EngineerSystemSettingView,EngineerSystemSettingView,4B bank 30 truncates serial to 3 bytes
+system_settings,System Serial bank 30,4B,30,10AC4b3000000000,10AC4B01{chunk},Chunked ASCII-hex write,convertHexToString(substring(8)); concat banks,EngineerSystemSettingView,EngineerSystemSettingView,4B bank 30 truncates serial to 3 bytes
+system_settings,System Part bank 00,4D,00,10AC4d0000000000,10AC4D01{chunk},Chunked ASCII-hex write,convertHexToString(substring(8)); concat banks,EngineerSystemSettingView,EngineerSystemSettingView,4B bank 30 truncates serial to 3 bytes
+system_settings,System Part bank 10,4D,10,10AC4d1000000000,10AC4D01{chunk},Chunked ASCII-hex write,convertHexToString(substring(8)); concat banks,EngineerSystemSettingView,EngineerSystemSettingView,4B bank 30 truncates serial to 3 bytes
+system_settings,System Part bank 20,4D,20,10AC4d2000000000,10AC4D01{chunk},Chunked ASCII-hex write,convertHexToString(substring(8)); concat banks,EngineerSystemSettingView,EngineerSystemSettingView,4B bank 30 truncates serial to 3 bytes
+system_settings,System Part bank 30,4D,30,10AC4d3000000000,10AC4D01{chunk},Chunked ASCII-hex write,convertHexToString(substring(8)); concat banks,EngineerSystemSettingView,EngineerSystemSettingView,4B bank 30 truncates serial to 3 bytes
+system_settings,Power Card Serial bank 00,E5,00,10ACe50000000000,10ACE501{chunk},Chunked ASCII-hex write,convertHexToString(substring(8)); concat banks,EngineerSystemSettingView,EngineerSystemSettingView,4B bank 30 truncates serial to 3 bytes
+system_settings,Power Card Serial bank 10,E5,10,10ACe51000000000,10ACE501{chunk},Chunked ASCII-hex write,convertHexToString(substring(8)); concat banks,EngineerSystemSettingView,EngineerSystemSettingView,4B bank 30 truncates serial to 3 bytes
+system_settings,Power Card Serial bank 20,E5,20,10ACe52000000000,10ACE501{chunk},Chunked ASCII-hex write,convertHexToString(substring(8)); concat banks,EngineerSystemSettingView,EngineerSystemSettingView,4B bank 30 truncates serial to 3 bytes
+system_settings,Power Card Serial bank 30,E5,30,10ACe53000000000,10ACE501{chunk},Chunked ASCII-hex write,convertHexToString(substring(8)); concat banks,EngineerSystemSettingView,EngineerSystemSettingView,4B bank 30 truncates serial to 3 bytes
+system_settings,Power Card Part bank 00,E6,00,10ACe60000000000,10ACE601{chunk},Chunked ASCII-hex write,convertHexToString(substring(8)); concat banks,EngineerSystemSettingView,EngineerSystemSettingView,4B bank 30 truncates serial to 3 bytes
+system_settings,Power Card Part bank 10,E6,10,10ACe61000000000,10ACE601{chunk},Chunked ASCII-hex write,convertHexToString(substring(8)); concat banks,EngineerSystemSettingView,EngineerSystemSettingView,4B bank 30 truncates serial to 3 bytes
+system_settings,Power Card Part bank 20,E6,20,10ACe62000000000,10ACE601{chunk},Chunked ASCII-hex write,convertHexToString(substring(8)); concat banks,EngineerSystemSettingView,EngineerSystemSettingView,4B bank 30 truncates serial to 3 bytes
+system_settings,Power Card Part bank 30,E6,30,10ACe63000000000,10ACE601{chunk},Chunked ASCII-hex write,convertHexToString(substring(8)); concat banks,EngineerSystemSettingView,EngineerSystemSettingView,4B bank 30 truncates serial to 3 bytes
+system_settings,N-E Threshold,46,00,10AC460000000000,,,getHexToFloat,EngineerSystemSettingView,EngineerSystemSettingView,
+system_settings,Phase select read,56,00,10AC560000000000,10AC560100000000|10AC560100000001,,SetLayoutThreePhase,EngineerSystemSettingView,EngineerSystemSettingView,
+system_settings,Charger type,5D,00,10AC5d0000000000,10AC5d0100000002,,Public mode irreversible,EngineerSystemSettingView,EngineerSystemSettingView,
+system_settings,Rated current,4F,00,10AC4f0000000000,10AC4f01{le_float8},,LE float,EngineerSystemSettingView,EngineerSystemSettingView,
+system_settings,Random delay,C2,00,10ACC20000000000,,,payload integer,EngineerSystemSettingView,EngineerSystemSettingView,
+other_settings,R Phase Gain,04,00,10AC040000000000,10AC0401{payload},See OtherSettingView for 34/5d/71/81 bit SET,Get_Hex_To_Float (LE) or bit getters on 0x34,OtherSettingView,OtherSettingView,
+other_settings,R Phase Offset,05,00,10AC050000000000,10AC0501{payload},See OtherSettingView for 34/5d/71/81 bit SET,Get_Hex_To_Float (LE) or bit getters on 0x34,OtherSettingView,OtherSettingView,
+other_settings,Y Phase Gain,06,00,10AC060000000000,10AC0601{payload},See OtherSettingView for 34/5d/71/81 bit SET,Get_Hex_To_Float (LE) or bit getters on 0x34,OtherSettingView,OtherSettingView,
+other_settings,Y Phase Offset,07,00,10AC070000000000,10AC0701{payload},See OtherSettingView for 34/5d/71/81 bit SET,Get_Hex_To_Float (LE) or bit getters on 0x34,OtherSettingView,OtherSettingView,
+other_settings,B Phase Gain,08,00,10AC080000000000,10AC0801{payload},See OtherSettingView for 34/5d/71/81 bit SET,Get_Hex_To_Float (LE) or bit getters on 0x34,OtherSettingView,OtherSettingView,
+other_settings,B Phase Offset,09,00,10AC090000000000,10AC0901{payload},See OtherSettingView for 34/5d/71/81 bit SET,Get_Hex_To_Float (LE) or bit getters on 0x34,OtherSettingView,OtherSettingView,
+other_settings,NE Volt Gain,44,00,10AC440000000000,10AC4401{payload},See OtherSettingView for 34/5d/71/81 bit SET,Get_Hex_To_Float (LE) or bit getters on 0x34,OtherSettingView,OtherSettingView,
+other_settings,NE Volt Offset,45,00,10AC450000000000,10AC4501{payload},See OtherSettingView for 34/5d/71/81 bit SET,Get_Hex_To_Float (LE) or bit getters on 0x34,OtherSettingView,OtherSettingView,
+other_settings,OV Threshold,10,00,10AC100000000000,10AC1001{payload},See OtherSettingView for 34/5d/71/81 bit SET,Get_Hex_To_Float (LE) or bit getters on 0x34,OtherSettingView,OtherSettingView,
+other_settings,UV Threshold,11,00,10AC110000000000,10AC1101{payload},See OtherSettingView for 34/5d/71/81 bit SET,Get_Hex_To_Float (LE) or bit getters on 0x34,OtherSettingView,OtherSettingView,
+other_settings,Rated current,4F,00,10AC4f0000000000,10AC4F01{payload},See OtherSettingView for 34/5d/71/81 bit SET,Get_Hex_To_Float (LE) or bit getters on 0x34,OtherSettingView,OtherSettingView,
+other_settings,Dynamic rated current,86,00,10AC860000000000,10AC8601{payload},See OtherSettingView for 34/5d/71/81 bit SET,Get_Hex_To_Float (LE) or bit getters on 0x34,OtherSettingView,OtherSettingView,
+other_settings,Current percentage,17,00,10AC170000000000,10AC1701{payload},See OtherSettingView for 34/5d/71/81 bit SET,Get_Hex_To_Float (LE) or bit getters on 0x34,OtherSettingView,OtherSettingView,
+other_settings,PWM duty,3E,00,10AC3e0000000000,10AC3E01{payload},See OtherSettingView for 34/5d/71/81 bit SET,Get_Hex_To_Float (LE) or bit getters on 0x34,OtherSettingView,OtherSettingView,
+other_settings,Phase / Recovery / RFID modes,34,00,10AC340000000000,10AC3401{payload},See OtherSettingView for 34/5d/71/81 bit SET,Get_Hex_To_Float (LE) or bit getters on 0x34,OtherSettingView,OtherSettingView,
+other_settings,Charger mode switches,5D,00,10AC5d0000000000,10AC5D01{payload},See OtherSettingView for 34/5d/71/81 bit SET,Get_Hex_To_Float (LE) or bit getters on 0x34,OtherSettingView,OtherSettingView,
+other_settings,Lock feature,71,00,10AC710000000000,10AC7101{payload},See OtherSettingView for 34/5d/71/81 bit SET,Get_Hex_To_Float (LE) or bit getters on 0x34,OtherSettingView,OtherSettingView,
+other_settings,Emergency beep,81,00,10AC810000000000,10AC8101{payload},See OtherSettingView for 34/5d/71/81 bit SET,Get_Hex_To_Float (LE) or bit getters on 0x34,OtherSettingView,OtherSettingView,
+other_settings,Mains very high,12,00,10AC120000000000,10AC1201{payload},See OtherSettingView for 34/5d/71/81 bit SET,Get_Hex_To_Float (LE) or bit getters on 0x34,OtherSettingView,OtherSettingView,
+other_settings,O/P current high,13,00,10AC130000000000,10AC1301{payload},See OtherSettingView for 34/5d/71/81 bit SET,Get_Hex_To_Float (LE) or bit getters on 0x34,OtherSettingView,OtherSettingView,
+other_settings,Mains high max,8B,00,10AC8b0000000000,10AC8B01{payload},See OtherSettingView for 34/5d/71/81 bit SET,Get_Hex_To_Float (LE) or bit getters on 0x34,OtherSettingView,OtherSettingView,
+other_settings,O/P current max,8C,00,10AC8c0000000000,10AC8C01{payload},See OtherSettingView for 34/5d/71/81 bit SET,Get_Hex_To_Float (LE) or bit getters on 0x34,OtherSettingView,OtherSettingView,
+other_settings,Temperature threshold,92,00,10AC920000000000,10AC9201{payload},See OtherSettingView for 34/5d/71/81 bit SET,Get_Hex_To_Float (LE) or bit getters on 0x34,OtherSettingView,OtherSettingView,
+other_settings,Temperature 2 threshold,93,00,10AC930000000000,10AC9301{payload},See OtherSettingView for 34/5d/71/81 bit SET,Get_Hex_To_Float (LE) or bit getters on 0x34,OtherSettingView,OtherSettingView,
+other_settings,Param 0x91,91,00,10AC910000000000,10AC9101{payload},See OtherSettingView for 34/5d/71/81 bit SET,Get_Hex_To_Float (LE) or bit getters on 0x34,OtherSettingView,OtherSettingView,
+other_settings,Param 0x98,98,00,10AC980000000000,10AC9801{payload},See OtherSettingView for 34/5d/71/81 bit SET,Get_Hex_To_Float (LE) or bit getters on 0x34,OtherSettingView,OtherSettingView,
+other_settings,PWM enable gate,3D,01,,10AC3d0100000001|10AC3d0100000000,Before 3E,SET only,OtherSettingView,OtherSettingView,
+other_settings,KWh charge preset,53,01,,10AC530100000005,SET only,SET only,OtherSettingView,OtherSettingView,
+other_settings,Time bytes (appointment),40,01,,10AC400100{hhmmss},Paired 3F,byte fields,OtherSettingView,OtherSettingView,
+other_settings,Date bytes (appointment),3F,01,,10AC3F0100{yyMMdd},Paired 40,byte fields,OtherSettingView,OtherSettingView,
+lan_config,IP mode DHCP/Static,C3,00,10ACC30000000000,10ACC301000000{00|01},D3: 00=GET 01=SET,GET reply[14:16],EngineerLanConfigView._parseDottedIp,EngineerLanConfigView,
+lan_config,IP address,C4,00,10ACC40000000000,10ACC401{o1o2o3o4},D3: 00=GET 01=SET,D4-D7 → dotted IPv4,EngineerLanConfigView._parseDottedIp,EngineerLanConfigView,
+lan_config,Subnet mask,C5,00,10ACC50000000000,10ACC501{octets},D3: 00=GET 01=SET,D4-D7,EngineerLanConfigView._parseDottedIp,EngineerLanConfigView,
+lan_config,Gateway,C6,00,10ACC60000000000,10ACC601{octets},D3: 00=GET 01=SET,D4-D7,EngineerLanConfigView._parseDottedIp,EngineerLanConfigView,
+lan_config,DNS,C7,00,10ACC70000000000,10ACC701{octets},D3: 00=GET 01=SET,D4-D7,EngineerLanConfigView._parseDottedIp,EngineerLanConfigView,
+lan_config,Alternate DNS,C8,00,10ACC80000000000,10ACC801{octets},D3: 00=GET 01=SET,optional SET,EngineerLanConfigView._parseDottedIp,EngineerLanConfigView,
+temperature_config,Update interval (ms),94,00,10AC940000000000,10AC9401{payload},,uint32 [8:16],EngineerTemperatureConfigView._applyReply,EngineerTemperatureConfigView,
+temperature_config,Recovery time (ms),94,02,10AC940200000000,10AC9403{payload},,uint32,EngineerTemperatureConfigView._applyReply,EngineerTemperatureConfigView,
+temperature_config,Model A (°C),95,00,10AC950000000000,10AC9501{payload},,float BE,EngineerTemperatureConfigView._applyReply,EngineerTemperatureConfigView,
+temperature_config,Model K (°C/A²),95,02,10AC950200000000,10AC9503{payload},,float BE,EngineerTemperatureConfigView._applyReply,EngineerTemperatureConfigView,
+temperature_config,Model C (°C/°C),95,04,10AC950400000000,10AC9505{payload},,float BE,EngineerTemperatureConfigView._applyReply,EngineerTemperatureConfigView,
+temperature_config,Track temperature (°C),96,00,10AC960000000000,,,float BE read-only,EngineerTemperatureConfigView._applyReply,EngineerTemperatureConfigView,
+temperature_config,Derate upper limit (°C),E3,00,10ACE30000000000,10ACE301{payload},,float BE,EngineerTemperatureConfigView._applyReply,EngineerTemperatureConfigView,
+temperature_config,Derate lower limit (°C),E4,00,10ACE40000000000,10ACE401{payload},,float BE,EngineerTemperatureConfigView._applyReply,EngineerTemperatureConfigView,
+wifi_config,Wi-Fi SSID,63,00,10AC630000000000,10AC63{seq}{chunk},seq 00..10,ASCII printable,EngineerWiFiConfigView._decodeWifiFrame,EngineerWiFiConfigView,
+wifi_config,Wi-Fi password,61,00,10AC610000000000,10AC61{seq}{chunk},seq 00..10,ASCII printable,EngineerWiFiConfigView,EngineerWiFiConfigView,
+wifi_scan,Scan start,E2,00,10ACE20000000000,,FW 35.24.9.47+,poll FF for state,BluetoothServices.scanWifiNetworksFromCharger,EngineerWifiScanView,
+wifi_scan,Scan poll,E2,FF,10ACE2FF00000000,,,state/count in [8:12],BluetoothServices,EngineerWifiScanView,
+wifi_scan,AP record 1..10,E2,01-0A,10ACE2{NN}00000000,,,SSID UTF-8 rx[16:80],BluetoothServices._decodeWifiScanSsid,EngineerWifiScanView,
+ocpp_server,OCPP server URL,64,00,10AC640000000000,10AC64{seq}{chunk},chunked,ASCII; port=decimal,ocpp_server_config_ble.dart,EngineerOcppConfigView,
+ocpp_server,OCPP port,5E,00,10AC5E0000000000,10AC5e{seq}{chunk},chunked,ASCII; port=decimal,ocpp_server_config_ble.dart,EngineerOcppConfigView,
+ocpp_server,OCPP path,60,00,10AC600000000000,10AC60{seq}{chunk},chunked,ASCII; port=decimal,ocpp_server_config_ble.dart,EngineerOcppConfigView,
+ocpp_server,Charger ID,62,00,10AC620000000000,10AC62{seq}{chunk},chunked,ASCII; port=decimal,ocpp_server_config_ble.dart,EngineerOcppConfigView,
+ocpp_auth,Basic auth user:pass,D6,00,10ACD60000000000,10ACD6{seq}{chunk},chunked,ASCII → split :,EngineerOcppAuthView,EngineerOcppAuthView,
+rms_config,FOTA/RMS package path,D9,00,10ACD90000000000,10ACD901…,segmented SET for strings,convertHexToString / decimal,EngineerRmsConfigView,EngineerRmsConfigView,
+rms_config,MQTT client key,DA,00,10ACDA0000000000,10ACDA01…,segmented SET for strings,convertHexToString / decimal,EngineerRmsConfigView,EngineerRmsConfigView,
+rms_config,Client certificate path,DB,00,10ACDB0000000000,10ACDB01…,segmented SET for strings,convertHexToString / decimal,EngineerRmsConfigView,EngineerRmsConfigView,
+rms_config,Root CA URL,DC,00,10ACDC0000000000,10ACDC01…,segmented SET for strings,convertHexToString / decimal,EngineerRmsConfigView,EngineerRmsConfigView,
+rms_config,RMS broker URL,DD,00,10ACDD0000000000,10ACDD01…,segmented SET for strings,convertHexToString / decimal,EngineerRmsConfigView,EngineerRmsConfigView,
+rms_config,RMS port,DE,00,10ACDE0000000000,10ACDE01…,segmented SET for strings,convertHexToString / decimal,EngineerRmsConfigView,EngineerRmsConfigView,
+rms_config,RMS online/offline,DF,00,10ACDF0000000000,10ACDF01…,segmented SET for strings,convertHexToString / decimal,EngineerRmsConfigView,EngineerRmsConfigView,
+rms_config,RMS enable,E0,00,10ACE00000000000,10ACE001…,segmented SET for strings,convertHexToString / decimal,EngineerRmsConfigView,EngineerRmsConfigView,
+rms_config,MQTT client ID,E1,00,10ACE10000000000,10ACE101…,segmented SET for strings,convertHexToString / decimal,EngineerRmsConfigView,EngineerRmsConfigView,
+alarm_settings,Alarm mask register 0,50,00,10AC500000000000,10AC5001{mask},,engineer_alarm_bitmask.dart,EngineerAlarmsSettingViewNew,Globals.GET_ALARM_SETTINGS,
+alarm_settings,Alarm mask register 1,50,10,10AC501000000000,10AC5011{mask8},,engineer_alarm_bitmask.dart,EngineerAlarmsSettingViewNew,Globals.GET_ALARM_SETTINGS_BANK1,
+alarm_settings,RFID auth enable,34,00,10AC340000000000,10AC3401{sub}{00|01},,bit in reply,EngineerAlarmsSettingView,Globals.GET_RFID_AUTH,
+alarm_logs,Legacy alarm log stream,70,00,10AC700000…,,variable length,EngineerAlarmsLogsView,EngineerAlarmsLogsView,,
+alarm_logs,Spin Air alarm log stream,70,10,10AC701000…,,dual bank per record,EngineerAlarmsLogsSpinAirView,EngineerAlarmsLogsSpinAirView,,
+alarm_logs,Alarm log count,6F,00,10AC6F0000000000,,,Globals.GET_ALARM_LOG_COUNT,Globals.dart,,
+rfid_settings,RFID slot 1,1E,00,10AC1e0000000000,10AC1e01{id},,RFID hex/string,EngineerRfidSettingView,EngineerRfidSettingView,
+rfid_settings,RFID slot 2,1F,00,10AC1f0000000000,10AC1f01{id},,RFID hex/string,EngineerRfidSettingView,EngineerRfidSettingView,
+rfid_settings,RFID slot 3,20,00,10AC200000000000,10AC2001{id},,RFID hex/string,EngineerRfidSettingView,EngineerRfidSettingView,
+rfid_settings,RFID slot 4,21,00,10AC210000000000,10AC2101{id},,RFID hex/string,EngineerRfidSettingView,EngineerRfidSettingView,
+rfid_settings,RFID slot 5,22,00,10AC220000000000,10AC2201{id},,RFID hex/string,EngineerRfidSettingView,EngineerRfidSettingView,
+rfid_settings,RFID slot 6,23,00,10AC230000000000,10AC2301{id},,RFID hex/string,EngineerRfidSettingView,EngineerRfidSettingView,
+rfid_settings,RFID slot 7,24,00,10AC240000000000,10AC2401{id},,RFID hex/string,EngineerRfidSettingView,EngineerRfidSettingView,
+rfid_settings,RFID slot 8,25,00,10AC250000000000,10AC2501{id},,RFID hex/string,EngineerRfidSettingView,EngineerRfidSettingView,
+rfid_settings,RFID slot 9,26,00,10AC260000000000,10AC2601{id},,RFID hex/string,EngineerRfidSettingView,EngineerRfidSettingView,
+rfid_settings,RFID slot 10,27,00,10AC270000000000,10AC2701{id},,RFID hex/string,EngineerRfidSettingView,EngineerRfidSettingView,
+appointment,Time-based charging,4E,00,10AC4e0000000000,10AC3C0101… / custom,,EnginnerAppoinmentSetting parsers,EnginnerAppoinmentSetting,,
+appointment,KWh-based charging,58,00,10AC580000000000,10AC3C0101… / custom,,EnginnerAppoinmentSetting parsers,EnginnerAppoinmentSetting,,
+appointment,Appointment enable,6C,00,10AC6c0000000000,10AC3C0101… / custom,,EnginnerAppoinmentSetting parsers,EnginnerAppoinmentSetting,,
+appointment,Appointment date/time,6D,00,10AC6d0000000000,10AC3C0101… / custom,,EnginnerAppoinmentSetting parsers,EnginnerAppoinmentSetting,,
+appointment,Appointment duration,6E,00,10AC6e0000000000,10AC3C0101… / custom,,EnginnerAppoinmentSetting parsers,EnginnerAppoinmentSetting,,
+appointment,Charge trigger read,32,00,10AC320000000000,10AC3C0101{pass}|10AC3C0110{pass},,EngineerHomeView,EngineerHomeView,,
+home_control,Engineer reset,3B,01,,10AC3b0101000000,,single SET,EngineerHomeView,,
+home_control,Start/stop charge,3C,01,,10AC3C0101{pass}|10AC3C0110{pass},,password suffix after 32,EngineerHomeView,,
+session_logs,Session log stream,68,00,10AC680000…,,paged,EngineerSessionLogsView,EngineerSessionLogsView,,
+fota_ota,OTA/Certificate ARM,41,01,,10AC410100000000,ACK echo path,BluetoothServices,EngineerFotaUpdateView / CERTIFICATE_BLE_TRANSFER.md,,
+fota_ota,Firmware binary chunks,—,—,,fillData / 0x24 no-ACK,non-10AC wire,BluetoothServices.softwareUpdate,ENGINEER_BLE_IMPLEMENTATION.md,docs/BLE_FOTA_App_Changes.md,
+identity,Charger serial bank 00,4B,00,10AC4b0000000000,10AC4B01{chunk},,convertHexToStringOcpp,EngineerHomeView / BluetoothServices,Post-connect burst,
+identity,Charger serial bank 10,4B,10,10AC4b1000000000,10AC4B01{chunk},,convertHexToStringOcpp,EngineerHomeView / BluetoothServices,Post-connect burst,
+identity,Charger serial bank 20,4B,20,10AC4b2000000000,10AC4B01{chunk},,convertHexToStringOcpp,EngineerHomeView / BluetoothServices,Post-connect burst,
+identity,Charger serial bank 30,4B,30,10AC4b3000000000,10AC4B01{chunk},,convertHexToStringOcpp,EngineerHomeView / BluetoothServices,Post-connect burst,
+identity,Charger part bank 00,4D,00,10AC4d0000000000,10AC4D01{chunk},,convertHexToStringOcpp,EngineerHomeView / BluetoothServices,Post-connect burst,
+identity,Charger part bank 10,4D,10,10AC4d1000000000,10AC4D01{chunk},,convertHexToStringOcpp,EngineerHomeView / BluetoothServices,Post-connect burst,
+identity,Charger part bank 20,4D,20,10AC4d2000000000,10AC4D01{chunk},,convertHexToStringOcpp,EngineerHomeView / BluetoothServices,Post-connect burst,
+identity,Charger part bank 30,4D,30,10AC4d3000000000,10AC4D01{chunk},,convertHexToStringOcpp,EngineerHomeView / BluetoothServices,Post-connect burst,
+advanced_parameters,Load balancing line voltages,0A-0C,00,10AC0A0000000000;10AC0B…;10AC0C…,,,Globals.getHexToFloat,engineer_advanced_param_ble_bridge.dart,EngineerAdvancedParameterView (LB),

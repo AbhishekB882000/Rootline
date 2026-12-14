@@ -38,12 +38,12 @@ from ..brownout.runner_no_ack import NoAckBrownoutRunner
 from ..commands.model import CommandDefinition
 from ..commands.runner import CommandResult, CommandRunner
 from ..commands.store import CommandStore
-from ..command_function.ui.window import BleCommandWindow
+from ..ble_app.ui.window import BleAppWindow
 from ..firmware import FirmwareImage, format_size
 from ..ota.protocol import pad_image
 from ..models import CharacteristicCheck, ConnectionState, DeviceInfo, ServiceInfo
 from .brownout_dialog import BrownoutDialog
-from .commands_dialog import CommandsDialog, SetValueDialog
+from .commands_dialog import SetValueDialog
 from .device_model import DeviceFilterProxy, DeviceTableModel
 from .info_dialog import STATE_TONES, InfoDialog
 from .no_ack_dialogs import NoAckBrownoutDialog, NoAckUpdateDialog
@@ -99,7 +99,9 @@ class MainWindow(QMainWindow):
         self._brownout_no_ack_runner = NoAckBrownoutRunner(controller, self._runner, lambda: self._commands, self)
         self._brownout_no_ack_runner.state_changed.connect(self._on_brownout_no_ack_state)
         self._brownout_no_ack = NoAckBrownoutDialog(self._brownout_no_ack_runner, self)
-        self._command_function = BleCommandWindow(controller, self._command_function_blocker, self)
+        self._ble_app = BleAppWindow(controller, self._ble_app_blocker, self,
+                                     open_update=self._update.open_window,
+                                     open_update_no_ack=self._update_no_ack.open_window)
 
         central = QWidget()
         root = QVBoxLayout(central)
@@ -157,8 +159,6 @@ class MainWindow(QMainWindow):
         title = QLabel(config.APP_NAME)
         title.setObjectName("HeaderTitle")
         self._pill = ToneLabel("Pill")
-        commands = make_button("☰  Commands", "header", "Add, edit and delete command definitions")
-        commands.clicked.connect(self._open_commands)
         update = make_button("⇪  Software Update", "header", "Select a firmware file to send to the charger")
         update.clicked.connect(self._update.open_window)
         update_no_ack = make_button("⇪  Software No Ack", "header",
@@ -172,10 +172,11 @@ class MainWindow(QMainWindow):
                                       "Firmware Brownout for firmware that doesn't acknowledge data packets "
                                       "(built on or after 2026-11-05)")
         brownout_no_ack.clicked.connect(self._brownout_no_ack.open_window)
-        command_function = make_button("BLE Command Function", "header",
-                                       "Every command of the UART/BLE command sheet as a button, by category. "
-                                       "Opens offline (browse only) while no charger is connected.")
-        command_function.clicked.connect(self._command_function.open_window)
+        ble_app = make_button("BLE_APP", "header",
+                              "The Engineer app's BLE commands (App_Implementation/ENGINEER_BLE_COMMANDS.md): "
+                              "live parameters, settings, LAN, Wi-Fi, OCPP, RMS, alarms, RFID, logs, reset, FOTA. "
+                              "Opens offline (browse only) while no charger is connected.")
+        ble_app.clicked.connect(self._ble_app.open_window)
         info = make_button("ⓘ  Info", "header", "Connection details, GATT services and activity log")
         info.clicked.connect(lambda: self._info.show_tab(0))
 
@@ -183,12 +184,11 @@ class MainWindow(QMainWindow):
         layout.addWidget(title)
         layout.addStretch(1)
         layout.addWidget(self._pill)
-        layout.addWidget(commands)
         layout.addWidget(update)
         layout.addWidget(update_no_ack)
         layout.addWidget(brownout)
         layout.addWidget(brownout_no_ack)
-        layout.addWidget(command_function)
+        layout.addWidget(ble_app)
         layout.addWidget(info)
         return header
 
@@ -289,9 +289,9 @@ class MainWindow(QMainWindow):
         c.rx_received.connect(self._runner.on_rx)
         c.io_error.connect(self._runner.on_send_failed)
         self._runner.busy_changed.connect(lambda _busy: self._sync_terminal_busy())
-        bridge = getattr(self._command_function, "bridge", None)   # absent if the registry failed to load
-        if bridge is not None:
-            bridge.state_changed.connect(lambda _state: self._sync_terminal_busy())
+        app_bridge = getattr(self._ble_app, "bridge", None)         # absent if the catalogue failed to load
+        if app_bridge is not None:
+            app_bridge.state_changed.connect(lambda _state: self._sync_terminal_busy())
         self._runner.finished.connect(self._on_command_finished)
         c.update_started.connect(self._on_update_started)
         c.update_stage.connect(self._on_update_stage)
@@ -301,36 +301,28 @@ class MainWindow(QMainWindow):
 
     # ---- commands -----------------------------------------------------------
 
-    @Slot()
-    def _open_commands(self) -> None:
-        dialog = CommandsDialog(self._commands, self._store, self)
-        dialog.saved.connect(self._on_commands_saved)
-        dialog.exec()
+    def _ble_app_busy(self) -> str:
+        """Why the terminal must wait for the BLE_APP window ('' = it needn't)."""
+        return self._window_busy(self._ble_app, "BLE_APP")
 
-    @Slot(object)
-    def _on_commands_saved(self, commands: list[CommandDefinition]) -> None:
-        self._commands = commands
-        self._terminal.set_commands(commands)
-        self._log("INFO", f"Saved {len(commands)} command(s) to {self._store.path}.")
-
-    def _command_function_busy(self) -> str:
-        """Why the terminal must wait for the BLE Command Function window ('' = it needn't)."""
-        service = getattr(self._command_function, "service", None)
+    @staticmethod
+    def _window_busy(window: object, name: str) -> str:
+        service = getattr(window, "service", None)
         if service is None or service.state == "idle":
             return ""
         if service.state == "waiting_reconnect":
-            return "BLE Command Function is waiting for the charger to reconnect after a reboot."
-        return f"BLE Command Function is busy ({service.title}); wait for it to finish."
+            return f"{name} is waiting for the charger to reconnect after a reboot."
+        return f"{name} is busy ({service.title}); wait for it to finish."
 
     def _sync_terminal_busy(self) -> None:
         """The terminal holds off while its own command or the BLE Command Function awaits a reply."""
-        reason = self._command_function_busy()
+        reason = self._ble_app_busy()
         if self._runner.busy:
             reason = "Wait for the current command's response."
         self._terminal.set_command_busy(bool(reason), reason)
 
     def _terminal_blocked(self) -> bool:
-        reason = self._command_function_busy()
+        reason = self._ble_app_busy()
         if reason:
             self._terminal.append_error(reason)
         return bool(reason)
@@ -632,11 +624,14 @@ class MainWindow(QMainWindow):
         self._update_no_ack.set_connection(state, device)
         self._brownout.set_connection(state, device)
         self._brownout_no_ack.set_connection(state, device)
-        self._command_function.set_connection(state, device)
+        self._ble_app.set_connection(state, device)
         self._refresh_controls()
 
-    def _command_function_blocker(self) -> str:
-        """Why the BLE Command Function must not send now ('' = it may): one request at a time."""
+    def _ble_app_blocker(self) -> str:
+        """Why BLE_APP must not send now ('' = it may): one request at a time."""
+        return self._shared_blocker()
+
+    def _shared_blocker(self) -> str:
         if self._runner.busy:
             return "A terminal command is waiting for its response."
         if self._update.running or self._update_no_ack.running:
@@ -716,7 +711,7 @@ class MainWindow(QMainWindow):
             self._info.close()
             self._update.close()
             self._update_no_ack.close()
-            self._command_function.close()
+            self._ble_app.close()
             self._brownout.shutdown()
             self._brownout_no_ack.shutdown()
             QApplication.processEvents()
