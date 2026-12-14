@@ -365,6 +365,8 @@ async def test_the_log_follows_a_charger_through_the_public_address(relay, tmp_p
         ):
             await _wait_for(lambda: _any(_texts(store), "CP001 connected"))
         await _wait_for(lambda: _any(_texts(store), "#1 closed after"))
+        # The relay and the CSMS log the close on their own threads: either comes first.
+        await _wait_for(lambda: _any(_texts(store), "OCPP: CP001 disconnected"))
         texts = _texts(store)
         assert _any(texts, "Public: #1 A connection arrived")
         assert _any(texts, "Public: #1 asked for '/CP001'", "subprotocols ocpp1.6")

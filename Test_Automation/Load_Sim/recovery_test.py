@@ -258,7 +258,8 @@ def alarms():
         scenario("critical alarm, also across a restart of the app")
         rig.module.alarm = BIT["DC short circuit"]
         check(until(lambda: run.recovery.snapshot()["latched"], 5) and rig.off(), f"latched at once: {run.recovery.fault.text}")
-        check(rig.sim.store.read()["status"] == "latched", "the latch is on disk")
+        # the latch is set in memory just before on_latch writes it: wait for the file
+        check(until(lambda: rig.sim.store.read()["status"] == "latched", 5), "the latch is on disk")
         rig.module.alarm = None
         rig.sim.stop_all()
         check(rig.sim.store.read()["status"] == "latched", "closing the app keeps the latch")
