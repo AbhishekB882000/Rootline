@@ -1,38 +1,73 @@
-"""pytest fixtures and helpers shared by every tool's tests.
+"""Test helpers shared by every tool's tests (pytest or unittest).
 
-In a tool's ``tests/conftest.py``::
+pytest, in a tool's ``tests/conftest.py``::
 
     from rootline_common.testing import cfg_dir, data_root  # noqa: F401  (fixtures)
 
-``cfg_dir`` points ROOTLINE_CONFIG_DIR at a temp folder (config.json, app logs, certs), so tests
-never touch %APPDATA%\\Rootline. ``data_root`` configures a data root whose path has a space, '&'
-and a non-ASCII character. ``snapshot(folder)`` lists a folder's files, for "nothing was written
-under the install folder" checks.
+unittest::
+
+    with temp_rootline(Path(tmp)) as (cfg, root): ...
+
+Both point ROOTLINE_CONFIG_DIR at a temp folder (config.json, app logs, certs), so tests never
+touch %APPDATA%\\Rootline, and configure a data root whose path has a space, '&' and a non-ASCII
+character. ``snapshot(folder)`` lists a folder's files, for "nothing was written under the
+install folder" checks.
 """
 from __future__ import annotations
 
+import contextlib
 import os
 from pathlib import Path
+from typing import Iterator
 
-import pytest
+try:
+    import pytest
+except ImportError:          # unittest-only venvs
+    pytest = None
 
 SKIP_DIRS = frozenset({".venv", "__pycache__", ".pytest_cache", ".git", "node_modules", ".mypy_cache"})
+CONFIG_ENV = "ROOTLINE_CONFIG_DIR"
 
 
-@pytest.fixture()
-def cfg_dir(tmp_path, monkeypatch):
-    d = tmp_path / "appdata Rootline"
-    d.mkdir()
-    monkeypatch.setenv("ROOTLINE_CONFIG_DIR", str(d))
+def _make_cfg(base: Path) -> Path:
+    d = base / "appdata Rootline"
+    d.mkdir(parents=True, exist_ok=True)
     return d
 
 
-@pytest.fixture()
-def data_root(tmp_path, cfg_dir):
+def _set_root(base: Path) -> Path:
     from rootline_common import config
-    root = tmp_path / "Test Tools & Rigs" / "Données é"
+    root = base / "Test Tools & Rigs" / "Données é"
     config.set_data_root(root, actor="TEST\\tester")
     return root
+
+
+@contextlib.contextmanager
+def temp_rootline(base: os.PathLike[str] | str, *, with_data_root: bool = True) -> Iterator[tuple[Path, Path | None]]:
+    """(config folder, data root or None) under ``base``; ROOTLINE_CONFIG_DIR restored afterwards."""
+    base = Path(base)
+    old = os.environ.get(CONFIG_ENV)
+    cfg = _make_cfg(base)
+    os.environ[CONFIG_ENV] = str(cfg)
+    try:
+        yield cfg, (_set_root(base) if with_data_root else None)
+    finally:
+        if old is None:
+            os.environ.pop(CONFIG_ENV, None)
+        else:
+            os.environ[CONFIG_ENV] = old
+
+
+if pytest is not None:
+    @pytest.fixture()
+    def cfg_dir(tmp_path, monkeypatch):
+        d = _make_cfg(tmp_path)
+        monkeypatch.setenv(CONFIG_ENV, str(d))
+        return d
+
+    @pytest.fixture()
+    def data_root(tmp_path, cfg_dir):
+        return _set_root(tmp_path)
 
 
 def snapshot(folder: os.PathLike[str] | str) -> dict[str, tuple[int, int]]:
