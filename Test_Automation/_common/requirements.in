@@ -1,0 +1,4 @@
+# Runtime dependencies of rootline_common. Every tool's requirements.txt includes this file
+# (-r ../_common/requirements.in) so each tool's requirements.lock pins them too.
+platformdirs>=4.2,<5
+jsonschema>=4.21,<5

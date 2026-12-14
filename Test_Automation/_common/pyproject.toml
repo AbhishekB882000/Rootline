@@ -1,0 +1,25 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "rootline-common"
+version = "1.0.0rc1"
+description = "Shared infrastructure for the Rootline test tools: config, data root, naming, sessions, lifecycle, logging."
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "platformdirs>=4.2,<5",
+    "jsonschema>=4.21,<5",
+]
+
+[project.optional-dependencies]
+test = ["pytest>=8.3,<9"]
+
+[tool.setuptools]
+packages = ["rootline_common"]
+
+[tool.setuptools.package-data]
+rootline_common = ["schema/*.json"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
