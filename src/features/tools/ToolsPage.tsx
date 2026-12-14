@@ -24,6 +24,8 @@ import { TOOL_CATEGORY, TOOL_INTEGRATION, optionsFrom } from '@/components/ui/ba
 import { useUrlParams } from '@/lib/useUrlParams'
 import { cn } from '@/lib/cn'
 import { useTool, useTools, useToggleQuickAccess } from './hooks'
+import { useAgentTools } from '@/features/agent/hooks'
+import { agentToolFor } from '@/services/toolsService'
 
 function PinButton({ tool }: { tool: Tool }) {
   const toggle = useToggleQuickAccess()
@@ -113,8 +115,11 @@ function ToolList({ onCreate }: { onCreate: () => void }) {
 function ToolDetail({ id }: { id: string }) {
   const { data: t, isPending, isError } = useTool(id)
   const [editing, setEditing] = useState(false)
+  const { data: agentTools } = useAgentTools()
   if (isPending) return <DetailSkeleton label="Loading tool" />
   if (isError) return <RecordNotFound what="Tool" id={id} backTo="/tools" backLabel="Back to Tools & Utilities" />
+  // A tool in tools.json: its address comes from config.json ports and its files from the data folder (B9-002).
+  const shipped = agentToolFor(t, agentTools)
   return (
     <>
       <AgentChip />
@@ -152,6 +157,20 @@ function ToolDetail({ id }: { id: string }) {
                   <dd>
                     <CopyText value={t.launcher} label="launcher path" />
                   </dd>
+                </div>
+              )}
+              {shipped?.webUrl && !t.url && (
+                <div>
+                  <dt className="text-2xs text-fg-subtle">Web UI (while running, port from this PC's Rootline settings)</dt>
+                  <dd>
+                    <CopyText value={shipped.webUrl} label="address" />
+                  </dd>
+                </div>
+              )}
+              {shipped && (
+                <div>
+                  <dt className="text-2xs text-fg-subtle">Logs, reports and sessions</dt>
+                  <dd className="text-xs text-fg">In your Rootline data folder → {shipped.code}</dd>
                 </div>
               )}
               {t.url && (

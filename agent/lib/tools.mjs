@@ -115,11 +115,18 @@ export function createTools({
     return { running, pid: live?.pid ?? (trackedAlive ? t : null), url }
   }
 
+  /** Where a web tool's page opens, from config.json ports (B9-002): shown even when it isn't running. */
+  async function webUrl(tool) {
+    if (tool.kind !== 'web' || !tool.webPort) return null
+    const p = (await ports())[tool.webPort]
+    return p ? `http://127.0.0.1:${p}` : null
+  }
+
   async function list() {
     const tools = await manifest()
     return Promise.all(tools.map(async (t) => ({
       id: t.id, portalId: t.portalId ?? null, code: t.code, name: t.name, kind: t.kind,
-      installed: await installed(t).catch(() => false), ...(await status(t)),
+      installed: await installed(t).catch(() => false), webUrl: await webUrl(t), ...(await status(t)),
     })))
   }
 

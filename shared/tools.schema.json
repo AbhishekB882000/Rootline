@@ -26,7 +26,8 @@
           "webPort": { "type": ["string", "null"], "description": "For kind=web: the ports.* name in config.json." },
           "needsDataRootToStartSession": { "type": "boolean" },
           "platforms": { "type": "array", "items": { "enum": ["windows", "linux", "macos"] }, "minItems": 1 },
-          "docs": { "type": "string" }
+          "docs": { "type": "string" },
+          "requires": { "type": "string", "description": "What the tool needs besides Windows and Python 3.12 (hardware, other programs). The root README table is generated from it." }
         }
       }
     }

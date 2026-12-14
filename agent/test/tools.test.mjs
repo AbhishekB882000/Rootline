@@ -30,6 +30,8 @@ test('list: installed from the launcher on disk, running from {dataRoot}\\run an
     assert.equal(byId.bluetooth.running, true)
     assert.equal(byId.bluetooth.pid, 888)
     assert.equal(byId.serial.running, false)
+    assert.equal(byId.dlb.webUrl, 'http://127.0.0.1:5011') // config.json ports.dlb, running or not
+    assert.equal(byId.serial.webUrl, null)
   } finally {
     await a.done()
   }

@@ -14,6 +14,8 @@
     "test:agent": "node --test \"agent/test/*.test.mjs\"",
     "agent": "node agent/agent.mjs",
     "check:data": "tsx --tsconfig tsconfig.app.json scripts/check-fixtures.ts",
+    "gen:readme": "node scripts/gen-readme-tools.mjs",
+    "check:readme": "node scripts/gen-readme-tools.mjs --check",
     "gen:workbook": "tsx --tsconfig tsconfig.app.json scripts/generate-bundled-workbook.ts"
   },
   "dependencies": {

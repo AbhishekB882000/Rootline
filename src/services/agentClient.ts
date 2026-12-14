@@ -31,6 +31,8 @@ export interface AgentTool {
   running: boolean
   pid: number | null
   url: string | null
+  /** A web tool's address from config.json ports, running or not (B9-002). */
+  webUrl: string | null
 }
 
 export interface DataRootStatus {
