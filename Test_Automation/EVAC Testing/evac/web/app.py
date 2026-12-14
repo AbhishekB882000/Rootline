@@ -9,14 +9,16 @@ import json
 import logging
 import threading
 import time
-import traceback
+import uuid
 from pathlib import Path
 from typing import Any, Callable
+from urllib.parse import urlsplit
 
 from flask import Flask, Response, abort, jsonify, request, send_from_directory
 
 from .. import __version__, catalogue as catalogue_mod, netmode, paths
 from ..core import registry
+from ..core.errors import EvacError
 from ..core.events import EventBus
 from ..core.model import Verdict
 from ..core.results import list_runs
@@ -26,6 +28,9 @@ from ..util import json_default, read_json
 
 log = logging.getLogger(__name__)
 STATIC = Path(__file__).resolve().parent / "static"
+#: The only Host names this app answers to (copied from RMS/OCPP/DLB; Phase 1 moves all four
+#: copies into rootline_common.web.local_only).
+LOCAL_HOSTS = {"127.0.0.1", "localhost"}
 
 
 class AppState:
@@ -51,15 +56,34 @@ def create_app() -> Flask:
     st = AppState()
     app.config["STATE"] = st
 
+    @app.before_request
+    def local_only() -> Any:
+        """This API drives real chargers, so it answers only pages served from here [A2-003/B5-004]:
+        the Host must be this PC (blocks DNS rebinding), any Origin must match it (blocks other
+        websites), and a POST must be JSON (blocks plain HTML form posts, which skip CORS)."""
+        if urlsplit(f"//{request.host}").hostname not in LOCAL_HOSTS:
+            return jsonify({"ok": False, "error": "Forbidden"}), 403
+        origin = request.headers.get("Origin")
+        if origin and urlsplit(origin).netloc != request.host:
+            return jsonify({"ok": False, "error": "Forbidden"}), 403
+        if request.method == "POST" and not request.is_json:
+            return jsonify({"ok": False, "error": "Expected application/json"}), 415
+        return None
+
     def guarded(fn: Callable[..., Any]) -> Callable[..., Any]:
         @functools.wraps(fn)
         def wrapper(*a: Any, **kw: Any) -> Any:
             try:
                 return fn(*a, **kw)
-            except Exception as exc:               # the UI must never take the app down
-                log.exception("route %s", request.path)
+            except EvacError as exc:               # known problem: it already says why and how to fix it
+                log.warning("route %s: %s", request.path, exc)
                 return jsonify({"ok": False, "error": f"{type(exc).__name__}: {exc}",
-                                "trace": traceback.format_exc()[-2000:]}), 500
+                                "cause": exc.cause, "fix": exc.fix}), 500
+            except Exception:                      # the UI must never take the app down
+                incident = uuid.uuid4().hex[:8]    # the trace goes to the log only, never to the browser [B5-005]
+                log.exception("route %s failed (incident %s)", request.path, incident)
+                return jsonify({"ok": False, "error": "Unexpected error", "incident": incident,
+                                "fix": f"Send the EVAC log with incident {incident} to the Rootline owner."}), 500
         return wrapper
 
     def body() -> dict[str, Any]:

@@ -10,7 +10,7 @@ async function api(path, opts = {}) {
     body: opts.body && typeof opts.body !== "string" ? JSON.stringify(opts.body) : opts.body });
   let data = {};
   try { data = await r.json(); } catch (e) { /* not JSON */ }
-  if (!r.ok) throw new Error(data.error || (data.problems || []).join("; ") || r.statusText);
+  if (!r.ok) throw new Error([data.error || (data.problems || []).join("; ") || r.statusText, data.fix].filter(Boolean).join(" "));
   return data;
 }
 function alertBox(text, level = "warning") {
