@@ -4,7 +4,7 @@
 * every feature profile: replies to all CP->CSMS messages; ``send()`` makes any CSMS->CP call
 * scriptable replies: ``script('BootNotification', [{'status':'Pending','interval':20}, ...])``
 * fault injection: ``send_raw()`` (malformed frames), ``drop_socket()``, ``go_offline()``
-* an HTTP server for firmware downloads (``/files/<name>``) and diagnostics uploads (``/upload/<name>``)
+* an HTTP server for firmware downloads (``/files/<name>``) and diagnostics uploads (``/u/<per-run token>/<name>``)
 
 It runs its own asyncio loop in a background thread; the public methods are thread-safe and
 block with timeouts measured on the run clock. Every frame goes to the event bus ('ocpp')
@@ -19,15 +19,18 @@ import http.server
 import itertools
 import json
 import logging
+import secrets
 import socket
 import ssl
 import threading
+import urllib.parse
 import uuid
 from http import HTTPStatus
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any, Callable
 
 from ..core.errors import LinkError
+from ..util import safe_name
 from . import certs
 
 log = logging.getLogger(__name__)
@@ -37,6 +40,58 @@ CALL, CALLRESULT, CALLERROR = 2, 3, 4
 
 def iso(ts: float) -> str:
     return dt.datetime.fromtimestamp(ts, dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
+
+
+#: Largest diagnostics/firmware upload accepted from a charger [B5-002].
+MAX_UPLOAD_BYTES = 64 * 1024 * 1024
+_CHUNK = 1024 * 1024
+
+
+def upload_name(request_path: str, token: str) -> str | None:
+    """The safe file name for an upload to ``/u/<token>/<name>``, or None if the path is not
+    under this run's token. The name is URL-decoded, ``\\`` is treated as ``/``, only the last
+    part is kept and it is cleaned with ``safe_name``: ``..\\..\\x.bat`` and ``C:\\Users\\..\\pwn.txt``
+    both end up as a plain name inside the uploads folder."""
+    path = urllib.parse.unquote(urllib.parse.urlsplit(request_path).path)
+    prefix = f"/u/{token}/"
+    if not token or not path.startswith(prefix):
+        return None
+    raw = path[len(prefix):].replace("\\", "/")
+    base = PurePosixPath(raw).name if raw.strip("/") else ""
+    return safe_name(base) if base.strip("._") else "diagnostics.bin"
+
+
+def save_upload(upload_dir: Path, name: str, stream: Any, length: int) -> Path:
+    """Write exactly ``length`` bytes from ``stream`` to a NEW file in ``upload_dir`` (``name``,
+    ``name_2``, ...; never overwrites), in 1 MiB chunks. Raises ValueError if the name would
+    leave ``upload_dir``."""
+    root = Path(upload_dir).resolve()
+    root.mkdir(parents=True, exist_ok=True)
+    stem, suffix = Path(name).stem, Path(name).suffix
+    n = 1
+    while True:
+        target = (root / (name if n == 1 else f"{stem}_{n}{suffix}")).resolve()
+        if target.parent != root:
+            raise ValueError(f"upload name escapes the uploads folder: {name!r}")
+        try:
+            f = open(target, "xb")
+        except FileExistsError:
+            n += 1
+            continue
+        break
+    left = length
+    try:
+        with f:
+            while left > 0:
+                chunk = stream.read(min(_CHUNK, left))
+                if not chunk:
+                    break
+                f.write(chunk)
+                left -= len(chunk)
+    except OSError:
+        target.unlink(missing_ok=True)
+        raise
+    return target
 
 
 def local_ip() -> str:
@@ -89,6 +144,8 @@ class MockCsms:
         self.refused: list[float] = []
         self.files: dict[str, Path] = {}
         self.uploads: list[dict[str, Any]] = []
+        # Uploads are accepted only under /u/<token>/ [B5-002]; new per CSMS (per run).
+        self.upload_token = secrets.token_urlsafe(16)
         self.tx_ids = itertools.count(1001)
         self.transactions: dict[int, dict[str, Any]] = {}
         self.heartbeat_interval = 30
@@ -142,7 +199,7 @@ class MockCsms:
 
     @property
     def upload_url(self) -> str:
-        return f"http://{self.public_host}:{self.http_port}/upload/"
+        return f"http://{self.public_host}:{self.http_port}/u/{self.upload_token}/"
 
     @property
     def connected(self) -> bool:
@@ -510,14 +567,30 @@ class MockCsms:
                 csms._publish({"event": "http_get", "file": name, "bytes": len(data)})
 
             def _upload(self) -> None:
-                length = int(self.headers.get("Content-Length") or 0)
-                body = self.rfile.read(length) if length else b""
-                name = self.path.rsplit("/", 1)[-1] or "diagnostics.bin"
-                upload_dir.mkdir(parents=True, exist_ok=True)
-                target = upload_dir / name
-                target.write_bytes(body)
-                csms.uploads.append({"name": name, "bytes": len(body), "t": csms.clock.now(), "path": str(target)})
-                csms._publish({"event": "http_upload", "file": name, "bytes": len(body)})
+                # Only /u/<per-run token>/<name> is accepted: the token is in the URL this CSMS
+                # gives the charger (upload_url), so other hosts on the LAN can't write here [B5-002].
+                name = upload_name(self.path, csms.upload_token)
+                if name is None:
+                    self.send_error(404)
+                    return
+                try:
+                    length = int(self.headers.get("Content-Length") or 0)
+                except ValueError:
+                    length = -1
+                if length <= 0 or length > MAX_UPLOAD_BYTES:
+                    self.send_error(413)
+                    return
+                try:
+                    target = save_upload(upload_dir, name, self.rfile, length)
+                except ValueError:
+                    self.send_error(400)
+                    return
+                except OSError as exc:
+                    log.error("CSMS upload %s: %s", name, exc)
+                    self.send_error(500)
+                    return
+                csms.uploads.append({"name": target.name, "bytes": length, "t": csms.clock.now(), "path": str(target)})
+                csms._publish({"event": "http_upload", "file": target.name, "bytes": length})
                 self.send_response(200)
                 self.end_headers()
 
