@@ -1,0 +1,7 @@
+# Runtime dependencies of the OCPP library and the test CSMS (the launcher also runs
+# `pip install --no-deps -e .` for the ocpp package itself). Dev tools: requirements-dev.txt.
+jsonschema>=4.23,<5
+websockets>=13,<14
+flask>=3,<4
+# rootline_common (paths, config, sessions): its own dependencies, so requirements.lock pins them too
+-r ../_common/requirements.in

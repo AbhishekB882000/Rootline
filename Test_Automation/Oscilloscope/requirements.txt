@@ -9,3 +9,5 @@ pyserial>=3.5,<4     # serial instruments (opt-in), as in Energy Meter
 psutil>=5.9,<8       # network interfaces for pyvisa-py LAN discovery
 zeroconf>=0.130,<1   # mDNS / LXI discovery
 reportlab>=4,<5      # PDF reports, as in the other tools
+# rootline_common (paths, config, sessions): its own dependencies, so requirements.lock pins them too
+-r ../_common/requirements.in

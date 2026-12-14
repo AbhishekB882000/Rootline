@@ -3,3 +3,5 @@ PySide6>=6.6,<7
 bleak>=0.22,<4
 reportlab>=4,<5  # Firmware Brownout PDF report
 openpyxl>=3.1,<4  # Commands → Import sheet… (Charger Technical Sheet .xlsx)
+# rootline_common (paths, config, sessions): its own dependencies, so requirements.lock pins them too
+-r ../_common/requirements.in

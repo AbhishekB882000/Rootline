@@ -6,3 +6,5 @@ pyserial>=3.5,<4  # USB-CAN Analyzer (CH340) stick
 bleak>=0.22,<4    # automatic load: charger BLE link (reuses Test_Automation\Bluetooth\ble_ate)
 openpyxl>=3.1,<4  # EV Simulator: reads EV_Sim.xlsx (tested with 3.1.5)
 reportlab>=4,<5   # session PDF summaries (tested with 4.5.1)
+# rootline_common (paths, config, sessions): its own dependencies, so requirements.lock pins them too
+-r ../_common/requirements.in

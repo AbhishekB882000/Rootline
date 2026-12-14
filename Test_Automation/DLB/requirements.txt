@@ -1,6 +1,9 @@
-flask>=3.0
-flask-socketio>=5.3
-simple-websocket>=1.0
-pyserial>=3.5
-openpyxl>=3.1
-PyQt5>=5.15
+flask>=3.0,<4
+flask-socketio>=5.3,<6
+simple-websocket>=1.0,<2
+pyserial>=3.5,<4
+openpyxl>=3.1,<4
+PyQt5>=5.15,<6
+PyQt5-Qt5==5.15.2  # newer PyQt5-Qt5 releases ship no Windows wheel
+# rootline_common (paths, config, sessions): its own dependencies, so requirements.lock pins them too
+-r ../_common/requirements.in

@@ -2,3 +2,5 @@
 PySide6>=6.6,<7      # window
 pymodbus>=3.10,<4    # Modbus RTU to the relay card, as main.py (3.10 added device_id=)
 pyserial>=3.5,<4     # COM ports, used by pymodbus
+# rootline_common (paths, config, sessions): its own dependencies, so requirements.lock pins them too
+-r ../_common/requirements.in
