@@ -140,6 +140,12 @@ def main():
           "dynamic rated current: GET 10 AC 86 00 (default)")
     check(defs["rated"].name.startswith("Dynamic"), "10AC86 uses its library definition")
     check(ble_link.decode_float(defs["rated"], bytes.fromhex("10AC860041D00000")) == 26.0, "41 D0 00 00 -> 26.0 A")
+    blocked = ble_link.describe_error(ImportError("DLL load failed while importing _winrt: An Application Control "
+                                                  "policy has blocked this file."), "BLE scan")
+    check("ble_policy_check.bat" in blocked and "_winrt" in blocked,
+          "a Windows Application Control block of _winrt is explained (cause + ble_policy_check.bat)")
+    check(ble_link.describe_error(OSError("Bluetooth device is turned off"), "BLE scan")
+          == "BLE scan failed: Bluetooth device is turned off", "other BLE scan errors are shown unchanged")
     tiny = ble_link.decode_float(defs["rated"], bytes.fromhex("10AC860000000002"))
     try:
         AL._checked("Rated current", AL.Reading(tiny, 0), *AL.RATED_CURRENT_RANGE, "A", 0, 5)
@@ -307,6 +313,35 @@ def main():
             check("OFF confirmed" in sim.auto.outcome and not module.on, f"{name}: {sim.auto.outcome}")
         finally:
             sim.stop_all(); module.stop = True
+
+    print("=== alarm history, set parameters and readings ===")
+    module, ble, sim = session("ls_test_alarms")
+    try:
+        check(sim.bus.snapshot()["alarms"] == [], "no alarms at first (info flags such as 'DC side off' are not alarms)")
+        sim.auto_start(AUTO)
+        wait(lambda: module.on and (sim.bus.values.get("dc_a") or 0) != 0)
+        module.dc_v = 250.0
+        check(wait(lambda: sim.bus.values.get("dc_v") == 250.0), "DC voltage sagged to 250 V")
+        module.alarm = (6, 2)                            # Module protection
+        check(wait(lambda: len(sim.bus.snapshot()["alarms"]) == 1), "the alarm is listed once")
+        row = sim.bus.snapshot()["alarms"][0]
+        check(row["label"] == "Module protection" and row["sev"] == "critical" and row["cleared"] == "", f"active: {row}")
+        check(row["min_dc_v"] == 250.0 and row["max_dc_a"] >= 25.0, "with the lowest DC V and highest DC A before it")
+        time.sleep(2)
+        check(len(sim.bus.snapshot()["alarms"]) == 1, "still one row while it stays active")
+        module.alarm = None
+        check(wait(lambda: sim.bus.snapshot()["alarms"][0]["cleared"] != ""), "cleared when the module stops reporting it")
+        module.alarm = (6, 2)
+        check(wait(lambda: len(sim.bus.snapshot()["alarms"]) == 2), "the same alarm again is a new row")
+        snap = json.loads(json.dumps(sim.snapshot(0, False), default=str))
+        check(snap["session"]["raw"]["current_limit_a"] == AUTO["current_limit_a"], "the run's settings are in the page state")
+        reads = {r["key"]: r for r in snap["bus"]["readings"]}
+        check(set(reads) == {v[0] for v in S.READS.values()} - {"status", "inv_status"} and reads["dc_v"]["value"] == 250.0,
+              f"every module reading is in the page state ({len(reads)})")
+        sim.auto_stop(); sim.disconnect()
+        check(sim.bus.snapshot()["alarms"][-1]["cleared"] == "disconnected", "Disconnect closes an active alarm, the history stays")
+    finally:
+        sim.stop_all(); module.stop = True
 
     print("=== Power OFF ends the automatic load ===")
     module, ble, sim = session("ls_test_off")

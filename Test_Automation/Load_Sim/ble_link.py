@@ -70,6 +70,24 @@ class BleNoReply(BleError):
     """No reply to a GET within the timeout (the kind of failure that is retried)."""
 
 
+# Windows ERROR_SYSTEM_INTEGRITY_POLICY_VIOLATION: Smart App Control or an Application Control
+# (WDAC / App Control for Business) policy refused to load a file. Seen on one laptop for bleak's
+# winrt\_winrt.cp312-win_amd64.pyd, which the winrt wheels ship unsigned.
+_POLICY_BLOCK = re.compile(r"Application Control policy has blocked|WinError 4551|0x800711C7", re.IGNORECASE)
+
+
+def describe_error(error, action="BLE"):
+    """The operator message for a BLE failure; a Windows policy block gets its cause and remedy."""
+    text = str(error) or type(error).__name__
+    if not _POLICY_BLOCK.search(text) and getattr(error, "winerror", None) != 4551:
+        return f"{action} failed: {text}"
+    return (f"{action} failed: Windows blocked the Bluetooth module ({text}). This laptop runs Smart App "
+            "Control or an Application Control policy, and it refused bleak's unsigned file "
+            "winrt\\_winrt.cp312-win_amd64.pyd. This is not a fault in Load_Sim, and reinstalling does "
+            "not help. Run ble_policy_check.bat in the Load_Sim folder and give the report to IT "
+            "(README: BLE blocked by Windows). CAN and the rest of Load_Sim still work.")
+
+
 _MAC = re.compile(r"(?<![0-9A-F])(?:[0-9A-F]{2}[:-]){5}[0-9A-F]{2}(?![0-9A-F])", re.IGNORECASE)
 
 

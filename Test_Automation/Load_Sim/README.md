@@ -64,6 +64,18 @@ random faults) and `py usbcan_analyzer.py`.
    system register `10 02` (as broadcast; the module answers from `3F`), and send `11 26 = A2`
    (automatic switching) after load mode.
 
+## Alarms, set parameters & readings
+
+This panel only displays; it changes nothing on the module.
+
+- **Alarm history:** every warning / critical alarm the module reported since Load_Sim started, with
+  the lowest DC voltage and highest DC current of the 5 s before it, and when it cleared. A low
+  voltage with a high current points to a DC source that cannot supply the load. Older alarms that
+  stopped a run are in the event log.
+- **Module:** what was set, what the module confirmed, and what it reports.
+- **Run settings:** the values the current or last run was started with (not the form's).
+- **All module readings:** every register that is read, and how old the value is.
+
 ## Automatic load (charger rated current over BLE)
 
 1. **Connect the module** (above). Keep it **OFF**: the automatic load switches it on itself.
@@ -264,6 +276,45 @@ A sequence of (cut-off V, sink A) points, each held for a while, repeated in loo
 **Data:** `logs/tests/ac_YYYYmmdd_HHMMSS_NNN.csv`: time, elapsed, loop, point, set V / A,
 measured DC V / A, AC power, on, alarms. In the AC test the current is the **smaller** of the
 sink current and what the DC source can give.
+
+## BLE blocked by Windows
+
+Symptom: `BLE scan failed: DLL load failed while importing _winrt: An Application Control policy has
+blocked this file.` CAN and the rest of Load_Sim work; only BLE fails, and only on some laptops.
+
+Cause: bleak talks to Windows Bluetooth through the `winrt` package, and its native module
+`.venv\Lib\site-packages\winrt\_winrt.cp312-win_amd64.pyd` is published **unsigned** (on PyPI).
+A laptop with **Smart App Control** on, or with an enforced **App Control (WDAC)** user-mode policy,
+refuses unsigned files it has no trust or reputation for. Laptops without those policies load it, so
+the same code works there. It is not a code fault, and reinstalling Python or the packages does not help.
+
+Find out which one it is: on the affected laptop, right-click `ble_policy_check.bat` > Run as
+administrator. It changes nothing. It writes `logs\ble_policy_report_<PC>_<time>.txt` with:
+- the Python version and the winrt package versions;
+- every native file in the `.venv`, with its signature and the SHA256 of `_winrt`;
+- the Smart App Control state and the App Control (WDAC) / AppLocker state;
+- the Code Integrity events that name the blocked file and the policy (ID and name).
+
+Fix, depending on the conclusion in the report. Each case needs the laptop's administrator or IT.
+Never turn off Windows security on the whole laptop to get round this.
+
+- **A. Smart App Control is On.** It has no allow list for single files.
+  - On a company laptop, ask IT to manage the laptop with an App Control for Business policy (case B)
+    instead of Smart App Control. IT decides this: once Smart App Control is turned off, it cannot be
+    turned back on without reinstalling Windows.
+  - Otherwise, use a laptop without Smart App Control for BLE.
+- **B. An App Control (WDAC) policy blocks it** (events 3033 / 3077 name the policy). IT adds a
+  supplemental policy that allows the file. The files are unsigned, so the rule is by hash: the
+  SHA256 in the report, or `New-CIPolicy -Level Hash -ScanPath <the .venv>`. IT checks the file
+  first: it is the one from the PyPI wheel `winrt-runtime` (same hash as on a working laptop with the
+  same version). A hash rule only fits that exact file, so keep the package versions fixed on that
+  laptop: copy `pip freeze` from a working laptop and install with `pip install -r`. If IT has a
+  code-signing certificate, signing the `.venv` files and allowing that publisher survives
+  upgrades better.
+- **C. AppLocker DLL rules.** IT adds an allow rule for the file hash or for the Load_Sim `.venv` folder.
+
+Check after the fix: run `ble_policy_check.bat` again. The import test must say `OK: winrt imports`
+and no new Code Integrity block may appear. Then BLE scan and connect in Load_Sim.
 
 ## Unattended running
 

@@ -41,6 +41,8 @@ DEV_SINGLE, DEV_GROUP = 0x0A, 0x0B
 CMD_READ, CMD_WRITE = 0x23, 0x24
 POLL_INTERVAL_S = 0.10
 REPLY_STALE_S = 3.0          # no reply for this long -> the module is "not answering"
+ALARM_HISTORY = 100          # alarms kept for the page
+ALARM_LOOKBACK_S = 5.0       # an alarm is listed with the lowest DC V / highest DC A of this long before it
 
 #: The module's inter-module chatter on the same bus (protocol 2.4.3 note). Ignored.
 INTERNAL_ID_MASK, INTERNAL_ID = 0x1FFFFF00, 0x0757F800
@@ -266,6 +268,10 @@ class SMRBus:
         #: inside one tick of Windows' ~15.6 ms time.monotonic(), so timestamps can't tell.
         self.replies: Dict[str, int] = {}
         self.flags: List[Tuple[str, str]] = []
+        #: warning / critical flags the module reported since the app started, oldest first. Kept
+        #: across a reconnect; "cleared" is "" while the module still reports the alarm.
+        self.alarms: Deque[Dict[str, Any]] = deque(maxlen=ALARM_HISTORY)
+        self._recent_dc: Deque[Tuple[float, str, float]] = deque(maxlen=200)   # (time, "dc_v" / "dc_a", value)
         self.mode_reported = ""
         self.last_rx = 0.0
         self.last_error = ""
@@ -333,6 +339,8 @@ class SMRBus:
             pass
         self.bus = None
         self.commanded_on = False
+        self._end_alarms("disconnected")
+        self._recent_dc.clear()
         self._note("Module OFF sent, CAN channel closed", "SYS")
 
     # -- commands -----------------------------------------------------------
@@ -514,15 +522,57 @@ class SMRBus:
             now = time.monotonic()
             if key == "status":
                 self.flags = decode_status(data) + [f for f in self.flags if f[0] in _INV_LABELS]
+                self._track_alarms(now)
             elif key == "inv_status":
                 mode, inv = decode_inverter(data)
                 self.mode_reported = mode
                 self.flags = [f for f in self.flags if f[0] not in _INV_LABELS] + inv
+                self._track_alarms(now)
             elif key in ("dc_sw", "pfc_sw"):
                 self.values[key] = f"{value_of(data):X}"
             else:
                 self.values[key] = value_of(data, signed) / scale
+                if key in ("dc_v", "dc_a"):
+                    self._recent_dc.append((now, key, abs(self.values[key])))
             self.values_at[key] = now
+
+    # -- alarm history (display only: the runs act on `flags`) ---------------
+    def _track_alarms(self, now: float) -> None:
+        """Note the alarms that appeared in, or went from, `flags`."""
+        active = {label: sev for label, sev in self.flags if sev != "info"}
+        with self._lock:
+            listed = set()
+            for row in self.alarms:
+                if not row["cleared"]:
+                    if row["label"] in active:
+                        listed.add(row["label"])
+                    else:
+                        row["cleared"] = time.strftime("%H:%M:%S")
+            new = [label for label in active if label not in listed]
+            if not new:
+                return
+            recent = [(k, v) for t, k, v in self._recent_dc if now - t <= ALARM_LOOKBACK_S]
+            for label in new:
+                self.alarms.append({"t": time.strftime("%d %b %H:%M:%S"), "label": label, "sev": active[label],
+                                    "min_dc_v": min((v for k, v in recent if k == "dc_v"), default=None),
+                                    "max_dc_a": max((v for k, v in recent if k == "dc_a"), default=None),
+                                    "cleared": ""})
+
+    def _end_alarms(self, why: str) -> None:
+        with self._lock:
+            for row in self.alarms:
+                row["cleared"] = row["cleared"] or why
+
+    def readings(self) -> List[Dict[str, Any]]:
+        """Every value the module reports, with its age (None = not read yet)."""
+        now, out = time.monotonic(), []
+        for key, label, _scale, unit, _signed in READS.values():
+            if key in ("status", "inv_status"):           # shown as flags / mode
+                continue
+            at = self.values_at.get(key)
+            out.append({"key": key, "label": label, "unit": unit, "value": self.values.get(key),
+                        "age_s": None if at is None else round(now - at, 1), "once": key in ONCE_POLL})
+        return out
 
     def _reopen(self, why: Exception) -> None:
         """The adapter went away (e.g. dropped off USB): close and open the same channel."""
@@ -578,7 +628,9 @@ class SMRBus:
         v = dict(self.values)
         if isinstance(v.get("dc_v"), float) and isinstance(v.get("dc_a"), float):
             v["dc_w"] = v["dc_v"] * v["dc_a"]
-        return {"connected": self.connected, "answering": bool(answering),
+        with self._lock:
+            alarms = [dict(row) for row in self.alarms]
+        return {"alarms": alarms, "readings": self.readings(), "connected": self.connected, "answering": bool(answering),
                 "interface": self.interface, "channel": str(self.channel),
                 "addr": f"{self.addr:02X}",
                 "seen_addrs": sorted(f"{a:02X}" for a in self.seen_addrs),

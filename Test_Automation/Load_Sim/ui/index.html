@@ -271,6 +271,31 @@ input[type=radio] { height:auto; }
     </div>
   </section>
 
+  <!-- ── alarms, set parameters, readings (display only) ────────────── -->
+  <section class="card" id="info" aria-label="Alarms, set parameters and readings">
+    <div class="card-head"><div class="card-title">Alarms, set parameters &amp; readings</div><span class="badge neutral" data-i="badge">Not connected</span></div>
+    <div class="overline">Alarm history (since Load_Sim started, newest first)</div>
+    <div style="max-height:260px;overflow-y:auto">
+      <table class="ttable"><thead><tr><th>Time</th><th>Alarm</th><th>Severity</th><th>Lowest DC V</th><th>Highest DC A</th><th>Cleared</th></tr></thead>
+        <tbody data-i="alarms"></tbody></table>
+    </div>
+    <div class="help" style="margin-top:6px">Lowest DC voltage and highest DC current are from the 5 s before the alarm. Alarms from before this start are in the event log (Open log folder).</div>
+    <div class="grid2" style="margin-top:20px">
+      <div>
+        <div class="overline">Module: set, confirmed, reported</div>
+        <table class="ttable"><thead><tr><th>Parameter</th><th>Set</th><th>Confirmed</th><th>Module reads</th></tr></thead>
+          <tbody data-i="sets"></tbody></table>
+        <div class="overline" style="margin-top:20px" data-i="runhead">Run settings</div>
+        <table class="ttable"><tbody data-i="run"></tbody></table>
+      </div>
+      <div>
+        <div class="overline">All module readings</div>
+        <table class="ttable"><thead><tr><th>Reading</th><th>Value</th><th>Updated</th></tr></thead>
+          <tbody data-i="reads"></tbody></table>
+      </div>
+    </div>
+  </section>
+
   <!-- ── automatic load (charger BLE) ───────────────────────────────── -->
   <section class="card" id="auto" aria-label="Automatic load">
     <div class="card-head"><div class="card-title">Automatic load &middot; follows the charger's rated current (BLE)</div><span class="badge neutral" data-a="badge">Idle</span></div>
@@ -592,6 +617,60 @@ function paintBus() {
   const h = $('#hdr-total');
   h.className = 'badge ' + (c && on ? 'teal' : 'neutral');
   h.innerHTML = `<i class="dot"></i> Load ${c && typeof v.dc_w === 'number' ? (Math.abs(v.dc_w) / 1000).toFixed(2) : '0.00'} kW`;
+}
+
+/* ── alarms, set parameters, readings (display only) ───────────────── */
+const DRIVE_PARAMS = [['phases', 'Charger configuration'], ['rated_cmd', 'Rated current from'], ['current_limit_a', 'Current limit', 'A'],
+  ['cutoff_v', 'Cut-off voltage', 'V'], ['trip_pct', 'Over-current trip', '%'], ['interval_ms', 'Polling interval', 'ms'],
+  ['power_factor', 'Power factor'], ['efficiency_pct', 'Efficiency', '%'], ['aux_power_w', 'Auxiliary power', 'W']];
+const RUN_PARAMS = {
+  auto: DRIVE_PARAMS,
+  ev: [['vehicle_id', 'Vehicle'], ...DRIVE_PARAMS, ['start_soc', 'Start SOC', '%'], ['time_factor', 'Time factor', '×'],
+    ['soc_source', 'SOC from current'], ['rampup_mode', 'Ramp-up'], ['rampup_time_s', 'Ramp-up time', 's'],
+    ['rampup_end_soc', 'Ramp-up ends at SOC', '%'], ['rampdown_start_soc', 'Ramp-down from SOC', '%'], ['taper', 'Realistic taper'],
+    ['taper_start_soc', 'Taper from SOC', '%'], ['taper_end_fraction', 'Taper end (× I_target)'], ['efficiency', 'Charge efficiency'],
+    ['accuracy_pct', 'Accuracy tolerance', '%'], ['accuracy_min_a', '… or at least', 'A'], ['rampup_margin_s', 'Ramp-up margin', 's'],
+    ['read_state', 'Read charger state'], ['follow_state', 'Follow charger state'], ['repeat', 'Repeat until stopped']],
+  test: [['v_min', 'Cut-off voltage min', 'V'], ['v_max', 'Cut-off voltage max', 'V'], ['v_step', 'Cut-off voltage step', 'V'],
+    ['i_min', 'Sink current min', 'A'], ['i_max', 'Sink current max', 'A'], ['i_step', 'Sink current step', 'A'], ['pattern', 'Values'],
+    ['random_points', 'Random points per loop'], ['loops', 'Loops'], ['dwell_s', 'Hold each point', 's'], ['sample_s', 'Log every', 's'],
+    ['repeat', 'Repeat until stopped']],
+};
+const READ_DIGITS = { group: 0, dc_a: 2, max_a: 1, rated_w: 0, ac_w: 0, ac_hz: 2, i_limit: 3 };
+const info = k => $('#info').querySelector(`[data-i="${k}"]`);
+const put = (k, html) => { const el = info(k); if (el.dataset.html !== html) { el.innerHTML = html; el.dataset.html = html; } };   // keeps the scroll and a text selection
+
+function paintInfo() {
+  const s = ST && ST.bus; if (!s) return;
+  const c = s.connected, v = s.values || {}, sp = s.setpoints || {}, alarms = s.alarms || [];
+  const tr = cells => '<tr>' + cells.map(x => `<td>${esc(x)}</td>`).join('') + '</tr>';
+  const active = alarms.filter(a => !a.cleared), worst = active.some(a => a.sev === 'critical') ? 'critical' : 'warning';
+  const badge = info('badge');
+  badge.className = 'badge ' + (!c ? 'neutral' : active.length ? worst : !s.answering ? 'warning' : 'healthy');
+  badge.textContent = !c ? 'Not connected' : active.length ? `${active.length} active alarm${active.length > 1 ? 's' : ''}${s.answering ? '' : ' (last reported)'}`
+    : !s.answering ? 'No reply' : 'No active alarm';
+  put('alarms', alarms.length ? [...alarms].reverse().map(a =>
+    `<tr><td>${esc(a.t)}</td><td><b>${esc(a.label)}</b></td><td><span class="badge ${a.sev === 'critical' ? 'critical' : 'warning'}">${esc(a.sev)}</span></td>`
+    + `<td>${fmt(a.min_dc_v, 1, 'V')}</td><td>${fmt(a.max_dc_a, 2, 'A')}</td><td>${a.cleared ? esc(a.cleared) : '<b style="color:var(--color-critical)">ACTIVE</b>'}</td></tr>`).join('')
+    : '<tr><td colspan="6">No alarms since Load_Sim started.</td></tr>');
+  const dcOff = (s.flags || []).some(f => f.label === 'DC side off');
+  const autoSw = v.auto_switch_set ? (v.auto_switch_set === 'A2' ? 'ON (A2)' : '0x' + v.auto_switch_set) : '—';
+  put('sets', !c ? '<tr><td colspan="4">Not connected.</td></tr>' : [
+    ['Working mode', s.commanded_mode || '—', '—', s.mode_reported || '—'],
+    ['Module ON / OFF', s.commanded_on ? 'ON' : 'OFF', v.onoff_set || '—', !s.answering ? '—' : dcOff ? 'DC side off' : 'DC side on'],
+    ['DC current (11 02)', fmt(sp.current, 2, 'A'), fmt(v.limit_set, 2, 'A'), typeof v.dc_a === 'number' ? fmt(Math.abs(v.dc_a), 2, 'A') + ' measured' : '—'],
+    ['System current (10 02)', s.sys_current ? fmt(sp.current, 2, 'A') : 'not sent', fmt(v.sys_limit_sent, 2, 'A'), '—'],
+    ['Cut-off voltage', fmt(sp.cutoff, 1, 'V'), fmt(v.cutoff_set, 1, 'V'), fmt(v.cutoff_v, 1, 'V')],
+    ['Auto switching (11 26)', s.auto_switch ? 'ON (A2)' : 'not sent', autoSw, '—'],
+  ].map(tr).join(''));
+  const run = ST.session || {}, raw = run.raw || {}, list = RUN_PARAMS[run.kind] || [];
+  const show = (x, u) => x === true ? 'On' : x === false ? 'Off' : PHASES[x] || String(x) + (u ? ' ' + u : '');
+  info('runhead').textContent = run.kind ? `Run settings · ${run.name} · ${run.active ? 'active' : run.status}` : 'Run settings';
+  put('run', list.length ? list.filter(([k]) => raw[k] !== undefined && raw[k] !== '').map(([k, label, u]) => tr([label, show(raw[k], u)])).join('')
+    : '<tr><td>No run yet. The settings a run is started with are listed here.</td></tr>');
+  put('reads', !c ? '<tr><td colspan="3">Not connected.</td></tr>' : (s.readings || []).map(r => tr([r.label,
+    typeof r.value === 'number' ? fmt(r.value, READ_DIGITS[r.key] ?? 1, r.unit === 'C' ? '°C' : r.unit) : r.value ?? '—',
+    r.age_s === null ? 'not read yet' : r.once ? 'at connect' : r.age_s < 5 ? 'live' : `${Math.round(r.age_s)} s ago`])).join(''));
 }
 
 /* ── automatic load ────────────────────────────────────────────────── */
@@ -1109,7 +1188,7 @@ async function poll() {
     const rows = ST.bus.log;
     if (!log.q('raw').checked) appendLog(rows);
     if (rows && rows.length) log.since = rows[rows.length - 1].seq;
-    paintSess(); paintBus(); paintAuto(); paintEv(); paintTest(); paintRec();
+    paintSess(); paintBus(); paintInfo(); paintAuto(); paintEv(); paintTest(); paintRec();
     await pollRaw();
   } catch (e) {}
   setTimeout(poll, 500);

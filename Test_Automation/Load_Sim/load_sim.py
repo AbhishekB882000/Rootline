@@ -428,7 +428,7 @@ class LoadSim:
         try:
             devices = self.ble.scan().result(ble_link.SCAN_TIMEOUT_S + 10)
         except Exception as exc:
-            return {"ok": False, "devices": [], "message": f"BLE scan failed: {exc or type(exc).__name__}"}
+            return {"ok": False, "devices": [], "message": ble_link.describe_error(exc, "BLE scan")}
         return {"ok": True, "devices": [{"address": a, "name": n, "rssi": r} for a, n, r in devices],
                 "message": f"{len(devices)} BLE device(s) found." if devices else
                 "No BLE devices found. Check the charger is powered and Bluetooth is on."}
@@ -442,6 +442,8 @@ class LoadSim:
         try:
             self.ble.connect(address).result(ble_link.ble_config.CONNECT_TIMEOUT_S + 15)
         except Exception as exc:
+            if ble_link._POLICY_BLOCK.search(str(exc)):
+                return False, ble_link.describe_error(exc, f"BLE connection to {address}")
             return False, self.ble_status.get("detail") or f"BLE connection to {address} failed: {exc}"
         self._ble_address, self._ble_fails = address, 0
         save_settings("auto", ble_address=address)
@@ -687,7 +689,7 @@ class LoadSim:
                     return f"The charger {address} was not found over BLE ({exc or 'timeout'})."
             except Exception as exc:
                 self._ble_fails += 1
-                return f"BLE connection to {address} failed: {exc or type(exc).__name__}."
+                return ble_link.describe_error(exc, f"BLE connection to {address}") + "."
 
     def ble_drop(self) -> None:
         """Close a link that is connected but does not answer."""
@@ -891,6 +893,7 @@ class LoadSim:
             run = self._run()
             return {"held": run is not None and run.held, "held_why": run.recovery.fault.text if run is not None and run.held
                     and run.recovery.fault else "",
+                    "raw": dict(rec.get("raw") or {}),       # the settings the run was started with
                     "status": rec.get("status", ""), "kind": rec["kind"], "name": KIND_NAMES[rec["kind"]],
                     "where": rec.get("where", ""), "reason": rec.get("reason", ""), "session_no": rec.get("session_no", 1),
                     "started": rec.get("started"), "saved_at": rec.get("saved_at"), "store_error": self.store.error,
