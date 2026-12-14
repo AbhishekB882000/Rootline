@@ -274,11 +274,8 @@ function readCache(): Partial<Store> | null {
 
 function becomeWritable(): void {
   set({ mode: 'disk' })
-  try {
-    applyBundledWorkbook()
-  } catch {
-    /* the library is optional; a failure here must not block the portal */
-  }
+  // The library is optional; a failure here (offline, read-only meanwhile) must not block the portal.
+  applyBundledWorkbook().catch(() => undefined)
 }
 
 /** Load the records. Safe to call again (Retry, after pairing or choosing the data folder). */

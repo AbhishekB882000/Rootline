@@ -1,6 +1,6 @@
 import type { ParsedWorkbook, PlanQuestion, TestCase, TestPlan, TestSuite, WorkbookCase, WorkbookCaseFields, WorkbookPlan, WorkbookProblem } from '@/types'
 import { fromDateInput, toDateInput } from '@/lib/format'
-import { BUNDLED_WORKBOOK_FILE, db, findOrThrow, nextId, nextKey, nowIso, recordActivity, respond, takeBundledWorkbook } from './db'
+import { BUNDLED_WORKBOOK_FILE, bundledWorkbookPending, db, findOrThrow, loadBundledWorkbook, markBundledWorkbookAdded, nextId, nextKey, nowIso, recordActivity, respond } from './db'
 import { buildTestWorkbook, parseTestWorkbook } from './testWorkbook'
 import { addExecution, applyEdit, assertPlanOpen, changedFields, executionSummary, isAutomated, latestByCase, nextCaseKey, type NewTestPlan } from './validationService'
 
@@ -343,8 +343,22 @@ export const validationExcelService = {
   },
 }
 
-/** Adds the bundled AC charger test library once (called by storeSync when records are writable). */
-export function applyBundledWorkbook(): void {
-  const bundled = takeBundledWorkbook()
-  if (bundled) applyImport(bundled, undefined, planDefaults(bundled, BUNDLED_WORKBOOK_FILE), BUNDLED_WORKBOOK_FILE)
+let addingBundled: Promise<void> | null = null
+
+/**
+ * Adds the bundled AC charger test library once (called by storeSync when records are writable).
+ * Its data is fetched only then, so it is not part of the JavaScript bundle (B10-003).
+ */
+export function applyBundledWorkbook(): Promise<void> {
+  if (!bundledWorkbookPending()) return Promise.resolve()
+  addingBundled ??= loadBundledWorkbook()
+    .then((bundled) => {
+      if (!bundledWorkbookPending()) return // added meanwhile (another tab, or an import)
+      markBundledWorkbookAdded()
+      applyImport(bundled, undefined, planDefaults(bundled, BUNDLED_WORKBOOK_FILE), BUNDLED_WORKBOOK_FILE)
+    })
+    .finally(() => {
+      addingBundled = null
+    })
+  return addingBundled
 }

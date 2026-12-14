@@ -21,7 +21,6 @@ import {
   testSuites,
   tools,
 } from '@/data/seed'
-import { acChargerWorkbook } from '@/data/acChargerWorkbook'
 import type { ActivityEvent, EntityRef, ParsedWorkbook } from '@/types'
 import { readStoredJson, readStoredText, writeStored } from '@/lib/storage'
 import { STORAGE_KEYS } from '@/config'
@@ -62,6 +61,8 @@ let changedBuiltIns = false
 
 /** Built-in tools the user deleted: they are not added back (also after erase or restore). */
 const REMOVED_TOOLS_KEY = STORAGE_KEYS.builtInToolsRemoved
+/** A fixed http://127.0.0.1:<port> or a Test_Automation\<tool>\logs-style path: an old built-in usage text. */
+const STALE_BUILT_IN_TEXT = /127\.0\.0\.1:\d|Test_Automation\\/
 /** Built-ins whose `hidden: true` default was already applied once, so showing them again sticks. */
 const HIDDEN_APPLIED_KEY = STORAGE_KEYS.builtInToolsHiddenApplied
 
@@ -123,6 +124,12 @@ function ensureBuiltIns(store: Store): Store {
       changedBuiltIns = true
     } else if (saved.launcher !== b.launcher || saved.location !== b.location) {
       Object.assign(saved, { launcher: b.launcher, location: b.location })
+      changedBuiltIns = true
+    }
+    // Older built-in texts named fixed ports and program-folder log paths; ports now come
+    // from config.json and files are in the data folder (B9-002). Text the user wrote stays.
+    if (saved && saved.usage !== b.usage && STALE_BUILT_IN_TEXT.test(saved.usage ?? '')) {
+      saved.usage = b.usage
       changedBuiltIns = true
     }
   }
@@ -200,14 +207,36 @@ const BUNDLED_WORKBOOK_KEY = STORAGE_KEYS.bundledWorkbook
 
 export const BUNDLED_WORKBOOK_FILE = 'AC_EV_Charger_Test_Suites_Complete.xlsx'
 
+let bundledWorkbook: Promise<ParsedWorkbook> | null = null
+
 /**
- * The test library shipped with the app, once: not if this browser added it before, or if the
- * records on disk show it was imported (from any browser on this PC). Deleting it keeps it gone.
+ * Whether the test library shipped with the app still has to be added: not if this browser added
+ * it before, or if the records on disk show it was imported (from any browser on this PC).
+ * Deleting it keeps it gone.
  */
-export function takeBundledWorkbook(): ParsedWorkbook | undefined {
-  if (readStoredText(BUNDLED_WORKBOOK_KEY) || db.activity.some((a) => a.summary.startsWith(`Imported ${BUNDLED_WORKBOOK_FILE}`))) return undefined
+export function bundledWorkbookPending(): boolean {
+  return !readStoredText(BUNDLED_WORKBOOK_KEY) && !db.activity.some((a) => a.summary.startsWith(`Imported ${BUNDLED_WORKBOOK_FILE}`))
+}
+
+export function markBundledWorkbookAdded(): void {
   writeStored(BUNDLED_WORKBOOK_KEY, '1')
-  return acChargerWorkbook
+}
+
+/** Fetched the first time it is needed, then kept in memory. A failed fetch is tried again next time. */
+export function loadBundledWorkbook(): Promise<ParsedWorkbook> {
+  // Served from public/data (npm run gen:workbook), not in the bundle (B10-003). No Vite env in
+  // scripts run with tsx, hence the fallback.
+  const url = `${import.meta.env?.BASE_URL ?? '/'}data/ac-charger-workbook.json`
+  bundledWorkbook ??= fetch(url)
+    .then(async (res) => {
+      if (!res.ok) throw new Error(`The test library could not be loaded (HTTP ${res.status}).`)
+      return (await res.json()) as ParsedWorkbook
+    })
+    .catch((err: unknown) => {
+      bundledWorkbook = null
+      throw err
+    })
+  return bundledWorkbook
 }
 
 const USER_KEY = STORAGE_KEYS.user
