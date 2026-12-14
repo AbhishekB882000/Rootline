@@ -177,7 +177,7 @@ def ble_reconnect(ctx: Any) -> None:
     try:
         drv.disconnect()
     except Exception:
-        pass
+        pass  # reviewed: disconnect before a reboot: the link may already be down
     last: Exception | None = None
     end = ctx.now() + float(ctx.param("boot_wait_s", 60)) + 30
     while ctx.now() < end:
@@ -208,7 +208,7 @@ def ble_scan(ctx: Any, var: Arg, name: Arg) -> None:
     try:
         drv.disconnect()
     except Exception:
-        pass
+        pass  # reviewed: disconnect before a reboot: the link may already be down
     adv = str(name.value(ctx)) if name.string is None else name.text
     t = drv.scan(adv, float(ctx.param("ble_scan_timeout_s", 30)))
     if t is None:

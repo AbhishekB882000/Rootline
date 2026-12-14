@@ -150,7 +150,7 @@ class SimChargePoint:
             if self.ws is not None:
                 self.ws.transport.abort()
         except Exception:
-            pass
+            pass  # reviewed: closing is best effort: the device or handle may already be gone
 
     def on_session_start(self, s: Any) -> None:
         meter = int(round(self.w.energy_dut_kwh * 1000))

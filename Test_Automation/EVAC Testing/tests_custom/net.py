@@ -36,7 +36,7 @@ def wait_progress(ctx: Any, pct: Arg) -> None:
             if float(st.get("progress", 0)) >= want:
                 return True
         except Exception:
-            pass
+            pass  # reviewed: status read failed: it is polled again until the timeout
         if p is not None:
             v = p.state.get("fota_progress")
             return v is not None and float(v) >= want

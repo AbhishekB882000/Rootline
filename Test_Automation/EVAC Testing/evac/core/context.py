@@ -54,6 +54,7 @@ class RunContext:
         self.alarms_run: list[str] = []
         self.uart_run_mark = 0
         self.session = None                        # SessionTracker, set by the runner
+        self.rl_session: Any = None                # the run's Rootline session (set by the runner)
         self.lock = threading.RLock()
         self.expected_outage_until = 0.0           # mains.cut etc.: links may drop until then
         self.config_backup: dict[str, Any] = {}    # BLE values changed by tests: restored at cleanup

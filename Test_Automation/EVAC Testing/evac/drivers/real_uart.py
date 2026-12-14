@@ -70,7 +70,7 @@ class SerialUart(Driver):
                 try:
                     ser.close()
                 except Exception:
-                    pass
+                    pass  # reviewed: closing is best effort: the device or handle may already be gone
                 self._ser = None
                 self.run.publish("uart", {"event": "lost", "error": str(exc)})
 
@@ -82,7 +82,7 @@ class SerialUart(Driver):
             try:
                 self._ser.close()
             except Exception:
-                pass
+                pass  # reviewed: closing is best effort: the device or handle may already be gone
         self._ser = None
         self._ok = False
 

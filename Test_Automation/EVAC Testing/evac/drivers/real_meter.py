@@ -63,7 +63,7 @@ class Em4mMeter(Driver):
             try:
                 self.port.close()
             except Exception:
-                pass
+                pass  # reviewed: closing is best effort: the device or handle may already be gone
         self.port = None
 
     def connected(self) -> bool:

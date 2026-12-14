@@ -80,7 +80,7 @@ def _read_lines(path: Path, t0: float, t1: float) -> list[tuple[float, str]]:
                     continue
                 out.append((t, line[24:].rstrip("\n")))
     except OSError:
-        pass
+        pass  # reviewed: an optional log missing from the run folder: the report shows what exists
     return out
 
 
@@ -128,7 +128,7 @@ def summarise_logs(run_dir: Path, r: TestResult) -> LogSummary:
                         if t is not None and t0 <= t <= t1:
                             s.test_log.append((t, str(data.get("text", ""))))
         except OSError:
-            pass
+            pass  # reviewed: an optional log missing from the run folder: the report shows what exists
     return s
 
 

@@ -1,13 +1,17 @@
 """Print the step log, judges and notes of tests in the newest (or a given) run folder.
 
-    .venv\\Scripts\\python.exe tools\\show_result.py PWR-07 [--dir Results/...]"""
+    .venv\\Scripts\\python.exe tools\\show_result.py PWR-07 [--dir <run folder>]
+
+The newest run is looked for in the Rootline data folder ({dataRoot}\\EVAC). Read only."""
 from __future__ import annotations
 
 import argparse
 import json
+import sys
 from pathlib import Path
 
 APP = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(APP))
 
 
 def main() -> None:
@@ -16,9 +20,10 @@ def main() -> None:
     ap.add_argument("--dir")
     a = ap.parse_args()
     if a.dir:
-        d = APP / a.dir
+        d = Path(a.dir)
     else:
-        d = max((p.parent for p in (APP / "Results").glob("**/results.json")), key=lambda p: p.stat().st_mtime)
+        from evac import paths
+        d = max((p.parent for p in paths.results_root().glob("**/results.json")), key=lambda p: p.stat().st_mtime)
     rows = json.loads((d / "results.json").read_text(encoding="utf-8"))
     print(d)
     for r in rows:

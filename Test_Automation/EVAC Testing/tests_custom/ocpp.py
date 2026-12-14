@@ -125,7 +125,7 @@ def fw_unchanged_after_corrupt(ctx: Any) -> Any:
         try:
             now_v = ctx.drv("ble").read("fw_version")
         except Exception:
-            pass
+            pass  # reviewed: the BLE version read is optional here: the OCPP value decides
     # BootNotification carries 'B:<module>_M:<a.b.c.d>_EM1..' (D-33); BLE 0x52 just a.b.c.d
     same = str(now_v) == str(good_v) or (bool(now_v) and str(now_v) in str(good_v))
     return J(same, now_v, f"= {good_v}")

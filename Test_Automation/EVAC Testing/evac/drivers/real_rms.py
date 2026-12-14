@@ -74,6 +74,7 @@ class RmsBase(Driver):
         self.client_id = ""
         self._lock = threading.Lock()
         self._log_path: Path | None = None
+        self.log_write_errors = 0       # rms.jsonl lines not written [B3-001]
 
     # ---- packets ---------------------------------------------------------------
     def _store(self, topic: str, payload: Any) -> Packet:
@@ -86,10 +87,25 @@ class RmsBase(Driver):
             try:
                 with open(path, "a", encoding="utf-8") as fh:
                     fh.write(json.dumps({k: pkt[k] for k in ("t", "wall", "topic", "type", "payload")}) + "\n")
-            except OSError:
-                pass
+            except OSError as exc:
+                self._log_failed(path, exc)
         self.publish("log", {"test": "rms", "text": f"MQTT {pkt['type'] or topic}"})
         return pkt
+
+    def _log_failed(self, path: Path, exc: OSError) -> None:
+        """LOGGING FAILED [B3-001]: counted, logged, shown in the run log, the session marked failed."""
+        self.log_write_errors += 1
+        if self.log_write_errors > 1:
+            return
+        reason = exc.strerror or str(exc)
+        log.error("LOGGING FAILED: %s: %s", path, reason)
+        self.publish("log", {"test": "rms", "text": f"LOGGING FAILED: {Path(path).name}: {reason}"})
+        session = getattr(self.run, "rl_session", None)
+        if session is not None:
+            try:
+                session.mark_failed(f"log write error: {Path(path).name}: {reason}")
+            except OSError as exc2:
+                log.error("could not record the failure in session.json: %s", exc2)
 
     def device_packets(self, msg_type: str | None = None, since_t: float | None = None) -> list[Packet]:
         with self._lock:
@@ -220,7 +236,7 @@ class RmsDriver(RmsBase):
             try:
                 self.session.stop()
             except Exception:
-                pass
+                pass  # reviewed: stopping the RMS session at close: it ends itself when the run ends
         self.session = None
 
     def connected(self) -> bool:

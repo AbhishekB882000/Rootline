@@ -301,7 +301,7 @@ class Watchdog(threading.Thread):
                     vals = vals if isinstance(vals, list) else [vals]
                     current = max([float(v) for v in vals] + ([current] if current is not None else []))
                 except Exception:
-                    pass
+                    pass  # reviewed: an optional meter reading: the check goes on with the values it has
         if temp is not None and not (-30.0 <= float(temp) <= 140.0):
             temp = None                      # an open/shorted NTC is a sensor fault, not a temperature
         return current, temp
@@ -478,6 +478,7 @@ class Runner:
         from ..util import atomic_write_json
         atomic_write_json(self.run_dir / "profile.json", self.profile)
         self.raw = RawLogs(self.run_dir, self.bus, self.session)
+        self.rc.rl_session = self.session             # drivers that write their own file report errors to it
         if self.sim:
             from ..sim.bench import SimBench
             self.bench = SimBench(self.rc)
@@ -494,7 +495,7 @@ class Runner:
             if self.rc.drivers.available("uart"):
                 self.rc.uart_run_mark = 0
         except Exception:
-            pass
+            pass  # reviewed: no UART driver: nothing to reset
 
     def shutdown(self) -> None:
         for t in (self.watchdog, self.monitor):
@@ -505,7 +506,7 @@ class Runner:
             if load is not None:
                 load.off()
         except Exception:
-            pass
+            pass  # reviewed: best-effort load OFF in cleanup: the driver logs its own errors
         self.rc.drivers.close_all()
         if self.bench is not None:
             self.bench.stop()
@@ -755,7 +756,7 @@ class Runner:
                 try:
                     load.off()
                 except Exception:
-                    pass
+                    pass  # reviewed: best-effort load OFF in cleanup: the driver logs its own errors
         rc.current = None
 
     def _csms_baseline(self, ctx: TestContext) -> None:

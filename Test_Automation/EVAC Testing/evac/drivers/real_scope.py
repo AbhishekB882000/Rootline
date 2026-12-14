@@ -59,7 +59,7 @@ class KeysightScope(Driver):
             try:
                 self.inst.close()
             except Exception:
-                pass
+                pass  # reviewed: closing is best effort: the device or handle may already be gone
         self.inst = None
 
     def connected(self) -> bool:
@@ -155,7 +155,7 @@ class KeysightScope(Driver):
             try:
                 self.inst.timeout = old_timeout
             except Exception:
-                pass
+                pass  # reviewed: restoring the timeout of a link that may be gone
         q = {"top": ":MEASure:VTOP? CHANnel{ch}", "base": ":MEASure:VBASe? CHANnel{ch}",
              "vpp": ":MEASure:VPP? CHANnel{ch}", "mean": ":MEASure:VAVerage? DISPlay,CHANnel{ch}",
              "frequency": ":MEASure:FREQuency? CHANnel{ch}", "duty": ":MEASure:DUTYcycle? CHANnel{ch}",

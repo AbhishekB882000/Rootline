@@ -126,7 +126,7 @@ class BuiltinCsms(Driver):
                 try:
                     self._tunnel.kill()
                 except Exception:
-                    pass
+                    pass  # reviewed: the tunnel process may have exited already
         self._tunnel = None
 
     @property
@@ -139,7 +139,7 @@ class BuiltinCsms(Driver):
             try:
                 self.server.close()
             except Exception:
-                pass
+                pass  # reviewed: closing is best effort: the device or handle may already be gone
         self.server = None
 
     def connected(self) -> bool:

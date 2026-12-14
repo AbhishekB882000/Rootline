@@ -141,7 +141,7 @@ def csms(_s: dict[str, Any]) -> Result:
             if not ip.startswith("127.") and ip not in addrs:
                 addrs.append(ip)
     except OSError:
-        pass
+        pass  # reviewed: no local addresses from the resolver: the list stays as it is
     opts = [{"value": ip, "label": f"{ip} (this PC)"} for ip in addrs]
     msg = "" if opts else "No network address found. Connect this PC to the charger's network."
     return {"fields": {"public_host": opts}, "message": msg}

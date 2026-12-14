@@ -183,7 +183,7 @@ class UartParser:
             try:
                 self.on_line(line)
             except Exception:
-                pass
+                pass  # reviewed: a listener error must not stop the UART reader
 
     def _extract(self, line: Line) -> None:
         text = line.text

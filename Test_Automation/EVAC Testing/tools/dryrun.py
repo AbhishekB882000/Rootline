@@ -5,14 +5,19 @@
     .venv\\Scripts\\python.exe tools\\dryrun.py --groups OCPP
 
 Prints the verdicts per variant and lists every FAIL / ERROR. 'code errors' are ERRORs caused by a
-Python exception (a bug in this tool, not a simulated charger fault); the exit code is 1 if any."""
+Python exception (a bug in this tool, not a simulated charger fault); the exit code is 1 if any.
+
+It uses its own Rootline config in a temporary folder (the real config is never touched); the runs
+are sessions in ``--out`` (a data folder, default a temporary folder): never the program folder."""
 from __future__ import annotations
 
 import argparse
 import copy
 import json
 import logging
+import os
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -52,9 +57,17 @@ def main() -> int:
     ap.add_argument("--variant", nargs="*")
     ap.add_argument("--tests", nargs="*")
     ap.add_argument("--groups", nargs="*")
+    ap.add_argument("--out", help="data folder for the run sessions (default: a temporary folder)")
     ap.add_argument("--quiet", action="store_true")
     args = ap.parse_args()
     logging.basicConfig(level=logging.WARNING, format="%(levelname)s %(name)s: %(message)s")
+    from rootline_common import config as rl_config
+    from rootline_common import paths as rl_paths
+    tmp = Path(tempfile.mkdtemp(prefix="evac_dryrun_"))
+    root = Path(args.out).resolve() if args.out else tmp / "data"
+    os.environ[rl_paths.CONFIG_DIR_ENV] = str(tmp / "config")      # never the real %APPDATA%\Rootline
+    rl_config.set_data_root(root, actor="EVAC dry run")
+    print(f"Run sessions in {root / 'EVAC'}")
     from evac import catalogue
     from evac.core.runner import Runner
     cat = catalogue.load()
@@ -63,7 +76,6 @@ def main() -> int:
             print(i)
         return 1
     variants = args.variant or list(cat.variants)
-    root = APP / "Results" / "_dryrun"
     total_code_errors = 0
     summary = {}
     for v in variants:
@@ -73,7 +85,7 @@ def main() -> int:
             ids = [t.id for t in cat.tests if (args.tests and (t.id in args.tests or t.parent in args.tests))
                    or (args.groups and t.group in args.groups)]
         t0 = time.time()
-        r = Runner(cat, prof, results_root=root)
+        r = Runner(cat, prof)
         try:
             r.run(ids)
         finally:
@@ -84,16 +96,17 @@ def main() -> int:
             counts[res.verdict.value] = counts.get(res.verdict.value, 0) + 1
         code = [res for res in latest.values() if res.verdict.value == "ERROR" and any(c in res.reason for c in CODE_ERRORS)]
         total_code_errors += len(code)
-        summary[v] = {"counts": counts, "seconds": round(time.time() - t0, 1), "dir": str(r.run_dir.relative_to(APP)),
+        summary[v] = {"counts": counts, "seconds": round(time.time() - t0, 1), "dir": str(r.run_dir.relative_to(root)),
                       "code_errors": len(code)}
-        print(f"\n=== {v}: {counts}  ({time.time() - t0:.0f} s real)  {r.run_dir.relative_to(APP)}")
+        print(f"\n=== {v}: {counts}  ({time.time() - t0:.0f} s real)  {r.run_dir.relative_to(root)}")
         if not args.quiet:
             for res in sorted(latest.values(), key=lambda x: x.id):
                 if res.verdict.value in ("FAIL", "ERROR"):
                     print(f"  {res.verdict.value:5} {res.id:18} {res.reason[:220]}")
         for res in code:
             print(f"  CODE ERROR {res.id}: {res.reason}\n{res.error[-1500:]}")
-    (root / "summary.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
+    with open(root / f"dryrun_summary_{os.getpid()}.json", "x", encoding="utf-8") as f:    # the dry run's own folder
+        f.write(json.dumps(summary, indent=2))
     print("\nSUMMARY", json.dumps(summary, indent=1))
     return 1 if total_code_errors else 0
 

@@ -23,8 +23,7 @@ CATALOGUE_FILE = APP_DIR / "catalogue" / "test_catalogue.yaml"
 CONFIG_DIR = APP_DIR / "config"            # shipped maps, read only
 PROFILES_DIR = APP_DIR / "profiles"        # shipped profiles, read only
 DOCS_DIR = APP_DIR / "docs"
-#: Before Rootline 2 (kept on disk, never written): runs, the cert record, RMS client certificates.
-LEGACY_RESULTS_DIR = APP_DIR / "Results"
+#: Before Rootline 2 (kept on disk, never written): the cert record. Old Results\ runs stay where they are.
 OLD_CERT_STATE = CONFIG_DIR / "rms_certs_installed.json"
 TEST_CA_NAME = "EVAC-test-ca"
 TEST_AUTOMATION_DIR = APP_DIR.parent

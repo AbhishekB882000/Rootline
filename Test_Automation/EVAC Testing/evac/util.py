@@ -33,7 +33,7 @@ def atomic_write_text(path: Path, text: str) -> None:
             try:
                 os.remove(tmp)
             except OSError:
-                pass
+                pass  # reviewed: removing the temporary file after a failed write: that error is raised
 
 
 def atomic_write_json(path: Path, data: Any) -> None:

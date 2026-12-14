@@ -244,7 +244,7 @@ class MockCsms:
             try:
                 self._conn.transport.abort()
             except Exception:
-                pass
+                pass  # reviewed: closing is best effort: the device or handle may already be gone
         self._server.close()
         try:
             await asyncio.wait_for(self._server.wait_closed(), 5)
@@ -258,7 +258,7 @@ class MockCsms:
                 self._http.shutdown()
                 self._http.server_close()
             except Exception:
-                pass
+                pass  # reviewed: closing is best effort: the device or handle may already be gone
             self._http = None
         try:
             self._loop.call_soon_threadsafe(self._loop.stop)
@@ -306,7 +306,7 @@ class MockCsms:
             try:
                 self._conn.transport.abort()
             except Exception:
-                pass
+                pass  # reviewed: replacing the old connection: it may already be gone
         self._conn = connection
         self.cp_id = connection.request.path.rstrip("/").split("/")[-1]
         t = self.clock.now()

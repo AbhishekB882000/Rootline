@@ -43,7 +43,7 @@ def ensure(kind: str = "test_ca", host: str | None = None, folder: Path | None =
             if cert.not_valid_after_utc > timeutil.now().astimezone(dt.timezone.utc) + dt.timedelta(days=7):
                 return out
         except Exception:
-            pass
+            pass  # reviewed: an unreadable or expiring test CA is made again below
 
     now = timeutil.now().astimezone(dt.timezone.utc)
     ca_key = ec.generate_private_key(ec.SECP256R1())

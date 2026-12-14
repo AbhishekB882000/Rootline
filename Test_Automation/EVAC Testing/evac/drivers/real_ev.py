@@ -111,7 +111,7 @@ class IoCardEv(Driver):
             try:
                 sim.card.close()
             except Exception:
-                pass
+                pass  # reviewed: closing is best effort: the device or handle may already be gone
             raise InstrumentUnavailable(f"ev: IO card on {card_settings.label}: {result.message} {result.error}".strip())
         self.sim, self.vmap = sim, vmap
         self._state = sim.voltage_of(result.relays_after) or ""

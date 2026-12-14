@@ -185,7 +185,7 @@ def _read_events(run_dir: Path) -> list[dict[str, Any]]:
                 except (ValueError, KeyError, TypeError):
                     continue
     except OSError:
-        pass
+        pass  # reviewed: an optional log missing from the run folder: the report shows what exists
     return out
 
 
