@@ -3,10 +3,10 @@ from __future__ import annotations
 
 import logging
 import sys
-from logging.handlers import RotatingFileHandler
 from types import TracebackType
 
 from PySide6.QtWidgets import QApplication, QMessageBox
+from rootline_common import applog, lifecycle, runinfo
 
 from . import __version__, config, settings
 from .link import SerialLink
@@ -18,19 +18,12 @@ logger = logging.getLogger("serial_dbg")
 
 
 def configure_logging() -> None:
-    handlers: list[logging.Handler] = [logging.StreamHandler()]
+    """The app log goes to %LOCALAPPDATA%\\Rootline\\Logs\\SERIAL.log (never the program folder)."""
     try:
-        config.LOG_DIR.mkdir(parents=True, exist_ok=True)
-        handlers.append(
-            RotatingFileHandler(config.LOG_FILE, maxBytes=2_000_000, backupCount=3, encoding="utf-8")
-        )
+        applog.setup(config.CODE)
     except OSError as exc:
-        print(f"File logging disabled: {exc}", file=sys.stderr)
-    logging.basicConfig(
-        level=logging.INFO,
-        format="%(asctime)s %(levelname)-7s %(name)s: %(message)s",
-        handlers=handlers,
-    )
+        logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)-7s %(name)s: %(message)s")
+        logger.error("File logging disabled: %s", exc)
 
 
 def _install_excepthook() -> None:
@@ -41,7 +34,7 @@ def _install_excepthook() -> None:
             QMessageBox.critical(
                 None,
                 "Unexpected error",
-                f"{exc_type.__name__}: {exc}\n\nDetails were written to {config.LOG_FILE}.",
+                f"{exc_type.__name__}: {exc}\n\nDetails were written to {applog.log_file(config.CODE)}.",
             )
 
     sys.excepthook = hook
@@ -63,9 +56,12 @@ def run() -> int:
 
     link = SerialLink()
     window = MainWindow(link)
+    lifecycle.install_shutdown(window.emergency_stop)  # logoff / shutdown / console closed: 'aborted'
     window.show()
+    runinfo.register(config.CODE)
     try:
         return app.exec()
     finally:
         link.shutdown()
+        runinfo.unregister(config.CODE)
         logger.info("%s stopped", config.APP_NAME)

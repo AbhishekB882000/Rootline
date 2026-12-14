@@ -38,6 +38,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Callable
 
+from .. import clock as wall_clock
 from . import catalog
 from .blocks import CALENDAR, HEAP, Block
 from .catalog import CATEGORIES, DeviceState, Rule, at_base, at_meaning, guess_severity, worst
@@ -180,7 +181,7 @@ class MessageDecoder:
         self._seq = 0
         self.state = DeviceState()
         self.memory: dict[str, object] = {}
-        self.now = datetime.now()
+        self.now = wall_clock.now()
         self.mood: str | None = None
         self.counts: dict[str, int] = {key: 0 for key in CATEGORIES}  # live messages per category
         self.severity_counts: dict[str, int] = {key: 0 for key in catalog.SEVERITIES}

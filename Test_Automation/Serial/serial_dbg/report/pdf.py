@@ -14,7 +14,7 @@ from pathlib import Path
 from PySide6.QtCore import QMarginsF, QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QFont, QFontMetricsF, QPageSize, QPainter, QPdfWriter, QPen, QPolygonF
 
-from .. import config, params
+from .. import clock, config, params
 from .recorder import Measure, SessionReport, duration_text
 
 TITLE = "Serial Debug Dashboard"
@@ -305,7 +305,7 @@ def report_path_for(log_path: Path) -> Path:
 def write_pdf(report: SessionReport, path: Path, generated: datetime | None = None) -> Path:
     """Write the report; raises OSError when the file can't be written."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    doc = _Doc(path, generated or datetime.now())
+    doc = _Doc(path, generated or clock.now())
     try:
         _summary_page(doc, report)
         _measurements(doc, report)

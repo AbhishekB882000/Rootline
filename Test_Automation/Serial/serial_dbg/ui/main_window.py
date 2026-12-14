@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
     QFileDialog,
     QFrame,
     QHBoxLayout,
+    QInputDialog,
     QLabel,
     QMainWindow,
     QScrollArea,
@@ -25,7 +26,13 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .. import config, settings
+from rootline_common import naming
+from rootline_common import paths as rl_paths
+from rootline_common import ui as rl_ui
+from rootline_common.errors import DataRootNotSet, DataRootUnavailable
+from rootline_common.session import Session as RunSession
+
+from .. import clock, config, settings
 from ..capture import raw_path_for
 from ..link import LinkState, PortSettings, SerialLink
 from ..replay_player import ReplayPlayer
@@ -53,6 +60,7 @@ class MainWindow(QMainWindow):
 
         self._link = link
         self._session = Session()
+        self._run: RunSession | None = None  # the Rootline session while logging (folder, session.json, index)
         self._replay = ReplayPlayer(self)
         self._saved = settings.load()
         self._last_chart = 0.0
@@ -206,7 +214,7 @@ class MainWindow(QMainWindow):
 
     @Slot(object, str)
     def _on_link_state(self, state: LinkState, detail: str) -> None:
-        now = datetime.now()
+        now = clock.now()
         self._connection.set_state(state, detail)
         self._replay_card.set_running(self._replay.running, allowed=state is LinkState.DISCONNECTED)
         if state is LinkState.CONNECTED:
@@ -236,30 +244,41 @@ class MainWindow(QMainWindow):
     # ---- logging --------------------------------------------------------------
 
     def _start_logging(self, after_connect: bool = False) -> None:
-        folder = Path(self._saved.capture_dir)
-        if not folder.is_dir():  # saved on another PC, or a drive that is gone
-            folder = config.CAPTURE_DIR
-            folder.mkdir(parents=True, exist_ok=True)
-        suggestion = folder / f"serial_{datetime.now():%Y%m%d_%H%M%S}.log"
-        title = "Connected - choose where to save the log" if after_connect else "Save the serial log as"
-        chosen, _ = QFileDialog.getSaveFileName(self, title, str(suggestion), "Log files (*.log);;All files (*)")
-        if not chosen:
+        """Logging starts a Rootline session: {dataRoot}\\SERIAL\\<YYYY-MM>\\SERIAL_<COM>_<start>_UTC+HHMM\\."""
+        not_logging = "Connected, not logging. Data is shown but not saved - use Start Logging to save it."
+        try:
+            rl_ui.require_data_root(parent=self)
+        except DataRootNotSet:
             if after_connect:
-                self._banner.show_message("Connected, not logging. Data is shown but not saved - "
-                                          "use Start Logging to save it.", "info")
+                self._banner.show_message(not_logging, "info")
             return
-        path = Path(chosen)
-        if not path.suffix:
-            path = path.with_suffix(".log")
+        except DataRootUnavailable as exc:
+            self._banner.show_message(str(exc), "danger")
+            return
+        title = "Connected - start logging" if after_connect else "Start logging"
+        label, ok = QInputDialog.getText(self, title, "Optional label, added to the log file name\n"
+                                         "(e.g. board or test name). Leave empty for none:")
+        if not ok:
+            if after_connect:
+                self._banner.show_message(not_logging, "info")
+            return
+        port = self._link.settings.summary if self._link.settings else "no port"
+        device = self._link.settings.port if self._link.settings else "NA"
+        label = naming.safe_part(label)
+        try:
+            run = RunSession.start(config.CODE, device, meta={"port": port, "label": label or None})
+        except (DataRootNotSet, DataRootUnavailable) as exc:
+            self._banner.show_message(str(exc), "danger")
+            return
+        path = run.path(f"{run.stem}_{label}.log" if label else f"{run.stem}.log")
         try:
             self._session.capture.start(path)
         except OSError as exc:
-            self._banner.show_message(f"Could not open {path}: {exc}", "danger")
+            run.finish("failed", {"reason": f"could not create the log: {exc}"})
+            self._banner.show_message(f"Could not create {path}: {exc}", "danger")
             return
-        self._saved.capture_dir = str(path.parent)
-        settings.save(self._saved)
-        now = datetime.now()
-        port = self._link.settings.summary if self._link.settings else "no port"
+        self._run = run
+        now = clock.now()
         self._session.recorder = SessionRecorder(path, now, port, self._session.decoder.stats)
         self._note(f"Logging started ({port}) - log file {path.name}", now, "success")
         if self._link.state is LinkState.CONNECTED:
@@ -268,23 +287,43 @@ class MainWindow(QMainWindow):
         self._log_pill.set_tone("Logging", "success")
         self._banner.show_message(f"Logging to {path} (raw bytes: {raw_path_for(path).name}).", "success")
 
-    def _stop_logging(self) -> None:
+    def _stop_logging(self, status: str = "completed", reason: str | None = None) -> None:
         capture = self._session.capture
         if not capture.active:
             return
         path = capture.path
-        self._flush_stream(datetime.now())
-        now = datetime.now()
-        self._note("Logging stopped", now)
-        bytes_written = capture.bytes
+        self._flush_stream(clock.now())
+        if not capture.active:  # the last write failed: _logging_failed has closed the session
+            return
+        now = clock.now()
+        self._note("Logging stopped" + (f" ({reason})" if reason else ""), now)
+        lines, bytes_written = capture.lines, capture.bytes
         capture.stop()
         self._logging.set_logging(None)
         self._log_pill.set_tone("Not logging", "neutral")
         report = self._finish_report(now, bytes_written)
+        self._end_run(status, {"lines": lines, "bytes": bytes_written, "report": report.name if report else None,
+                               **({"reason": reason} if reason else {})})
         if report is None:
             self._banner.show_message(f"Log saved: {path}", "info")
         else:
             self._banner.show_message(f"Log saved: {path}\nSession report: {report}", "success")
+
+    def _end_run(self, status: str, summary: dict) -> None:
+        run, self._run = self._run, None
+        if run is None:
+            return
+        try:
+            run.finish(status, summary)
+        except OSError as exc:  # the drive went away: session.json can't be updated
+            logger.error("Could not record the end of the session: %s", exc)
+
+    def emergency_stop(self) -> None:
+        """Logoff, shutdown or the console closed (another thread, ~5 s): close the files, record 'aborted'."""
+        self._session.capture.stop()
+        run, self._run = self._run, None
+        if run is not None:
+            run.abort("closed (logoff, shutdown or console window)")
 
     def _finish_report(self, now: datetime, bytes_written: int) -> Path | None:
         """Write the session report PDF next to the log; None if there is none or it failed."""
@@ -300,12 +339,20 @@ class MainWindow(QMainWindow):
             return None
 
     def _logging_failed(self, exc: OSError) -> None:
+        """A write failed: the capture is stopped (capture.CaptureError). Shown in red, and the session is failed."""
         self._logging.set_logging(None)
-        self._log_pill.set_tone("Log error", "danger")
-        self._banner.show_message(str(exc), "danger")
+        self._log_pill.set_tone("LOGGING FAILED", "danger")
+        self._banner.show_message(f"LOGGING FAILED: {exc}", "danger")
+        if self._run is not None:
+            try:
+                self._run.mark_failed(f"log write error: {exc}")
+            except OSError as exc2:
+                logger.error("Could not record the failure in session.json: %s", exc2)
         if self._session.recorder is not None:
-            self._session.recorder.note(f"Logging failed: {exc}", datetime.now(), "danger")
-            self._finish_report(datetime.now(), self._session.capture.bytes)
+            self._session.recorder.note(f"Logging failed: {exc}", clock.now(), "danger")
+            self._finish_report(clock.now(), self._session.capture.bytes)
+        self._end_run("failed", {"reason": f"log write error: {exc}", "lines": self._session.capture.lines,
+                                 "bytes": self._session.capture.bytes})
 
     def _note(self, text: str, at: datetime, tone: str = "neutral") -> None:
         if self._session.recorder is not None:
@@ -318,7 +365,11 @@ class MainWindow(QMainWindow):
     # ---- replay ---------------------------------------------------------------
 
     def _open_replay(self) -> None:
-        start = str(Path(self._saved.capture_dir)) if Path(self._saved.capture_dir).exists() else str(config.APP_DIR)
+        try:
+            folder = rl_paths.data_root() / config.CODE
+            start = str(folder if folder.is_dir() else Path.home())
+        except DataRootNotSet:
+            start = str(Path.home())
         chosen, _ = QFileDialog.getOpenFileName(self, "Replay a log", start, "Logs (*.log *.txt);;All files (*)")
         if chosen:
             self._start_replay(Path(chosen))
@@ -345,7 +396,7 @@ class MainWindow(QMainWindow):
 
     @Slot()
     def _on_replay_finished(self) -> None:
-        self._flush_stream(datetime.now())
+        self._flush_stream(clock.now())
         stats = self._session.decoder.stats
         name = self._replay.path.name if self._replay.path else "log"
         unrecognised = self._session.messages.counts["other"]
@@ -365,7 +416,7 @@ class MainWindow(QMainWindow):
 
     @Slot()
     def _on_tick(self) -> None:
-        now = datetime.now()
+        now = clock.now()
         lines, blocks = self._session.take_updates()
         if lines:
             self._dashboard.raw_log.append(lines)
@@ -383,7 +434,7 @@ class MainWindow(QMainWindow):
         self._refresh_live_state(now)
 
     def _refresh_live_state(self, now: datetime | None = None) -> None:
-        now = now or datetime.now()
+        now = now or clock.now()
         state = self._link.state
         tone = {LinkState.CONNECTED: "success", LinkState.LOST: "warning"}.get(state, "neutral")
         port = self._link.settings.summary if self._link.settings else ""
@@ -417,6 +468,6 @@ class MainWindow(QMainWindow):
         self._tick.stop()
         self._replay.stop()
         if self._session.capture.active:
-            self._stop_logging()
+            self._stop_logging("aborted", "window closed")
         self._link.shutdown()
         super().closeEvent(event)

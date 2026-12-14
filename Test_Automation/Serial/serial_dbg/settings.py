@@ -1,10 +1,16 @@
-"""Remember the last port settings and capture folder between runs (data/serial_settings.json)."""
+"""Remember the last port settings and theme between runs: %APPDATA%\\Rootline\\config.json, tools.SERIAL.
+
+An old data/serial_settings.json next to the program is moved there on the first start [A1-001].
+Logs are not chosen here any more: they go to the Rootline data folder.
+"""
 from __future__ import annotations
 
-import json
 import logging
 from dataclasses import asdict, dataclass, fields
-from pathlib import Path
+
+from rootline_common import config as rl_config
+from rootline_common import migrate
+from rootline_common.errors import ConfigError
 
 from . import config
 
@@ -18,17 +24,14 @@ class SavedSettings:
     data_bits: int = config.DEFAULT_DATA_BITS
     parity: str = config.DEFAULT_PARITY
     stop_bits: str = config.DEFAULT_STOP_BITS
-    capture_dir: str = str(config.CAPTURE_DIR)
     theme: str = "dark"  # "dark" or "light"
 
 
-def load(path: Path = config.SETTINGS_FILE) -> SavedSettings:
+def load() -> SavedSettings:
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except FileNotFoundError:
-        return SavedSettings()
-    except (OSError, ValueError) as exc:
-        logger.warning("Ignoring %s: %s", path, exc)
+        data = migrate.migrate_settings(config.CODE, config.OLD_SETTINGS_FILE)
+    except (OSError, ConfigError) as exc:
+        logger.warning("Settings not loaded, defaults used: %s", exc)
         return SavedSettings()
     known = {f.name for f in fields(SavedSettings)}
     defaults = SavedSettings()
@@ -36,9 +39,8 @@ def load(path: Path = config.SETTINGS_FILE) -> SavedSettings:
     return SavedSettings(**values)
 
 
-def save(settings: SavedSettings, path: Path = config.SETTINGS_FILE) -> None:
+def save(settings: SavedSettings) -> None:
     try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps(asdict(settings), indent=2), encoding="utf-8")
-    except OSError as exc:
-        logger.warning("Could not save %s: %s", path, exc)
+        rl_config.save_tool_settings(config.CODE, asdict(settings))
+    except (OSError, ConfigError) as exc:
+        logger.warning("Could not save the settings: %s", exc)

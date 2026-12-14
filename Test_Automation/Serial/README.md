@@ -27,9 +27,11 @@ Rootline portal (Test Automation → Testing Tools → Launch).
 
 1. Plug in the USB-serial adapter. The **COM port** list updates by itself (↻ forces a refresh).
 2. Set **Baud rate / Data bits / Parity / Stop bits** (default 115200 8N1) and click **Connect**.
-3. The app then asks where to save the log. Logging starts only after you confirm; cancel to
-   watch without saving (**Start Logging** later). **Stop Logging** closes the file and writes
-   the PDF session report next to it; **Clear Log** only clears the on-screen raw log.
+3. The app then asks for an optional **label** (e.g. the board or test name). Logging starts
+   only after you confirm; cancel to watch without saving (**Start Logging** later). The log goes
+   to the Rootline data folder (see *Where are my files?*); the first time, the app asks you to
+   choose that folder. **Stop Logging** closes the file and writes the PDF session report next to
+   it; **Clear Log** only clears the on-screen raw log.
 4. **Live Decoder** (first tab): every line decoded into a readable message (see below).
    **Temperature Dashboard**: KPI cards, trends (1 min – 1 h window, series toggles), RTOS heap,
    firmware flags, device and PC timestamps, and the raw packet log (newest lines highlighted).
@@ -57,6 +59,28 @@ Rootline portal (Test Automation → Testing Tools → Launch).
   `.log` / `.raw` files keep the exact bytes. Don't share them outside the team.
 
 **Light mode / Dark mode** (top right) switches the theme instantly; the choice is remembered.
+
+## Where are my files?
+
+In your Rootline data folder: `{dataRoot}\SERIAL\<YYYY-MM>\<session>\`. Set or change it in the
+portal under Settings. Each Start Logging → Stop Logging is one session:
+
+```
+SERIAL\2026-12\SERIAL_COM7_2026-12-14_09-30-05_UTC+0530\
+    SERIAL_COM7_2026-12-14_09-30-05_UTC+0530_<label>.log          timestamped lines
+    SERIAL_COM7_2026-12-14_09-30-05_UTC+0530_<label>.raw          the exact received bytes
+    SERIAL_COM7_2026-12-14_09-30-05_UTC+0530_<label>_report.pdf   session report
+    session.json                                                  start, end, status, port, counts
+```
+
+- Each line starts with the PC time in ISO 8601 with the UTC offset:
+  `2026-12-14T09:30:05.123+05:30 [RX] - …`. **Open log…** also replays logs saved before this
+  change (Docklight layout `14-12-2026 09:30:05.123 [RX] - …`).
+- If the log can't be written (drive full or removed), logging stops with a red
+  **LOGGING FAILED** banner and the session is recorded as `failed`.
+- Closing the window while logging records the session as `aborted` ("window closed").
+- Port settings and the theme are remembered in `%APPDATA%\Rootline\config.json`; the app log
+  is `%LOCALAPPDATA%\Rootline\Logs\SERIAL.log`. Nothing is written in the program folder.
 
 If the cable is pulled, the state turns **Device lost**; the port reopens automatically when
 the same COM port returns (log file stays open). **Disconnect** stops waiting.
@@ -191,7 +215,7 @@ Firmware issues the decoder flags (seen in a real capture):
   `data/sample_session.log` is a cleaned-up boot-to-MQTT session (fake secrets and IDs);
   `data/sample_debug.log` is the original temperature-block reference.
 - **Unit tests**: `.venv\Scripts\python.exe -m unittest discover -s tests -t .`
-- **Real device**: connect, confirm the log location, and compare the KPI cards / Decoded
+- **Real device**: connect, start logging, and compare the KPI cards / Decoded
   Blocks with the raw packet log.
 
 ## Layout

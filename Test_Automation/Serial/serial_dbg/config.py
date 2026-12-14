@@ -4,11 +4,9 @@ from __future__ import annotations
 from pathlib import Path
 
 APP_NAME = "Serial Debug"
-APP_DIR = Path(__file__).resolve().parent.parent
-LOG_DIR = APP_DIR / "logs"  # application log (not captures)
-LOG_FILE = LOG_DIR / "serial_debug.log"
-CAPTURE_DIR = APP_DIR / "captures"  # default folder offered for session logs
-SETTINGS_FILE = APP_DIR / "data" / "serial_settings.json"  # last port settings
+CODE = "SERIAL"  # Rootline tool code: sessions go to {dataRoot}\SERIAL\, the app log to %LOCALAPPDATA%\Rootline\Logs
+APP_DIR = Path(__file__).resolve().parent.parent  # read-only program files (samples); never written
+OLD_SETTINGS_FILE = APP_DIR / "data" / "serial_settings.json"  # before Rootline 1.0; moved to config.json once
 SAMPLE_LOG = APP_DIR / "data" / "sample_debug.log"  # temperature blocks only (decoder tests)
 SAMPLE_SESSION_LOG = APP_DIR / "data" / "sample_session.log"  # boot, modem, network, OCPP, MQTT + temperature
 

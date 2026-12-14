@@ -1,4 +1,8 @@
-"""Session log on disk: timestamped lines (.log) plus the exact received bytes (.raw)."""
+"""Session log on disk: timestamped lines (.log) plus the exact received bytes (.raw).
+
+Both files are new files in the Rootline session folder (opened with "x": nothing is ever
+overwritten or appended to an older log). Each line starts with the PC time, ISO 8601 with the
+UTC offset: ``2026-12-14T09:30:05.123+05:30 [RX] - text`` [A3-005]."""
 from __future__ import annotations
 
 import logging
@@ -6,15 +10,15 @@ from datetime import datetime
 from pathlib import Path
 from typing import BinaryIO, TextIO
 
+from . import clock
 from .decode.framer import Line
 
 logger = logging.getLogger(__name__)
 
-TIMESTAMP = "%d-%m-%Y %H:%M:%S.%f"  # same layout as Docklight: 02-11-2026 10:53:11.267
-
 
 def stamp(at: datetime) -> str:
-    return at.strftime(TIMESTAMP)[:-3]
+    """2026-12-14T09:30:05.123+05:30 (replay also reads the older Docklight layout)."""
+    return clock.iso(at)
 
 
 def raw_path_for(path: Path) -> Path:
@@ -38,12 +42,12 @@ class CaptureLog:
         return self._text is not None
 
     def start(self, path: Path) -> None:
-        """Open (append to) ``path`` and its ``.raw`` companion. Raises OSError."""
+        """Create ``path`` and its ``.raw`` companion (new files only). Raises OSError."""
         self.stop()
         path.parent.mkdir(parents=True, exist_ok=True)
-        text = path.open("a", encoding="utf-8", newline="\n")
+        text = path.open("x", encoding="utf-8", newline="\n")
         try:
-            raw = raw_path_for(path).open("ab")
+            raw = raw_path_for(path).open("xb")
         except OSError:
             text.close()
             raise

@@ -8,13 +8,12 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
-from datetime import datetime
 from enum import Enum
 
 from PySide6.QtCore import QIODevice, QObject, QTimer, Signal, Slot
 from PySide6.QtSerialPort import QSerialPort, QSerialPortInfo
 
-from . import config
+from . import clock, config
 
 logger = logging.getLogger(__name__)
 
@@ -150,7 +149,7 @@ class SerialLink(QObject):
     def _on_ready_read(self) -> None:
         data = self._port.readAll().data()
         if data:
-            self.data_received.emit(bytes(data), datetime.now())
+            self.data_received.emit(bytes(data), clock.now())
 
     @Slot(QSerialPort.SerialPortError)
     def _on_error(self, code: QSerialPort.SerialPortError) -> None:

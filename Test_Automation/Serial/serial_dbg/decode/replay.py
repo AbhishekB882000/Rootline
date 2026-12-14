@@ -1,8 +1,9 @@
 """Read a saved log back as received chunks, to replay it through the decoder.
 
 Understands:
-- this app's capture (``02-11-2026 10:53:11.267 [RX] - text``, one line per entry),
-- Docklight ASCII logs (same prefix; control bytes written as ``<CR>``, ``<LF>``; a chunk can
+- this app's capture (``2026-12-14T09:30:05.123+05:30 [RX] - text``, one line per entry; logs
+  saved before Rootline 1.0 use the Docklight layout below),
+- Docklight ASCII logs (``02-11-2026 10:53:11.267 [RX] - text``; control bytes written as ``<CR>``, ``<LF>``; a chunk can
   continue on following lines without a prefix),
 - plain text logs straight from the device (one line per entry, no timestamps).
 """
@@ -13,7 +14,8 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
-_PREFIX = re.compile(r"^(?P<stamp>\d{2}[-/.]\d{2}[-/.]\d{4} \d{2}:\d{2}:\d{2}[.,]\d{3}) \[(?P<dir>[A-Z]{2}|--)\] - ?"
+_PREFIX = re.compile(r"^(?P<stamp>\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}(?:[+-]\d{2}:\d{2}|Z)?"
+                     r"|\d{2}[-/.]\d{2}[-/.]\d{4} \d{2}:\d{2}:\d{2}[.,]\d{3}) \[(?P<dir>[A-Z]{2}|--)\] - ?"
                      r"(?P<rest>.*)$")
 _MARKER = re.compile(r"<(CR|LF|TAB|NUL|[0-9A-Fa-f]{2})>")
 _NAMED = {"CR": b"\r", "LF": b"\n", "TAB": b"\t", "NUL": b"\x00"}
@@ -27,6 +29,12 @@ class Chunk:
 
 
 def _parse_stamp(text: str) -> datetime | None:
+    """The logged wall-clock time (naive), from either layout."""
+    if "T" in text:
+        try:
+            return datetime.fromisoformat(text.replace("Z", "+00:00")).replace(tzinfo=None)
+        except ValueError:
+            return None
     normalised = re.sub(r"[/.]", "-", text[:10]) + text[10:].replace(",", ".")
     try:
         return datetime.strptime(normalised, "%d-%m-%Y %H:%M:%S.%f")
