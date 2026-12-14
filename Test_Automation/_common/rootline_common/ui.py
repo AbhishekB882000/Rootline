@@ -10,10 +10,29 @@ from pathlib import Path
 from typing import Any, Callable
 
 from . import config, paths
-from .errors import DataRootNotSet, DataRootUnavailable
+from .errors import ConfigError, DataRootNotSet, DataRootUnavailable
 from .platform import windows_user
 
 log = logging.getLogger("rootline.ui")
+
+#: Exit code of a tool that can't start because config.json is invalid [B6-001].
+EXIT_CONFIG = 4
+
+
+def check_config(*, gui: bool = False) -> dict[str, Any]:
+    """Call right after ``applog.setup``: the loaded config, or exit 4 with a readable message
+    naming the field, the reason and the fix (no stack trace). ``gui``: also a message box, for
+    tools with no console the user looks at."""
+    try:
+        return config.load()
+    except ConfigError as exc:
+        text = f"Rootline can't start this tool: config.json has a problem.\n\n{exc}"
+        log.error("config.json: %s", exc)
+        print(text, file=sys.stderr)
+        if gui and sys.platform == "win32":
+            import ctypes
+            ctypes.windll.user32.MessageBoxW(None, text, "Rootline", 0x10)  # MB_ICONERROR
+        raise SystemExit(EXIT_CONFIG) from None
 
 TITLE = "Choose the Rootline data folder"
 EXPLAIN = ("Rootline saves every test's data in one folder you choose, outside the program folder.\n"
