@@ -180,3 +180,6 @@ h3.sec + .cards, p + .cards { margin-bottom: 16px; }
   .tabs { order: 3; width: 100%; } .tab { padding: 10px 12px; }
   .page { padding: 10px 16px; }
 }
+.desc { color: var(--secondary); margin-top: 3px; line-height: 1.4; max-width: 720px; }
+.diag { margin: 2px 0; line-height: 1.4; }
+.diag.obs { margin-top: 4px; padding-top: 4px; border-top: 1px dashed var(--border, #ddd); }

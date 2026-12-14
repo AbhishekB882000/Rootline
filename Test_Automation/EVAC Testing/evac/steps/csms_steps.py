@@ -54,16 +54,17 @@ def csms_start(ctx: Any, scheme: Arg | None = None, profile: Arg | None = None, 
     srv = server(ctx)
     pw = "" if password is None else (password.text if password.string is not None else str(password.value(ctx)))
     prof = int(as_number(profile.value(ctx))) if profile is not None else 0
-    old_url = srv.url
     url = srv.start(scheme.text if scheme else "ws", prof, pw, cert.text if cert else "test_ca")
     ctx.vars["_csms_profile"] = prof
     ctx.log(f"mock CSMS listening: {url}")
-    if url != old_url and ctx.run.__dict__.get("ocpp_url_set") and ctx.has("ble"):
-        # the scheme changed (ws <-> wss): point the charger at the new URL
-        from .ble_steps import ble_set_ocpp_url
-        from ..expr import parse
-        p = parse(repr(url))
-        ble_set_ocpp_url(ctx, Arg(p.node, p))
+    # every test that starts the mock CSMS needs the charger pointed at it, whatever ran before (a run
+    # set-up that failed, a charger booting at the start, ws <-> wss): done once per URL in the run
+    if ctx.run.ocpp_pointed_url != url and ctx.has("ble"):
+        from .ble_steps import point_ocpp
+        try:
+            point_ocpp(ctx, url)
+        except Exception as exc:
+            ctx.note(f"could not point the charger at the mock CSMS ({exc})")
 
 
 @step("csms.restart")

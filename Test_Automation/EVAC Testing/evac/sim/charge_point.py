@@ -66,7 +66,7 @@ class SimChargePoint:
     def __init__(self, world: Any) -> None:
         self.w = world
         self.clock = world.clock
-        self.cp_id = str(world.cfg.get("charger_id") or world.serial_no)
+        self.cp_id = str(getattr(world, "charger_id", None) or world.cfg.get("charger_id") or world.serial_no)
         self.config = {k: dict(v) for k, v in DEFAULT_CONFIG.items()}
         self.loop = asyncio.new_event_loop()
         self.thread = threading.Thread(target=self._run, name="sim-cp", daemon=True)

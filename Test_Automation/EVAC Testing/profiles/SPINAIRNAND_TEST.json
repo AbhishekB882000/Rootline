@@ -5,6 +5,7 @@
   "selection": {},
   "limits": {},
   "cfg": {
+    "session_mode": "start_stop",
     "dut_serial": null,
     "dut_mac": null,
     "expected_fw": null,
@@ -156,7 +157,10 @@
       "probe": 10
     },
     "ev": {
-      "impl": "manual"
+      "impl": "rootline_ev_simulator",
+      "port": "",
+      "slave_id": 112,
+      "baud": 9600
     },
     "leak": {
       "impl": "manual"

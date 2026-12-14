@@ -23,7 +23,7 @@ INSTRUMENT_DEFAULTS: dict[str, dict[str, Any]] = {
                "map": "selec/EM4M-3P-C-100A.json"},
     "load":   {"impl": "rootline_load_sim", "interface": "ixxat", "channel": 0, "address": 0},
     "scope":  {"impl": "visa_keysight", "resource": "", "cp_channel": 1, "vout_channel": 2, "probe": 10},
-    "ev":     {"impl": "manual"},
+    "ev":     {"impl": "rootline_ev_simulator", "port": "", "slave_id": 112, "baud": 9600},   # IO card on RS485 #1: slave 0x70
     "leak":   {"impl": "manual"},
     "io":     {"impl": "manual"},
     "mains":  {"impl": "manual", "off_s": 5},
@@ -33,8 +33,30 @@ INSTRUMENT_DEFAULTS: dict[str, dict[str, Any]] = {
     "rms":    {"impl": "rootline_rms", "rms_url": "", "rms_port": 8883, "ca_path": "", "cert_path": "",
                "key_path": "", "mac_address": "", "fota_topic": ""},
     "prog":   {"impl": "stm32cubeprog_cli", "cli_path": "", "port": "SWD", "extra_args": ""},
+    "net":    {"impl": "windows_hotspot"},     # this PC's mobile hotspot: SSID / password / band in cfg.hotspot_*
     "manual": {"impl": "ui"},
 }
+
+#: Instruments that own a COM port, and the drivers for which they use it. The bench has two
+#: separate RS485 buses (two USB-RS485 converters): #1 the IO card, #2 the energy meter.
+SERIAL_PORT_USERS: dict[str, tuple[str, set[str]]] = {
+    "ev":     ("RS485 #1 (IO card)", {"rootline_ev_simulator"}),
+    "modbus": ("RS485 #2 (energy meter)", {"pymodbus"}),
+    "uart":   ("UART (serial logs)", {"serial"}),
+}
+
+
+def port_clashes(profile: dict[str, Any]) -> list[str]:
+    """One message per COM port set on more than one of the IO card, energy meter and UART."""
+    owners: dict[str, list[str]] = {}
+    for name, (label, impls) in SERIAL_PORT_USERS.items():
+        s = (profile.get("instruments") or {}).get(name) or {}
+        port = str(s.get("port") or "").strip().upper()
+        if port and s.get("impl") in impls:
+            owners.setdefault(port, []).append(label)
+    return [f"{port} is set for both {' and '.join(who)}: each needs its own port"
+            for port, who in owners.items() if len(who) > 1]
+
 
 RUN_DEFAULTS: dict[str, Any] = {
     "prompt_timeout_s": 600,       # engineer prompts
@@ -51,7 +73,7 @@ RUN_DEFAULTS: dict[str, Any] = {
 
 SIM_DEFAULTS: dict[str, Any] = {
     "time_scale": 1000,
-    "time_scale_by_group": {"OCPP": 30, "NET": 100, "BLE": 50},
+    "time_scale_by_group": {"OCPP": 30, "NET": 100, "BLE": 50, "SEQ": 50},
 }
 
 
@@ -129,6 +151,8 @@ def validate(profile: dict[str, Any], cat: Catalogue) -> list[str]:
             problems.append(f"selection: unknown test {test_id}")
     if profile.get("mode") not in ("real", "sim"):
         problems.append("mode must be 'real' or 'sim'")
+    if profile.get("mode") == "real":
+        problems.extend(port_clashes(profile))
     return problems
 
 

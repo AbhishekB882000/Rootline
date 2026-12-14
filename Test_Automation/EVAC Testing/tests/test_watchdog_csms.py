@@ -82,6 +82,25 @@ class Watchdog(unittest.TestCase):
 
 
 class CsmsAgainstSimCharger(unittest.TestCase):
+    def test_ocpp_tests_need_no_run_setup_and_the_url_is_restored_at_the_end(self) -> None:
+        # bench profiles run without ocpp_during_run: OCPP-01 pointed the charger at the mock CSMS and its
+        # cleanup pointed it back, so OCPP-02 waited for a charger that was talking to its own CSMS
+        root = Path(tempfile.mkdtemp(prefix="evac_ocppurl_"))
+        self.addCleanup(shutil.rmtree, root, ignore_errors=True)
+        r = sim_runner(root)
+        r.profile.setdefault("run", {})["ocpp_during_run"] = False
+        ids = ["OCPP-01", "OCPP-02", "OCPP-05"]
+        try:
+            r.run(ids)
+            world_url = r.rc.world.ocpp_url
+        finally:
+            r.shutdown()
+        latest = r.store.latest()
+        self.assertEqual({k: latest[k].verdict.value for k in ids}, {k: "PASS" for k in ids},
+                         {k: latest[k].reason for k in ids})
+        self.assertEqual(world_url, "")                          # the charger's own (empty) URL is back
+        self.assertEqual(r.rc.run_config_backup, {})
+
     def test_ocpp_tests_pass(self) -> None:
         root = Path(tempfile.mkdtemp(prefix="evac_ocpp_"))
         r = sim_runner(root)

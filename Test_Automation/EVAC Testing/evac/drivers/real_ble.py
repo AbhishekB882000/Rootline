@@ -22,7 +22,11 @@ from .base import Driver, register
 
 log = logging.getLogger(__name__)
 
-SCALAR_ENCS = {"f32", "u32", "i32", "u32_10wh", "version", "gun_state", "cp_state", "ip4"}
+#: ASCII items written as 4-byte chunks 01..N (N frames); read with GET sub 00 (one long reply)
+ASCII_CHUNKS = {"ascii_chunk128": 32, "ascii_chunk64": 16, "ascii_chunk32": 8}
+SCALAR_ENCS = {"f32", "u32", "i32", "u32_10wh", "version", "gun_state", "cp_state", "ip4", "d6", "d7", "bl_version"}
+#: RMS certificate targets for the BLE transfer (D-83): 0x41 D3 = 02 key, 03 client cert, 04 root CA.
+CERT_TARGETS = {"key": 0x02, "cert": 0x03, "ca": 0x04}
 DEFAULT_BLE_PASSWORD = 1234567          # 0x0012D687, the firmware default (0x32)
 
 
@@ -34,6 +38,10 @@ def _uuids() -> tuple[str, str]:
         except Exception:
             pass
     return "49535343-8841-43F4-A8D4-ECBE34729BB3", "49535343-1E4D-4BD9-BA61-23C647249616"
+
+
+#: actions after which the charger reboots without answering (never the factory reset value 2)
+RESET_ACTIONS = ("soft_reset", "factory_reset")
 
 
 def _frame(code: int, sub: int, data: bytes = bytes(4)) -> bytes:
@@ -62,6 +70,13 @@ class BleakBle(Driver):
         self._rx_event = threading.Event()
         self.last_resp_s = 0.0
         self.timeout_s = float(settings.get("reply_timeout_s") or 3.0)
+        #: how long a configuration frame is resent while the charger does not answer (it stalls BLE
+        #: for seconds while it reconnects OCPP / Wi-Fi after a setting changes; up to ~47 s seen)
+        self.busy_wait_s = float(settings.get("busy_wait_s") or 60.0)
+        #: gap before every command frame, counted from the previous send or reply (default 100 ms)
+        sd = settings.get("send_delay_s")
+        self.send_delay_s = 0.1 if sd is None else max(float(sd), 0.0)
+        self._last_io = 0.0
         self._ota: Any = None                       # UpdateSession while a firmware update runs
         self._fota: dict[str, Any] = {"active": False, "progress": 0, "result": ""}
 
@@ -119,6 +134,7 @@ class BleakBle(Driver):
         if self._ota is not None:
             self._ota.feed(b)
         self._rx.append(b)
+        self._last_io = time.monotonic()
         self._rx_event.set()
         self.publish("ble", {"dir": "rx", "hex": b.hex(" ").upper()})
 
@@ -151,24 +167,35 @@ class BleakBle(Driver):
         return self.connected()
 
     # ---- request / reply ---------------------------------------------------------
+    def _pace(self) -> None:
+        """Wait until send_delay_s has passed since the last frame sent or received."""
+        gap = self.send_delay_s - (time.monotonic() - self._last_io)
+        if gap > 0:
+            time.sleep(gap)
+
     def exchange(self, frame: bytes, long_reply: bool = False) -> bytes:
         """Send one frame; the reply starts with the same 4 bytes (or is a rejection)."""
         if not self.connected():
             self.connect()
+        self._pace()
         self._rx.clear()
         self._rx_event.clear()
         t0 = time.monotonic()
         self.publish("ble", {"dir": "tx", "hex": frame.hex(" ").upper()})
         try:
             self._run(self.client.write_gatt_char(self.tx_uuid, frame, response=True), 10)
+            self._last_io = time.monotonic()
         except Exception as exc:
             raise LinkError(f"BLE write failed: {exc}") from None
         end = t0 + self.timeout_s
         while time.monotonic() < end:
             if self._rx_event.wait(0.05):
                 self._rx_event.clear()
+                # indexed SETs (0xDD: 10 AC DD 01 <II> ...) share their first 4 bytes: match II too,
+                # so a late echo of the previous chunk is not taken as this chunk's answer
+                n = 5 if frame[2] == 0xDD and frame[3] == 0x01 else 4
                 for r in list(self._rx):
-                    if r[:4] == frame[:4] or _rejected(r):
+                    if r[:n] == frame[:n] or (_rejected(r) and (n == 4 or r[:4] == frame[:4])):
                         if long_reply:
                             time.sleep(0.4)
                             r = b"".join(x for x in self._rx if x[:4] == frame[:4]) or r
@@ -176,17 +203,38 @@ class BleakBle(Driver):
                         return r
         raise LinkError(f"BLE: no reply to {frame.hex(' ').upper()} within {self.timeout_s:g} s")
 
+    def exchange_retry(self, frame: bytes, long_reply: bool = False) -> bytes:
+        """exchange(), but a frame the charger does not answer is resent (reconnecting if the link
+        dropped) for up to busy_wait_s. Safe for configuration frames: each carries its own chunk
+        number, so a repeat writes the same bytes. Not for start / stop."""
+        end = time.monotonic() + self.busy_wait_s
+        tries = 0
+        while True:
+            tries += 1
+            try:
+                reply = self.exchange(frame, long_reply=long_reply)
+                if tries > 1:
+                    self.publish("ble", {"dir": "note", "text": f"answered after {tries} tries"})
+                return reply
+            except LinkError as exc:
+                if time.monotonic() >= end:
+                    raise LinkError(f"{exc} (resent for {self.busy_wait_s:g} s, {tries} tries: the charger stayed busy)") from None
+                self.publish("ble", {"dir": "note", "text": f"no reply, charger busy? resending ({tries})"})
+                time.sleep(2.0)
+
     def exchange_records(self, frame: bytes, rec_len: int, count: int) -> bytes:
         """Long log replies: each record is its own notification. Collect until ``count`` records
         or 1.5 s of silence."""
         if not self.connected():
             self.connect()
+        self._pace()
         self._rx.clear()
         self._rx_event.clear()
         t0 = time.monotonic()
         self.publish("ble", {"dir": "tx", "hex": frame.hex(" ").upper()})
         try:
             self._run(self.client.write_gatt_char(self.tx_uuid, frame, response=True), 10)
+            self._last_io = time.monotonic()
         except Exception as exc:
             raise LinkError(f"BLE write failed: {exc}") from None
         last = time.monotonic()
@@ -209,14 +257,14 @@ class BleakBle(Driver):
         return it
 
     def _get_scalar(self, code: int, enc: str, sub: int = 0) -> Any:
-        reply = self.exchange(_frame(code, sub))
+        reply = self.exchange_retry(_frame(code, sub))
         if _rejected(reply):
             raise Rejected(f"0x{code:02X}: GET rejected (FF FF FF FF)")
         return ble_items.decode_data(enc, reply[4:8])
 
     def _get_word64(self, code: int) -> int:
-        lo = self.exchange(_frame(code, 0x00))
-        hi = self.exchange(_frame(code, 0x10))
+        lo = self.exchange_retry(_frame(code, 0x00))
+        hi = self.exchange_retry(_frame(code, 0x10))
         if _rejected(lo) or _rejected(hi):
             raise Rejected(f"0x{code:02X}: GET rejected")
         return int.from_bytes(hi[4:8], "big") << 32 | int.from_bytes(lo[4:8], "big")
@@ -228,22 +276,28 @@ class BleakBle(Driver):
         if not enc:
             return self._read_sheet(it)
         code = _code(it.codes[0])
-        if enc == "serial_mac":
-            reply = self.exchange(_frame(code, 0), long_reply=True)
+        if enc in ("serial_mac", "client_id"):
+            reply = self.exchange_retry(_frame(code, 0), long_reply=True)
             if _rejected(reply):
                 raise Rejected("0xE1: GET rejected")
-            return ble_items.serial_mac(reply)[1]
+            serial, mac = ble_items.serial_mac(reply)
+            return f"{serial}|{mac}" if enc == "client_id" else mac
+        if enc == "ascii_idx3":
+            reply = self.exchange_retry(_frame(code, 0), long_reply=True)
+            if _rejected(reply):
+                raise Rejected(f"0x{code:02X}: GET rejected")
+            return ble_items.chunk_text(reply)
         if enc == "alarms64":
             return ble_items.alarm_names(self._get_word64(code))
         if enc == "mask64":
             return self._get_word64(code)
         if enc == "uid8":
-            hi = self.exchange(_frame(code, 0x00), long_reply=True)
-            lo = self.exchange(_frame(code, 0x10), long_reply=True)
+            hi = self.exchange_retry(_frame(code, 0x00), long_reply=True)
+            lo = self.exchange_retry(_frame(code, 0x10), long_reply=True)
             raw = (hi[4:8] + lo[4:8]).lstrip(b"\0")
             return raw.hex().upper()
-        if enc in ("ascii_chunk128", "ascii_chunk64"):
-            reply = self.exchange(_frame(code, 0), long_reply=True)
+        if enc in ASCII_CHUNKS:
+            reply = self.exchange_retry(_frame(code, 0), long_reply=True)
             if _rejected(reply):
                 raise Rejected(f"0x{code:02X}: GET rejected")
             return ble_items.chunk_text(reply)
@@ -274,11 +328,11 @@ class BleakBle(Driver):
             c = ble_items.codec()
             subs = [o.value for o in cmd.get_options] or [0]
             if ble_items.kind(cmd) == "ascii" and len(subs) > 1:
-                replies = [self.exchange(c.get_frame(cmd.code, s)) for s in subs]
+                replies = [self.exchange_retry(c.get_frame(cmd.code, s)) for s in subs]
                 if any(c.is_rejected(r) for r in replies):
                     raise Rejected(f"{cmd.id}: GET rejected")
                 return c.join_ascii(replies)
-            reply = self.exchange(c.get_frame(cmd.code, subs[0]))
+            reply = self.exchange_retry(c.get_frame(cmd.code, subs[0]))
             if c.is_rejected(reply):
                 raise Rejected(f"{cmd.id}: GET rejected")
             return ble_items.decode(cmd, reply)
@@ -294,24 +348,29 @@ class BleakBle(Driver):
         if it.read_only:
             raise NotSupported(f"BLE item '{item}' is read-only ({it.note})")
         enc = it.enc
-        if enc in ("ascii_chunk128", "ascii_chunk64"):
-            frames = ble_items.chunk_frames(_code(it.codes[0]), str(value), 32 if enc == "ascii_chunk128" else 16)
+        if enc == "ascii_idx3":
+            for f in ble_items.indexed_frames(_code(it.codes[0]), str(value)):
+                if _rejected(self.exchange_retry(f)):
+                    raise Rejected(f"{item}: SET rejected at chunk {f[4]:#04x}")
+            return value
+        if enc in ASCII_CHUNKS:
+            frames = ble_items.chunk_frames(_code(it.codes[0]), str(value), ASCII_CHUNKS[enc])
             for f in frames:
-                if _rejected(self.exchange(f)):
+                if _rejected(self.exchange_retry(f)):
                     raise Rejected(f"{item}: SET rejected at chunk {f[3]}")
             return value
         if enc == "mask64":
             code = _code(it.codes[0])
             word = int(value)
             for sub, part in ((0x01, word & 0xFFFFFFFF), (0x11, word >> 32 & 0xFFFFFFFF)):
-                if _rejected(self.exchange(_frame(code, sub, part.to_bytes(4, "big")))):
+                if _rejected(self.exchange_retry(_frame(code, sub, part.to_bytes(4, "big")))):
                     raise Rejected(f"{item}: SET rejected")
             return value
         if enc in SCALAR_ENCS:
             pairs = list(dict(value).items()) if it.kind == "group" and isinstance(value, dict) else \
                 list(zip(it.codes, value)) if it.kind == "per_phase" else [(it.codes[0], value)]
             for cid, v in pairs:
-                if _rejected(self.exchange(_frame(_code(str(cid)), 0x01, ble_items.encode_data(enc, v)))):
+                if _rejected(self.exchange_retry(_frame(_code(str(cid)), 0x01, ble_items.encode_data(enc, v)))):
                     raise Rejected(f"{item} {cid}: SET {v!r} rejected")
             return value
         # no firmware encoding: the command sheet
@@ -325,22 +384,60 @@ class BleakBle(Driver):
     def _set_sheet(self, cmd: Any, value: Any) -> None:
         c = ble_items.codec()
         for frame in ble_items.encode(cmd, value):
-            if c.is_rejected(self.exchange(frame)):
+            if c.is_rejected(self.exchange_retry(frame)):
                 raise Rejected(f"{cmd.id}: SET {value!r} rejected")
 
     def action(self, item: str) -> None:
         it = self._item(item)
         code = _code(it.codes[0])
         if it.enc in ("start", "stop"):
+            start = it.enc == "start"
             pw = int(self.run.cfg.get("ble_password") or DEFAULT_BLE_PASSWORD)
-            reply = self.exchange(ble_items.start_stop_frame(it.enc == "start", pw))
+            frame = ble_items.start_stop_frame(start, pw)
+            try:
+                reply = self.exchange(frame)
+            except LinkError as exc:
+                # The charger was busy (it stalls BLE for seconds, bench 2026-12-10). Never resend blindly:
+                # once it answers again, see whether the command took effect (PWM flag), and resend only
+                # if it did not.
+                self.publish("ble", {"dir": "note", "text": f"{it.enc}: no reply ({exc}); checking whether it took effect"})
+                if self._session_effect(start):
+                    self.publish("ble", {"dir": "note", "text": f"{it.enc}: took effect (PWM {'on' if start else 'off'})"})
+                    return
+                reply = self.exchange_retry(frame)
+                if _rejected(reply) and self._session_effect(start, wait_s=3.0):
+                    return
             if _rejected(reply):
                 raise Rejected(f"BLE {it.enc} refused (wrong BLE password, or the gun is Available / Finishing / "
                                "Unavailable / Booting / Fault)")
             return
         data = it.data if it.data is not None else (bytes((0, 0, 0, int(it.data_u8))) if it.data_u8 is not None else bytes(4))
-        if _rejected(self.exchange(_frame(code, 0x01, data))):
+        if item in RESET_ACTIONS:
+            # The charger reboots at once and usually never answers: send ONCE (a resend could reset it
+            # again mid-boot) and let the caller wait for it to come back (wait_back reconnects).
+            try:
+                reply = self.exchange(_frame(code, 0x01, data))
+            except LinkError as exc:
+                self.publish("ble", {"dir": "note", "text": f"{item}: no reply ({exc}): expected, the charger is rebooting"})
+                return
+            if _rejected(reply):
+                raise Rejected(f"{item}: action rejected")
+            return
+        if _rejected(self.exchange_retry(_frame(code, 0x01, data))):
             raise Rejected(f"{item}: action rejected")
+
+    def _session_effect(self, start: bool, wait_s: float = 6.0) -> bool:
+        """After an unanswered start / stop: True when the CP PWM (0x1C, D6) shows it took effect within
+        wait_s. Waits (resending the GET) while the charger is still busy."""
+        end = time.monotonic() + wait_s
+        while True:
+            reply = self.exchange_retry(_frame(0x1C, 0))
+            pwm_on = len(reply) >= 8 and reply[6] != 0
+            if pwm_on == start:
+                return True
+            if time.monotonic() >= end:
+                return False
+            time.sleep(0.5)
 
     def write_raw(self, item: str, payloads: list[bytes]) -> list[dict[str, Any]]:
         cmd = ble_items.command(item)
@@ -449,6 +546,116 @@ class BleakBle(Driver):
             res["result"] = outcome
         self._fota.update(active=False, result=res["result"], progress=100 if res["result"] == "installed" else self._fota["progress"])
         return res
+
+    def install_cert(self, which: str, path: str) -> dict[str, Any]:
+        """Send one RMS certificate file over BLE (D-83): the firmware-update transfer, armed with
+        10 AC 41 <target> 00 00 00 00 (02 client key, 03 client cert, 04 root CA). The key and the
+        client cert answer VERIFY with 24 24 24 and wait; the root CA answers and the charger reboots,
+        so send it last. Returns {'result': 'stored' | 'rebooting' | 'refused' | 'no_reply', ...}."""
+        if which not in CERT_TARGETS:
+            raise ValueError(f"certificate '{which}': use key, cert or ca")
+        target = CERT_TARGETS[which]
+        protocol, (UpdateSession, UpdateSettings), UpdateError = self._ota_classes()
+        data = Path(path).read_bytes()
+        image = protocol.pad_image(data, 4)                      # the CRC covers the 0xFF padding
+        mtu = int(getattr(self.client, "mtu_size", 0) or 0)
+        if self.client is not None and mtu and mtu - 3 < protocol.MAX_PACKET and len(image) > 4:
+            raise LinkError(f"BLE MTU {mtu}: the transfer needs {protocol.MAX_PACKET}-byte writes")
+        arm = bytes((0x10, 0xAC, 0x41, target, 0, 0, 0, 0))
+        stored = bytes.fromhex("242424")
+
+        class _CertSession(UpdateSession):                       # type: ignore[misc, valid-type]
+            async def _arm(self) -> None:                        # the same transfer, another target
+                s = self._settings
+                for attempt in range(1, s.arm_retries + 1):
+                    await self._write(arm)
+                    if await self._expect(arm, s.arm_timeout_s):
+                        return
+                raise UpdateError(f"the charger did not echo the arm frame {arm.hex(' ').upper()}")
+
+            async def _verify(self) -> bool:                     # 24 24 24 = stored (key / cert: no reboot)
+                s = self._settings
+                self._stream.clear()
+                self.verifying = True
+                try:
+                    await self._write(protocol.VERIFY)
+                except Exception:
+                    if self._link_lost.is_set():
+                        return True
+                    raise
+                try:
+                    if await self._expect(stored, s.verify_timeout_s):
+                        return True
+                except UpdateError:
+                    if self._link_lost.is_set():             # root CA: rebooted before or after replying
+                        return True
+                    raise
+                return self._link_lost.is_set()
+
+        # the charger stays busy for ~30 s after a certificate is stored (it reconnects RMS) and does not
+        # echo the next arm frame until then (bench 2026-12-10): keep arming for busy_wait_s
+        settings = UpdateSettings(arm_timeout_s=5.0, arm_retries=max(3, int(self.busy_wait_s // 5)), reply_timeout_s=5.0,
+                                  first_packet_timeout_s=8.0,
+                                  packet_timeout_s=5.0, packet_retries=1, verify_timeout_s=20.0, retry_delay_s=2.0)
+
+        async def write(packet: bytes) -> None:
+            await self.client.write_gatt_char(self.tx_uuid, packet, response=True)
+
+        async def run() -> bool:
+            sess = _CertSession(image, settings, write,
+                                on_stage=lambda s: self.publish("ble", {"dir": "cert", "text": f"{which}: {s}"}),
+                                on_progress=lambda sent, total: None,
+                                on_log=lambda lvl, msg: self.publish("ble", {"dir": "cert", "text": f"{which}: {msg}"}))
+            self._ota = sess
+            try:
+                return await sess.run()
+            finally:
+                self._ota = None
+
+        if not self.connected():
+            self.connect()
+        res: dict[str, Any] = {"which": which, "target": f"0x{target:02X}", "bytes": len(data), "file": Path(path).name,
+                               "crc32": f"0x{protocol.crc32(image):08X}"}
+        try:
+            ok = self._run(run(), 600)
+        except UpdateError as exc:
+            text = str(exc)
+            res.update(result="refused" if "EE" in text or "CRC" in text else "failed", error=text)
+            return res
+        except Exception as exc:
+            res.update(result="failed", error=str(exc))
+            return res
+        res["result"] = ("rebooting" if not self.connected() else "stored") if ok else "no_reply"
+        return res
+
+    def wait_back(self, wait_s: float = 120.0) -> bool:
+        """After a reboot or a stall: True once the charger answers a GET (client ID, 0xE1) within
+        wait_s. Reconnects only when the link is down: connecting again over a live link fails on
+        Windows, which made this wait out its whole time (bench 2026-12-10)."""
+        end = time.monotonic() + wait_s
+        time.sleep(5)
+        fails = 0
+        while time.monotonic() < end:
+            try:
+                if not self.connected():
+                    self.disconnect()
+                    self.connect()
+                    self.publish("ble", {"dir": "note", "text": "reconnected after the reboot"})
+                reply = self.exchange(_frame(0xE1, 0), long_reply=True)
+                if not _rejected(reply):
+                    return True
+            except Exception:
+                fails += 1
+                if fails >= 2:
+                    # Windows can keep reporting the old link as connected after the charger rebooted:
+                    # drop it so the next round connects afresh (bench 2026-12-11)
+                    try:
+                        self.disconnect()
+                    except Exception:
+                        pass
+                    fails = 0
+            time.sleep(3)
+        return False
 
     def fota(self, path: str, drop_link_at: float | None = None, background: bool = False,
              bad_crc: bool = False) -> dict[str, Any]:

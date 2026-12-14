@@ -58,6 +58,9 @@ data (profile, `config/*.json`), not code.
 | A-49 | Generated BLE-03 test value: mid-range if the sheet gives a range, else original × 1.05 (float) or toggled 0/1 (integer); overrides in `config/ble_generation.json`. BLE-04 fuzz data: NaN, ±inf, ±max float, values outside the range, garbage in padding bytes; PASS if each is rejected or leaves the value unchanged; the original is restored. |
 | A-50 | `version_of(file)`: the a.b.c.d in the file name (sim images carry it in a header). |
 | A-51 | CHG-04/05 methods, unless `cfg.start_methods` / `cfg.stop_methods` say otherwise: start = BLE, RFID, remote (where the variant has them), plug & charge only on variants without BLE; stop = BLE, RFID, remote, unplug. Remote stop waits for the session's own StartTransaction before sending RemoteStopTransaction. |
+| A-52 | TC_01_Start_Stop_Session reads the rated current with BLE `10 AC 4F 00` (0x4F CHANGE_RATED_CURRENT_DYNAMIC, float A), as validation asked; validation.md calls 0x4F the overcurrent level, so `rated_current_dynamic` stays `verified: false` until a unit confirms it. The PWM duty is judged against IEC 61851-1 Table A.8 for that current (I / 0.6 up to 51 A). |
+| A-53 | The IO card makes CP states A / B / C (12 / 9 / 6 V) only, with the relays in EV_Simulator's voltage map. OK = the relays read back as expected; the CP level itself comes from the scope capture after each switch. D, E and no-diode stay manual. |
+| A-54 | A CP capture is one `:DIGitize` acquisition (AUTO sweep, so a DC level is acquired too) with the scope's own :MEASure values on it. PWM = Vpp ≥ 4 V with a valid frequency; on a DC level duty, frequency, edges and widths are reported as `-` (None), never 0 or 100. Edge times at 200 us/div are limited by the record's sample spacing. |
 
 ## Dry run (simulation)
 
@@ -67,3 +70,4 @@ data (profile, `config/*.json`), not code.
 | A-61 | The dry-run profile fills the per-unit values (temp_scheme, fw URLs, calibration, factory defaults) with simulated ones so every code path runs. Real profiles keep them null until known. |
 | A-62 | Virtual time: 1000× by default, 100× NET, 200× BLE, 30× OCPP (real WebSocket traffic needs finer timing). |
 | A-63 | Spin Free firmware versions in the dry run are placeholders (1.0.0.13/16/32); the info sheet doesn't list them. |
+| A-64 | D-12 in the simulated charger (`pwm_after_auth`, on): the CP stays DC until a start is authorised and goes back to DC when the session stops. CP-02, CP-05, CP-06 (and PCB-03, which runs them) measure the PWM in state B without a start, so the dry run now predicts them as FAIL; on a charger that behaves as D-12 says they fail on the bench too. `sim.firmware.pwm_after_auth: false` in a profile restores the old simulation. |

@@ -283,8 +283,25 @@ def session_stop_by(ctx: Any, method: Arg) -> None:
 
 @step("session.stop_if_active")
 def session_stop_if_active(ctx: Any) -> None:
-    """Cleanup: stop any session still running."""
+    """Cleanup: stop any session still running. A plug & play charger (cfg.session_mode) has no stop
+    command to send: the session ends when the EV is unplugged (the cleanup sets the EV to A first),
+    so BLE is not used (some of these chargers do not answer the session reads, e.g. 0xA7)."""
     t = tracker(ctx)
+    from .cp_sequence import session_mode
+    try:
+        pnp = session_mode(ctx) == "plug_and_play"
+    except Exception:
+        pnp = False
+    if pnp:
+        unplugged = ctx.vars.get("_ev_state") in (None, "A")
+        ctx.log("plug & play: no BLE stop in cleanup; " + ("the EV is unplugged (A), so the session has ended"
+                                                          if unplugged else f"EV state {ctx.vars.get('_ev_state')}"))
+        if not unplugged:
+            ctx.note("cleanup: plug & play charger with the EV still plugged in "
+                     f"({ctx.vars.get('_ev_state')}): the session is still running; unplug the EV")
+        if t.active:
+            t.end(ctx, "cleanup")
+        return
     if t.charging(ctx) or t.authorized(ctx) or t.active:
         try:
             stop_session(ctx, None)

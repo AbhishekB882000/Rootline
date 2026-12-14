@@ -126,7 +126,7 @@ function renderTests() {
     const expander = kids.length ? ` <button class="btn small" data-exp="${esc(t.id)}">${S.expanded.has(t.id) ? "hide" : "show"} ${kids.length}</button>` : "";
     rows.push(`<tr class="${st.applicable ? "" : "na"}" title="${esc(st.reason || "")}">
       <td><input type="checkbox" data-id="${esc(t.id)}" ${st.selected ? "checked" : ""} ${st.applicable ? "" : "disabled"}></td>
-      <td>${esc(t.id)}${expander}</td><td>${esc(t.name)}${t.note ? `<div class="muted small">${esc(t.note)}</div>` : ""}</td>
+      <td>${esc(t.id)}${expander}</td><td>${esc(t.name)}${t.description ? `<div class="desc small">${esc(t.description)}</div>` : `<div class="small warn-t">No description</div>`}${t.note ? `<div class="muted small">Note: ${esc(t.note)}</div>` : ""}</td>
       <td class="lvl">${esc(t.level)}</td><td class="small">${esc((t.instruments || []).join(", "))}</td><td class="small">${status}</td></tr>`);
     if (S.expanded.has(t.id)) {
       for (const k of kids) {
@@ -186,24 +186,26 @@ function renderCfg() {
     catch (e) { ta.classList.add("bad"); ta.title = 'not JSON: write text as "text"'; }
   });
 }
-const INST_LABEL = { uart: "UART (USB-serial)", ble: "Bluetooth (BLE)", modbus: "RS485 / Modbus reference meter",
-  load: "CAN load (IXXAT)", scope: "Oscilloscope (VISA)", ev: "EV simulator", leak: "Leakage injection", io: "IO board",
-  mains: "Mains switch", acsrc: "AC source", csms: "OCPP mock CSMS", rms: "RMS (MQTT)", prog: "ST-Link programmer",
+const INST_LABEL = { uart: "UART (USB-serial)", ble: "Bluetooth (BLE)", modbus: "RS485 #2: Energy meter",
+  load: "CAN load (IXXAT)", scope: "Oscilloscope (VISA)", ev: "RS485 #1: IO card (EV state)", leak: "Leakage injection", io: "IO board",
+  mains: "Mains switch", acsrc: "AC source", csms: "OCPP mock CSMS", rms: "RMS (MQTT)", net: "OCPP network (Wi-Fi / SIM)", prog: "ST-Link programmer",
   manual: "Engineer prompts" };
-const IMPL_LABEL = { serial: "USB-serial adapter", rootline_bluetooth: "This PC's Bluetooth", pymodbus: "Modbus RTU (USB-RS485)",
+const IMPL_LABEL = { serial: "USB-serial adapter", rootline_bluetooth: "This PC's Bluetooth", pymodbus: "RS485 (Modbus RTU)",
   rootline_load_sim: "IXXAT CAN (Load_Sim)", visa_keysight: "Keysight scope (VISA)", manual: "Manual: prompt me during the run",
   emulator_board: "EV emulator board (not built yet)", io_board: "IO board (not built yet)", builtin: "Built-in mock CSMS",
-  rootline_rms: "RMS broker (MQTT)", stm32cubeprog_cli: "STM32CubeProgrammer CLI", ui: "Dialog in this page", sim: "Simulated" };
+  rootline_rms: "RMS broker (MQTT)", windows_hotspot: "Windows mobile hotspot", rootline_ev_simulator: "RS485 (IO card, EV_Simulator)", stm32cubeprog_cli: "STM32CubeProgrammer CLI", ui: "Dialog in this page", sim: "Simulated" };
 /** Instruments with a connection to set up; the rest are bench actions done by the engineer when prompted. */
-const CONNECTABLE = ["uart", "ble", "modbus", "load", "scope", "prog", "csms", "rms"];
+const CONNECTABLE = ["uart", "ble", "ev", "modbus", "load", "scope", "prog", "csms", "rms", "net"];
 /** Scanners that are quick enough to run as soon as the page opens. */
-const AUTO_SCAN = ["uart", "modbus", "prog", "csms"];
+const AUTO_SCAN = ["uart", "ev", "modbus", "prog", "csms"];
 const BAUDS = [9600, 19200, 38400, 57600, 115200, 230400, 460800, 921600];
 const FIELDS = {
   uart: { port: { label: "COM port", scan: true, need: true }, baud: { label: "Baud rate", options: BAUDS } },
   ble: { address: { label: "Charger", scan: true, need: true, help: "Scan and pick the charger, or type its BLE name below." },
     name: { label: "BLE name", text: true }, scan_timeout_s: { label: "Scan time (s)", num: true } },
-  modbus: { port: { label: "COM port", scan: true, need: true, help: "The USB-RS485 converter wired to the reference meter." },
+  ev: { port: { label: "COM port", scan: true, need: true, help: "USB-RS485 converter #1, wired to the IO card. Which relays give 12 / 9 / 6 V is set in the EV Simulator tool (Voltage map)." },
+    slave_id: { label: "Slave ID", options: [[112, "0x70 (112)"]] }, baud: { label: "Baud rate", options: [2400, 4800, 9600, 19200, 38400] } },
+  modbus: { port: { label: "COM port", scan: true, need: true, help: "USB-RS485 converter #2, wired to the energy meter. Not the IO card's converter." },
     baud: { label: "Baud rate", options: [2400, 4800, 9600, 19200, 38400] }, slave: { label: "Slave ID", num: true },
     parity: { label: "Parity", options: [["N", "None"], ["E", "Even"], ["O", "Odd"]] }, map: { label: "Meter model", scan: true } },
   load: { interface: { label: "Interface", options: [["ixxat", "IXXAT"]] }, channel: { label: "CAN channel", scan: true },
@@ -218,16 +220,50 @@ const FIELDS = {
     security_profile: { label: "Security profile", options: [0, 1, 2, 3] }, tls: { label: "TLS (wss)", options: [[false, "Off"], [true, "On"]] },
     host: { label: "Listen on", text: true } },
   rms: { rms_url: { label: "Broker URL", text: true, need: true }, rms_port: { label: "Port", num: true },
-    ca_path: { label: "CA certificate", text: true }, cert_path: { label: "Client certificate", text: true },
-    key_path: { label: "Client key", text: true }, mac_address: { label: "Charger MAC", text: true }, fota_topic: { label: "FOTA topic", text: true } },
+    ca_path: { label: "CA certificate", text: true, help: "Root CA file (e.g. Prod_RMS_Certs/mqtts_rootca_cert.txt). TC_02 installs it on the charger over BLE; the charger reboots after it." },
+    cert_path: { label: "Client certificate", text: true, help: "Client certificate for the charger's client ID (e.g. Prod_RMS_Certs/mqtts_client_cert.txt)." },
+    key_path: { label: "Client key", text: true, help: "Client private key (e.g. Prod_RMS_Certs/mqtts_client_key.txt)." }, mac_address: { label: "Charger MAC", text: true }, fota_topic: { label: "FOTA topic", text: true } },
   mains: { off_s: { label: "Off time (s)", num: true } },
 };
+/** Instruments that own a COM port (and the drivers that use it): two RS485 buses plus the UART. Same as profile.SERIAL_PORT_USERS. */
+const PORT_USERS = { ev: ["RS485 #1 (IO card)", ["rootline_ev_simulator"]], modbus: ["RS485 #2 (energy meter)", ["pymodbus"]],
+  uart: ["UART", ["serial"]] };
+const RS485 = ["ev", "modbus"];
+/** Labels of the other instruments set to this COM port. */
+function portTakenBy(name, port) {
+  const p = String(port ?? "").trim().toUpperCase();
+  if (!p) return [];
+  return Object.entries(PORT_USERS).filter(([n, [, impls]]) => n !== name && impls.includes(inst(n).impl)
+    && String(inst(n).port ?? "").trim().toUpperCase() === p).map(([, [label]]) => label);
+}
 const SCAN = {};          // instrument -> last scan result {fields, message}
 const TESTED = {};        // instrument -> last Test connection result {ok, message}
 const OPTS = {};          // select id -> option list
 let optSeq = 0;
 
 const inst = (name) => (S.profile.instruments[name] = S.profile.instruments[name] || {});
+/* ---- OCPP network (cfg.net_mode): the selected one is used, the other is skipped entirely */
+const NET_MODES = [["sim", "SIM (cellular): the charger's own SIM"], ["wifi", "Wi-Fi: this PC's mobile hotspot"]];
+const cfgOf = () => (S.profile.cfg = S.profile.cfg || {});
+function netMode() {
+  const m = String(cfgOf().net_mode ?? "wifi").trim().toLowerCase();
+  return ["sim", "cellular", "gsm", "lte", "4g"].includes(m) ? "sim" : "wifi";
+}
+function netExtraHtml(sim) {
+  const mode = netMode(), cfg = cfgOf(), dis = sim ? "disabled" : "";
+  const sel = `<div class="kv"><span>Network for OCPP</span><select data-netmode ${dis}>${NET_MODES.map(([v, l]) =>
+    `<option value="${v}" ${v === mode ? "selected" : ""}>${esc(l)}</option>`).join("")}</select></div>`;
+  const inp = (k, label, help, ph) => `<div class="kv"><span>${esc(label)}</span><input data-cfg="${k}" value="${esc(cfg[k] ?? "")}" placeholder="${esc(ph || "")}" ${dis}></div>`
+    + (help ? `<div class="help">${esc(help)}</div>` : "");
+  if (mode === "sim") {
+    return sel + inp("ocpp_public_url", "Public OCPP URL", "Optional ws:// or wss:// address the charger reaches over its SIM; empty = a Cloudflare quick tunnel to the mock CSMS.", "automatic (tunnel)")
+      + '<div class="help">SIM mode: the PC hotspot is not used and every Wi-Fi step (hotspot, Wi-Fi credentials, Wi-Fi join, Wi-Fi status checks) is skipped. Tests that run on Wi-Fi only are SKIPPED.</div>';
+  }
+  return sel + inp("hotspot_ssid", "Hotspot SSID", "", "the PC's own")
+    + inp("hotspot_password", "Hotspot password", "", "the PC's own")
+    + inp("hotspot_band", "Hotspot band", "2.4 or 5 (the charger needs 2.4 GHz)", "2.4")
+    + '<div class="help">Wi-Fi mode: the charger is given these credentials over BLE and OCPP runs over this hotspot. SIM steps and checks are skipped.</div>';
+}
 const sameVal = (a, b) => String(a ?? "") === String(b ?? "");
 function fieldMeta(name, f) { return (FIELDS[name] || {})[f] || { label: f, text: true }; }
 function fieldOrder(name) {
@@ -253,7 +289,10 @@ function fieldHtml(name, f, sim) {
     const noneLabel = m.auto && found.length ? `Automatic: ${found[0].label}` : found.length ? "- pick -" : "- not set -";
     const saved = cur !== "" && cur != null && !found.some((o) => sameVal(o.value, cur)) ? [{ value: cur, label: String(cur) }] : [];
     const list = [{ none: true, label: noneLabel }].concat(saved,
-      found.map((o) => ({ value: o.value, label: o.label, set: o.set })), [{ other: true, label: "Type it in..." }]);
+      found.map((o) => {
+        const taken = f === "port" && PORT_USERS[name] ? portTakenBy(name, o.value) : [];
+        return { value: o.value, label: taken.length ? `${o.label} (in use: ${taken.join(", ")})` : o.label, set: o.set };
+      }), [{ other: true, label: "Type it in..." }]);
     ctrl = `<div class="pick">${selectHtml(name, f, cur, list)}<button class="btn small" data-scan="${esc(name)}" ${sim ? "disabled" : ""}>${esc(m.scanText || "Scan")}</button></div>`;
   } else if (m.options) {
     const list = m.options.map((o) => Array.isArray(o) ? { value: o[0], label: o[1] } : { value: o, label: String(o) })
@@ -275,6 +314,8 @@ function statusHtml(name, sim) {
   const impl = inst(name).impl;
   if (impl === "manual" || impl === "ui") return '<span class="muted">Manual: you will be prompted (or asked for readings) during the run.</span>';
   if (impl === "io_board" || impl === "emulator_board") return '<span class="err">This board is not built yet: choose Manual.</span>';
+  const clash = PORT_USERS[name] && (PORT_USERS[name][1].includes(impl)) ? portTakenBy(name, inst(name).port) : [];
+  if (clash.length) return `<span class="err">${esc(String(inst(name).port))} is also set for ${esc(clash.join(", "))}: each needs its own port.</span>`;
   const t = TESTED[name];
   if (t) return `<span class="${t.ok ? "ok" : "err"}">${t.ok ? "✓ " : "✕ "}${esc(t.message)}</span>`;
   const miss = missingNeeded(name);
@@ -286,16 +327,25 @@ function cardHtml(name, sim) {
   const cur = inst(name);
   if (!cur.impl) cur.impl = (S.cat.instrument_defaults[name] || {}).impl || (spec.impl || [])[0];
   const impls = (spec.impl || []).filter((i) => i !== "sim" || sim);
-  const connectable = CONNECTABLE.includes(name) && !["manual", "ui", "io_board", "emulator_board"].includes(cur.impl);
+  const netSim = name === "net" && netMode() === "sim";
+  const connectable = CONNECTABLE.includes(name) && !["manual", "ui", "io_board", "emulator_board"].includes(cur.impl) && !netSim;
   const scanMsg = (SCAN[name] || {}).message;
   return `<div class="card${connectable ? "" : " card-manual"}" data-inst="${esc(name)}">
     <h4><span>${esc(INST_LABEL[name] || name)}</span>${connectable ? `<button class="btn small" data-test="${esc(name)}" ${sim ? "disabled" : ""}>Test connection</button>` : ""}</h4>
-    ${impls.length > 1 ? `<div class="kv"><span>Driver</span><select data-impl ${sim ? "disabled" : ""}>${impls.map((i) => `<option value="${esc(i)}" ${i === cur.impl ? "selected" : ""}>${esc(IMPL_LABEL[i] || i)}</option>`).join("")}</select></div>` : ""}
+    ${name === "net" ? netExtraHtml(sim) : ""}
+    ${impls.length > 1 && !netSim ? `<div class="kv"><span>${RS485.includes(name) ? "Connection type" : "Driver"}</span><select data-impl ${sim ? "disabled" : ""}>${impls.map((i) => `<option value="${esc(i)}" ${i === cur.impl ? "selected" : ""}>${esc(IMPL_LABEL[i] || i)}</option>`).join("")}</select></div>` : ""}
     ${connectable || name === "mains" ? fieldOrder(name).map((f) => fieldHtml(name, f, sim)).join("") : ""}
     ${scanMsg && connectable ? `<div class="help warn-t">${esc(scanMsg)}</div>` : ""}
-    <div class="test-result">${statusHtml(name, sim)}</div></div>`;
+    <div class="test-result">${netSim ? '<span class="muted">Not used: SIM mode. The hotspot and all Wi-Fi configuration and tests are skipped.</span>' : statusHtml(name, sim)}</div></div>`;
 }
-function setField(name, f, v) { inst(name)[f] = v; delete TESTED[name]; }
+function setField(name, f, v) {
+  inst(name)[f] = v; delete TESTED[name];
+  if (PORT_USERS[name] && (f === "port" || f === "impl")) {
+    // the other port owners show "in use" / clash notes that depend on this one
+    setTimeout(() => Object.keys(PORT_USERS).filter((n) => n !== name).forEach(renderCardsFor), 0);
+    recheck();
+  }
+}
 function typed(m, v) {
   const t = v.trim();
   if (!m.text && /^-?\d+(\.\d+)?$/.test(t) && !(m.label || "").includes("COM")) return Number(t);
@@ -321,6 +371,19 @@ function bindCard(card) {
     redraw();
   });
   $$("[data-scan]", card).forEach((b) => b.onclick = () => scanInstrument(name, true));
+  const nm = $("[data-netmode]", card);
+  if (nm) nm.onchange = () => {
+    cfgOf().net_mode = nm.value;
+    TESTED.net = undefined;
+    renderCardsFor("net");
+    recheck();
+    if (typeof renderCfg === "function") { try { renderCfg(); } catch (e) { /* cfg table not shown */ } }
+  };
+  $$("input[data-cfg]", card).forEach((inp) => inp.onchange = () => {
+    const v = inp.value.trim();
+    cfgOf()[inp.dataset.cfg] = v === "" ? null : v;
+    recheck();
+  });
   $$("[data-test]", card).forEach((b) => b.onclick = async () => {
     $(".test-result", card).innerHTML = '<span class="muted">Testing...</span>';
     try {
@@ -363,10 +426,14 @@ function cardsSection(names, sim) { return names.map((n) => cardHtml(n, sim)).jo
 function renderInstruments() {
   const sim = S.profile.mode === "sim";
   const names = Object.keys(S.cat.instruments);
-  const conn = names.filter((n) => CONNECTABLE.includes(n));
+  const bus = RS485.filter((n) => names.includes(n));
+  const conn = names.filter((n) => CONNECTABLE.includes(n) && !RS485.includes(n));
   const bench = names.filter((n) => !CONNECTABLE.includes(n) && n !== "manual");
   $("#instrumentCards").innerHTML = (sim ? '<p class="muted">Dry run: every instrument is simulated. Switch Mode to Bench to set up the real ones.</p>' : "")
-    + `<h3 class="sec">Connections</h3><div class="cards">${cardsSection(conn, sim)}</div>`
+    + `<h3 class="sec">RS485 connections</h3>
+    <p class="muted small">The bench has two RS485 buses, each on its own USB-RS485 converter and COM port: #1 to the IO card that switches the EV state (12 / 9 / 6 V), #2 to the energy meter.</p>
+    <div class="cards">${cardsSection(bus, sim)}</div>`
+    + `<h3 class="sec">Other connections</h3><div class="cards">${cardsSection(conn, sim)}</div>`
     + `<h3 class="sec">Bench actions</h3><p class="muted small">Done by you when the run prompts for them, until the EV emulator and IO board exist.</p>`
     + `<div class="cards">${cardsSection(bench, sim)}</div>`;
   $$("#instrumentCards .card").forEach(bindCard);
@@ -379,7 +446,11 @@ function neededInstruments() {
   for (const t of S.cat.tests) {
     const kids = S.cat.children[t.id] || [];
     const ticked = selected(t.id) || kids.some((k) => selected(k.id));
-    if (ticked) (t.instruments || []).forEach((i) => need.add(i));
+    if (!ticked) continue;
+    (t.instruments || []).forEach((i) => need.add(i));
+    const net = t.network || {};
+    if (Object.keys(net).length) need.add("net");      // shows the Wi-Fi / SIM choice
+    ((net[netMode()] || {}).instruments || []).forEach((i) => need.add(i));
   }
   return need;
 }
@@ -517,7 +588,15 @@ function onEvent(ev) {
       if (d.event === "run_start") { pushPane("log", `${ts(ev.t)} RUN START ${d.dir} (${d.tests} tests${d.simulated ? ", SIMULATED" : ""})`); }
       if (d.event === "run_end") { pushPane("log", `${ts(ev.t)} RUN END ${d.status}`); $("#curTest").textContent = "-"; loadRuns(); }
       break;
-    case "result": pushPane("log", `${ts(ev.t)} ==> ${d.id}${d.trigger ? " @" + d.trigger : ""} ${d.verdict}${d.reason ? "  " + d.reason : ""}`); break;
+    case "result": {
+      pushPane("log", `${ts(ev.t)} ==> ${d.id}${d.trigger ? " @" + d.trigger : ""} ${d.verdict}${d.reason ? "  " + d.reason : ""}`);
+      const g = d.diagnosis || {};
+      if (g.nature) pushPane("log", `      Nature of error: ${g.nature}`);
+      if (g.cause) pushPane("log", `      Possible cause: ${g.cause}`);
+      if (g.fix) pushPane("log", `      Required rectification: ${g.fix}`);
+      for (const o of d.observations || []) pushPane("log", `      Observation: ${o.nature} | cause: ${o.cause} | fix: ${o.fix}`);
+      break;
+    }
     case "plot": {
       const t = d.t ?? 0;
       if (d.i_ph !== undefined && d.i_ph !== null) addPoint("i", t, d.i_ph);
@@ -613,16 +692,28 @@ async function openRun(dir) {
   $("#runDetail").hidden = false;
   $("#runTitle").textContent = `${dir} · ${r.state.status || ""}`;
   const f = (n) => r.files.includes(n) ? `<a href="/files/${dir}/${n}" target="_blank">${n}</a>` : "";
-  $("#reportLinks").innerHTML = ["report.html", "report.pdf", "results.csv", "uart.log", "ble.log", "ocpp.jsonl", "can.log", "events.jsonl"].map(f).join("");
+  $("#reportLinks").innerHTML = ["report.html", "report.pdf", "results.csv", "uart.log", "ble.log", "ocpp.jsonl", "rms.jsonl", "sync.json", "can.log", "events.jsonl"].map(f).join("");
   $("#btnResumeRun").hidden = !["running", "prepared", "retesting"].includes(r.state.status);
   renderResults();
+}
+function diagHtml(x) {
+  const g = x.diagnosis || {};
+  const parts = [];
+  if (g.nature) {
+    parts.push(`<div class="diag"><b>Nature of error:</b> ${esc(g.nature)}</div>`);
+    if (g.cause) parts.push(`<div class="diag"><b>Possible cause:</b> ${esc(g.cause)}</div>`);
+    if (g.fix) parts.push(`<div class="diag"><b>Required rectification:</b> ${esc(g.fix)}</div>`);
+  } else if (x.reason) parts.push(esc(x.reason));
+  for (const o of x.observations || [])
+    parts.push(`<div class="diag obs"><b>Observation:</b> ${esc(o.nature)}<br><b>Possible cause:</b> ${esc(o.cause)}<br><b>Required rectification:</b> ${esc(o.fix)}</div>`);
+  return parts.join("");
 }
 function renderResults() {
   const vf = $("#verdictFilter").value;
   $("#resultTable tbody").innerHTML = S.results.filter((x) => !vf || x.verdict === vf).map((x) => `<tr>
     <td><input type="checkbox" data-rid="${esc(x.id)}"></td><td>${esc(x.id)}${x.trigger ? ` <span class="muted small">@${esc(x.trigger)}</span>` : ""}</td>
     <td>${esc(x.name)}</td><td class="lvl">${esc(x.level)}</td><td>${badge(x.verdict)}</td><td>${x.attempt}${x.retest ? " (retest)" : ""}</td>
-    <td class="small">${esc(x.reason)}</td></tr>`).join("");
+    <td class="small">${diagHtml(x)}</td></tr>`).join("");
 }
 $("#verdictFilter").onchange = renderResults;
 async function retest(mode) {

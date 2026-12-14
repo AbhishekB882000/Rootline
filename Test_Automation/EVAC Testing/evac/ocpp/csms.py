@@ -62,6 +62,9 @@ class MockCsms:
         self.http_port = int(http_port)
         self.public_host = public_host or ("127.0.0.1" if host in ("127.0.0.1", "localhost") else local_ip())
         self.scheme = "ws"
+        # the URL given to the charger when it reaches this server from outside the LAN (TC_02
+        # net_mode sim: a tunnel or port forward); empty = scheme://public_host:port/ocpp
+        self.advertised_url = ""
         self.profile = 0
         self.password = ""
         self.cert_kind = "test_ca"
@@ -130,6 +133,8 @@ class MockCsms:
     # ------------------------------------------------------------------ server lifecycle
     @property
     def url(self) -> str:
+        if self.advertised_url:
+            return self.advertised_url
         return f"{self.scheme}://{self.public_host}:{self.port}/ocpp"
 
     def http_url(self, name: str) -> str:

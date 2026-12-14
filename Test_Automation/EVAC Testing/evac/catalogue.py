@@ -20,12 +20,16 @@ log = logging.getLogger(__name__)
 
 TEST_FIELDS = {"id", "name", "group", "level", "requires", "instruments", "depends_on", "pre", "steps",
                "judge", "cleanup", "timeout_s", "ref", "kind", "enabled_default", "plot", "note",
-               "generate"}
+               "generate", "description", "link_retries", "network"}
+#: cfg.net_mode values a test's ``network:`` section may name (see evac.netmode).
+NETWORK_MODES = ("wifi", "sim")
 DERIVED_FLAGS = {"three_phase", "has_cmd_path"}
 LEVELS = {"A", "S", "M"}
 KINDS = {"normal", "monitor", "post"}
 _LIMIT_REF = re.compile(r"\blimits\.([A-Za-z_]\w*)")
 _CFG_REF = re.compile(r"\bcfg\.([A-Za-z_]\w*)")
+#: 'use(TC_01_Start_Stop_Session)' in pre / steps / cleanup: that test's lines of the same section.
+_USE = re.compile(r"^\s*use\(\s*['\"]?([A-Za-z0-9_.-]+)['\"]?\s*\)\s*$")
 
 
 @dataclass
@@ -72,11 +76,18 @@ class TestDef:
     judge: list[str] = field(default_factory=list)
     cleanup: list[str] = field(default_factory=list)
     timeout_s: float | None = None
+    link_retries: int | None = None   # restarts after a link error (None = defaults.retries_on_link_error)
+    #: Per OCPP network (cfg.net_mode): what the test needs in that mode, added to requires /
+    #: instruments: {'wifi': {'requires': [...], 'instruments': [...]}, 'sim': {...}}. Empty = the
+    #: test does not depend on the network. A test that lists only one mode is skipped in the other.
+    network: dict[str, dict[str, list[str]]] = field(default_factory=dict)
     ref: str = ""
     kind: str = "normal"
     enabled_default: bool = True
     plot: dict[str, Any] | None = None
     note: str = ""
+    description: str = ""
+    uses: list[str] = field(default_factory=list)
     generate: str = ""
     parent: str = ""               # generated rows: the template's id
     gen_key: str = ""              # the command id / config key it was generated for
@@ -97,6 +108,19 @@ class TestDef:
     def calls(self, section: str) -> list[Call]:
         return self._calls.get(section, [])
 
+    # ---- OCPP network mode (cfg.net_mode) ------------------------------------------------
+    def runs_in(self, mode: str) -> bool:
+        """False when the test is written for the other network only (it is then SKIPPED)."""
+        return not self.network or mode in self.network
+
+    def requires_for(self, mode: str) -> list[str]:
+        extra = (self.network.get(mode) or {}).get("requires") or []
+        return self.requires + [r for r in extra if r not in self.requires]
+
+    def instruments_for(self, mode: str) -> list[str]:
+        extra = (self.network.get(mode) or {}).get("instruments") or []
+        return self.instruments + [i for i in extra if i not in self.instruments]
+
     @property
     def judges(self) -> list[Parsed]:
         return self._judges
@@ -105,8 +129,10 @@ class TestDef:
         return {"id": self.id, "name": self.name, "group": self.group, "level": self.level,
                 "requires": self.requires, "instruments": self.instruments, "depends_on": self.depends_on,
                 "kind": self.kind, "enabled_default": self.enabled_default, "parent": self.parent,
-                "gen_key": self.gen_key, "ref": self.ref, "note": self.note, "timeout_s": self.timeout_s,
+                "gen_key": self.gen_key, "ref": self.ref, "note": self.note,
+                "description": self.description, "uses": self.uses, "timeout_s": self.timeout_s,
                 "steps": self.steps, "pre": self.pre, "judge": self.judge, "plot": self.plot,
+                "network": self.network,
                 "limit_keys": sorted(self.limit_keys), "cfg_keys": sorted(self.cfg_keys),
                 "issues": [i.to_dict() for i in self.issues]}
 
@@ -174,6 +200,40 @@ def _as_list(value: Any) -> list[Any]:
     return [value]
 
 
+def _expand_use(t: TestDef, by_id: dict[str, TestDef], stack: list[str]) -> None:
+    """Replace 'use(OTHER_ID)' lines with OTHER_ID's lines of the same section (recursively), so a
+    test can extend another one without copying it. The other test's instruments and requirements
+    are added too. Done once per test (t._used marks it)."""
+    if getattr(t, "_used", False):
+        return
+    for section in ("pre", "steps", "cleanup"):
+        out: list[str] = []
+        for line in getattr(t, section):
+            m = _USE.match(str(line))
+            if not m:
+                out.append(line)
+                continue
+            ref = by_id.get(m.group(1))
+            if ref is None:
+                t.issues.append(Issue("error", t.id, section, f"use(): no test '{m.group(1)}' in the catalogue"))
+                continue
+            if ref.id == t.id or ref.id in stack:
+                t.issues.append(Issue("error", t.id, section, f"use(): '{ref.id}' would include itself"))
+                continue
+            _expand_use(ref, by_id, stack + [t.id])
+            out.extend(getattr(ref, section))
+            if ref.id not in t.uses:
+                t.uses.append(ref.id)
+            t.instruments += [x for x in ref.instruments if x not in t.instruments]
+            t.requires += [x for x in ref.requires if x not in t.requires]
+            for mode, spec in ref.network.items():            # a used test's network needs come along
+                mine = t.network.setdefault(mode, {"requires": [], "instruments": []})
+                for k in ("requires", "instruments"):
+                    mine[k] = mine.get(k, []) + [x for x in spec.get(k, []) if x not in mine.get(k, [])]
+        setattr(t, section, out)
+    t._used = True                                  # type: ignore[attr-defined]
+
+
 def _line(value: Any) -> str:
     """A step written as a YAML mapping (``ev.set_state(A)`` without quotes is fine, but
     ``wait: 5`` would be a dict) -> text."""
@@ -230,6 +290,9 @@ def load(path: Path | None = None, *, expand: bool = True) -> Catalogue:
         seen.add(t.id)
         cat.entries.append(t)
 
+    by_id = {t.id: t for t in cat.entries}
+    for t in cat.entries:
+        _expand_use(t, by_id, [])
     ids = {t.id for t in cat.entries}
     for t in cat.entries:
         _validate(cat, t, ids)
@@ -310,9 +373,13 @@ def _build_test(raw: dict[str, Any], index: int) -> TestDef:
         enabled_default=bool(raw.get("enabled_default", True)),
         plot=raw.get("plot") if isinstance(raw.get("plot"), dict) else None,
         note=str(raw.get("note") or ""), generate=str(raw.get("generate") or ""),
+        description=" ".join(str(raw.get("description") or "").split()),
     )
     if "id" not in raw:
         t.issues.append(Issue("error", tid, "id", "missing id"))
+    if not t.description:
+        t.issues.append(Issue("warning", tid, "description",
+                              "no description: say what is tested, how, and what a pass means"))
     for key in raw:
         if key not in TEST_FIELDS:
             t.issues.append(Issue("warning", tid, key, "unknown field (ignored)"))
@@ -323,6 +390,27 @@ def _build_test(raw: dict[str, Any], index: int) -> TestDef:
                 raise ValueError
         except (TypeError, ValueError):
             t.issues.append(Issue("error", tid, "timeout_s", f"must be a positive number, not {raw['timeout_s']!r}"))
+    if raw.get("link_retries") is not None:
+        try:
+            t.link_retries = int(raw["link_retries"])
+            if t.link_retries < 0:
+                raise ValueError
+        except (TypeError, ValueError):
+            t.issues.append(Issue("error", tid, "link_retries", f"must be 0 or more, not {raw['link_retries']!r}"))
+    if raw.get("network") is not None:
+        net = raw["network"]
+        if not isinstance(net, dict) or not net:
+            t.issues.append(Issue("error", tid, "network", "must map wifi / sim to {requires, instruments}"))
+        else:
+            for mode, spec in net.items():
+                if mode not in NETWORK_MODES:
+                    t.issues.append(Issue("error", tid, "network", f"unknown network '{mode}' (wifi or sim)"))
+                    continue
+                spec = spec or {}
+                if not isinstance(spec, dict) or set(spec) - {"requires", "instruments"}:
+                    t.issues.append(Issue("error", tid, "network", f"{mode}: only 'requires' and 'instruments'"))
+                    continue
+                t.network[mode] = {k: [str(x) for x in _as_list(spec.get(k))] for k in ("requires", "instruments")}
     if raw.get("plot") is not None and t.plot is None:
         t.issues.append(Issue("warning", tid, "plot", "must be a mapping {type, x, y}"))
     return t
@@ -342,6 +430,13 @@ def _validate(cat: Catalogue, t: TestDef, ids: set[str]) -> None:
     for i in t.instruments:
         if cat.instruments and i not in cat.instruments:
             t.issues.append(Issue("error", t.id, "instruments", f"unknown instrument '{i}'"))
+    for mode, spec in t.network.items():
+        for r in spec.get("requires", []):
+            if r not in flags:
+                t.issues.append(Issue("error", t.id, "network", f"{mode}: unknown feature flag '{r}'"))
+        for i in spec.get("instruments", []):
+            if cat.instruments and i not in cat.instruments:
+                t.issues.append(Issue("error", t.id, "network", f"{mode}: unknown instrument '{i}'"))
     for d in t.depends_on:
         if d not in ids:
             t.issues.append(Issue("error", t.id, "depends_on", f"unknown test '{d}'"))
@@ -468,9 +563,11 @@ def _expand(cat: Catalogue, template: TestDef) -> list[TestDef]:
             steps=[generation.substitute(x, placeholder, key) for x in template.steps],
             judge=[generation.substitute(x, placeholder, key) for x in template.judge],
             cleanup=[generation.substitute(x, placeholder, key) for x in template.cleanup],
-            timeout_s=template.timeout_s, ref=template.ref, kind=template.kind,
+            timeout_s=template.timeout_s, link_retries=template.link_retries, ref=template.ref, kind=template.kind,
+            network={m: {k: list(v) for k, v in spec.items()} for m, spec in template.network.items()},
             enabled_default=template.enabled_default and item.get("enabled", True), plot=template.plot,
             note=item.get("note", ""), parent=template.id, gen_key=key,
+            description=template.description.replace("{" + placeholder + "}", key),
             issues=[i for i in template.issues if i.severity == "warning"],
         )
         compile_test(cat, child)

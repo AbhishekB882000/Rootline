@@ -13,6 +13,10 @@ from ..expr import Arg
 from ..util import as_number
 
 PROVISIONING = {"serial_no", "mac", "calibration"}      # deliberately written: never auto-restored
+#: the charger's OCPP server address. Restoring it after each test (config.restore) sent the charger back
+#: to its own CSMS between OCPP tests, so the next test's mock CSMS never saw it: it is kept for the run
+#: and restored when the run ends.
+OCPP_TARGET = ("ocpp_url", "ocpp_server", "ocpp_port", "ocpp_path")
 
 
 def item_of(ctx: Any, arg: Arg) -> str:
@@ -37,6 +41,17 @@ def _backup(ctx: Any, item: str) -> None:
         ctx.run.config_backup[item] = _ble(ctx).read(item)
     except Exception as exc:
         ctx.note(f"could not read {item} before changing it ({exc}); it will not be restored")
+
+
+def _backup_run(ctx: Any, item: str) -> None:
+    """Remember the charger's own value of a run-level setting (restored when the run ends)."""
+    backup = ctx.run.run_config_backup
+    if item in backup:
+        return
+    try:
+        backup[item] = _ble(ctx).read(item)
+    except Exception as exc:
+        ctx.note(f"could not read {item} before changing it ({exc}); it will not be restored after the run")
 
 
 @step("ble.read")
@@ -105,7 +120,16 @@ def ble_cmd(ctx: Any, item: Arg) -> None:
         ctx.run.expect_outage(float(ctx.param("boot_wait_s", 60)) + 30)
         if ctx.has("uart"):
             ctx.uart_mark = ctx.drv("uart").parser.mark
+    before = None
+    if name in ("start", "stop") and ctx.vars.get("_sync_on"):
+        try:
+            before = _ble(ctx).read("charger_state")
+        except Exception:
+            before = None
     _ble(ctx).action(name)
+    if name in ("start", "stop"):
+        # TC_02: the next snapshot waits for the charger to act on the command (see net_steps.settle)
+        ctx.vars["_settle"] = {"cmd": name, "t": ctx.now(), "ble_before": before}
     if name == "rms_enable":
         ctx.run.config_backup.setdefault("rms_enable", 0)
 
@@ -119,6 +143,31 @@ def ble_connect(ctx: Any) -> None:
 def ble_disconnect(ctx: Any) -> None:
     ctx.run.expect_outage(5)
     _ble(ctx).disconnect()
+
+
+@step("ble.reboot")
+def ble_reboot(ctx: Any, wait_s: Arg | None = None) -> None:
+    """ble.reboot(wait s): restart the charger with the BLE soft reset (0x3B, 10 AC 3B 01 01 00 00 00;
+    never the factory reset) and wait until BLE answers again (and the UART shows the application
+    start when the UART is connected). TC_02 starts with it, so every run begins from a fresh boot."""
+    back_s = float(as_number(wait_s.value(ctx))) if wait_s is not None else 180.0
+    ctx.run.expect_outage(back_s + 60)
+    if ctx.has("uart"):
+        ctx.uart_mark = ctx.drv("uart").parser.mark
+    t0 = ctx.now()
+    _ble(ctx).action("soft_reset")
+    ctx.log("charger reboot: BLE soft reset (0x3B) sent; waiting for it to come back")
+    if ctx.has("uart"):
+        p = ctx.drv("uart").parser
+        rx = p.patterns.get("main_app")
+        if rx is not None:
+            try:
+                p.wait_for(rx, ctx.uart_mark, back_s, stop=ctx.cancel, check=ctx.check)
+            except Exception as exc:
+                ctx.note(f"charger reboot: no application start in the UART log within {back_s:g} s ({exc})")
+    if not _ble(ctx).wait_back(back_s):
+        raise StepFailed(f"the charger did not answer over BLE within {back_s:g} s after the soft reset")
+    ctx.log(f"charger reboot: back after {ctx.now() - t0:.0f} s")
 
 
 @step("ble.reconnect")
@@ -198,12 +247,20 @@ def ble_write_raw(ctx: Any, item: Arg, payloads: Arg) -> None:
 @step("ble.set_ocpp_url")
 def ble_set_ocpp_url(ctx: Any, url: Arg) -> None:
     """ble.set_ocpp_url(csms.url): point the charger at the mock CSMS."""
-    u = str(url.value(ctx))
+    point_ocpp(ctx, str(url.value(ctx)))
+
+
+def point_ocpp(ctx: Any, u: str) -> None:
+    """Point the charger at OCPP server u, unless it already points there in this run."""
+    if ctx.run.ocpp_pointed_url == u:
+        ctx.log(f"the charger already points at {u}")
+        return
     drv = _ble(ctx)
     ctx.run.ocpp_url_set = True
     if drv.simulated:
-        _backup(ctx, "ocpp_url")
+        _backup_run(ctx, "ocpp_url")
         drv.write("ocpp_url", u)
+        ctx.run.ocpp_pointed_url = u
         return
     # D-64: 0x64 is a string (hostname allowed) whose prefix picks the scheme (wss:// = TLS),
     # 0x5E the port, 0x60 the handshake path.
@@ -212,10 +269,11 @@ def ble_set_ocpp_url(ctx: Any, url: Arg) -> None:
     if not host:
         raise MissingConfig(f"no server host in '{u}'")
     for item in ("ocpp_server", "ocpp_port", "ocpp_path"):
-        _backup(ctx, item)
+        _backup_run(ctx, item)
     drv.write("ocpp_server", f"{'wss' if parsed.scheme == 'wss' else 'ws'}://{host}")
     drv.write("ocpp_port", port)
     drv.write("ocpp_path", (parsed.path or "/").lstrip("/"))
+    ctx.run.ocpp_pointed_url = u
 
 
 @step("ble.set_ocpp_auth")

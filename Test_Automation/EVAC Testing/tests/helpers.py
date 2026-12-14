@@ -11,6 +11,12 @@ APP = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(APP))
 
 from evac import catalogue  # noqa: E402
+from evac import paths  # noqa: E402
+
+#: The engine tests (steps, judges, drivers, dry runs) use the full catalogue as it was before the live one
+#: was emptied for new test cases on 2026-12-10, so they keep covering every step and judge.
+LIVE_CATALOGUE = paths.CATALOGUE_FILE
+paths.CATALOGUE_FILE = APP / "catalogue" / "archive" / "test_catalogue_full_2026-12-10.yaml"
 from evac.clock import Clock  # noqa: E402
 from evac.core.context import RunContext, TestContext  # noqa: E402
 from evac.core.events import EventBus  # noqa: E402

@@ -8,8 +8,8 @@ import logging
 
 log = logging.getLogger(__name__)
 
-_MODULES = ("sim", "manual", "real_uart", "real_ble", "real_meter", "real_load", "real_scope", "real_prog",
-            "real_rms", "csms_driver", "boards")
+_MODULES = ("sim", "manual", "real_uart", "real_ble", "real_meter", "real_load", "real_scope", "real_prog", "real_net",
+            "real_rms", "real_ev", "csms_driver", "boards")
 _loaded = False
 
 

@@ -67,6 +67,7 @@ class RunReport:
     catalogue_rows: int = 0
     catalogue_entries: int = 0
     spec_version: str = ""
+    sync: dict[str, Any] | None = None    # sync.json (TC_02 cross-interface comparison)
 
     # ---- derived ---------------------------------------------------------
     @property
@@ -108,7 +109,24 @@ class RunReport:
 
     @property
     def problems(self) -> list[TestResult]:
-        return [r for r in self.latest.values() if r.verdict in (Verdict.FAIL, Verdict.ERROR)]
+        """FAIL, ERROR, and NOT RUN for a reason that needs fixing (not 'not selected')."""
+        return [r for r in self.latest.values() if r.verdict in (Verdict.FAIL, Verdict.ERROR)
+                or (r.verdict == Verdict.NOT_RUN and r.diagnosis)]
+
+    @property
+    def findings(self) -> list[TestResult]:
+        """Results that are not FAIL / ERROR but still carry an error observation (a PASS with
+        observations, a NOT RUN with a reason)."""
+        bad = {id(r) for r in self.problems}
+        return [r for r in self.latest.values() if id(r) not in bad and (r.observations or r.diagnosis)]
+
+    @property
+    def described(self) -> list[TestResult]:
+        """One result per test (newest), for the Test Descriptions section."""
+        seen: dict[str, TestResult] = {}
+        for r in sorted(self.latest.values(), key=lambda x: x.started or 0):
+            seen.setdefault(r.id, r)
+        return list(seen.values())
 
 
 def stamp(t: float) -> str:
@@ -260,6 +278,13 @@ def build(run_dir: Path, catalogue: Any, results: list[TestResult], profile: dic
     state = read_json(run_dir / "run_state.json", {}) or {}
     cfg = profile.get("cfg") or {}
     in_run = [r for r in results if _in_run(r)]
+    from ..diagnosis import fill
+    by_id = {t.id: t for t in getattr(catalogue, "tests", [])}
+    for r in in_run:  # results written before descriptions / diagnoses existed
+        if not r.description and r.id in by_id:
+            r.description = by_id[r.id].description
+        if not r.diagnosis:
+            fill(r)
     latest: dict[str, TestResult] = {}
     for r in in_run:
         latest[_key(r)] = r
@@ -287,4 +312,6 @@ def build(run_dir: Path, catalogue: Any, results: list[TestResult], profile: dic
         overall=_overall(status, counts), catalogue_rows=len(catalogue.tests),
         catalogue_entries=len(catalogue.entries), spec_version=str(catalogue.spec_version or "-"))
     rep.events = _timeline(rep, raw)
+    from .sync_view import load as load_sync
+    rep.sync = load_sync(run_dir)
     return rep

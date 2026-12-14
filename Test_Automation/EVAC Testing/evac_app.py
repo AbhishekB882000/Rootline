@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import logging
 import logging.handlers
+import socket
 import sys
 import threading
 import webbrowser
@@ -48,6 +49,14 @@ def headless(profile_name: str, tests: list[str] | None) -> int:
     return 0
 
 
+def port_taken(port: int) -> bool:
+    """True when something already answers on 127.0.0.1:port. On Windows a second server can bind the
+    same port without an error, and the browser may then keep talking to the old copy (old code)."""
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.settimeout(0.5)
+        return s.connect_ex(("127.0.0.1", port)) == 0
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="EVAC Testing")
     ap.add_argument("--port", type=int, default=5300)
@@ -66,6 +75,11 @@ def main() -> int:
         return 1 if cat.error_count else 0
     if args.run:
         return headless(args.run, args.tests)
+    if port_taken(args.port):
+        print(f"EVAC Testing is already running on http://127.0.0.1:{args.port}/ (another window, or an older copy).\n"
+              "Close that EVAC Testing window first, then start this one again, so the page runs the current code.\n"
+              f"(Or start this copy on another port: EVAC_Testing.bat --port {args.port + 1})")
+        return 1
     from evac.web.app import create_app
     app = create_app()
     url = f"http://127.0.0.1:{args.port}/"

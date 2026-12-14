@@ -9,6 +9,8 @@ from typing import Any
 
 from .. import ble_items
 from ..core.errors import InstrumentUnavailable, LinkError, NotSupported, Rejected
+from ..core.errors import MissingConfig as MissingConfigError
+from .real_rms import RmsBase
 from ..uart_parser import UartParser
 from .base import Driver, register
 
@@ -144,6 +146,29 @@ class SimBle(SimDriver):
             value = w.serial_no
         elif name == "mac":
             value = w.mac
+        elif name == "client_id":
+            value = f"{w.serial_no}|{w.mac.replace(':', '').upper()}"
+        elif name == "wifi_status":
+            value = int(bool(w.wifi_up))
+        elif name == "gsm_status":
+            value = int(bool(w.lte_up))
+        elif name == "ocpp_cpid":
+            value = getattr(w, "charger_id", None) or w.serial_no
+        elif name in ("ocpp_server", "ocpp_port", "ocpp_path"):
+            from urllib.parse import urlparse
+            u = urlparse(w.ocpp_url or "")
+            value = {"ocpp_server": f"{u.scheme}://{u.hostname}" if u.hostname else "", "ocpp_port": u.port or 0,
+                     "ocpp_path": (u.path or "").strip("/")}[name]
+        elif name == "rms_url":
+            value = getattr(w, "rms_url", "")
+        elif name == "rms_port":
+            value = getattr(w, "rms_port", 8883)
+        elif name == "rms_enabled":
+            value = int(w.rms_enabled)
+        elif name == "start_mode":           # 0xAD: 0 = plug & play, 1 = start / stop
+            value = 0 if w.fw.get("plug_and_play") else 1
+        elif name == "rated_current":
+            value = round(w.rated_a)
         elif name == "calibration":
             value = dict(w.gains)
         elif name == "live_voltage":
@@ -200,7 +225,7 @@ class SimBle(SimDriver):
         elif name == "ocpp_status":
             value = bool(w.cp is not None and w.cp.connected)
         elif name == "rms_online":
-            value = bool(w.rms_connected)
+            value = int(bool(w.rms_connected))
         elif name == "alarm_enable_mask":
             value = int(w.alarm_enable)
         elif name == "rfid_last_uid":
@@ -336,6 +361,17 @@ class SimBle(SimDriver):
                 w._wifi_try(w.t)
             elif name == "ocpp_url":
                 w.set_ocpp(url=str(value))
+            elif name == "ocpp_cpid":
+                w.charger_id = str(value)
+                if w.cp is not None:
+                    w.cp.cp_id = str(value)
+                    w.cp.on_config()
+            elif name == "rms_url":
+                w.rms_url = str(value)
+            elif name == "rms_port":
+                if int(value) <= 0:
+                    raise Rejected("RMS port 0 is rejected")
+                w.rms_port = int(value)
             elif name == "ocpp_auth_key":
                 w.set_ocpp(password=str(value))
             elif name == "ocpp_ca":
@@ -433,6 +469,24 @@ class SimBle(SimDriver):
             self.run.current.wait_until(lambda: w.booted, 60) if self.run.current else None
         return result
 
+    def install_cert(self, which: str, path: str) -> dict[str, Any]:
+        """RMS certificate over BLE (D-83): stored; the root CA reboots the charger."""
+        w = self._ensure()
+        self.sleep(2.0)
+        self._traffic("tx", f"CERT {which} {Path(path).name}")
+        if which == "ca":
+            w.soft_reset("cert")
+            self.disconnect()
+            return {"which": which, "result": "rebooting", "file": Path(path).name, "bytes": 1200}
+        return {"which": which, "result": "stored", "file": Path(path).name, "bytes": 1200}
+
+    def wait_back(self, wait_s: float = 120.0) -> bool:
+        ctx = self.run.current
+        ok = ctx.wait_until(lambda: self.w.booted, wait_s, poll_s=1.0) if ctx else self.w.booted
+        if ok:
+            self.connect()
+        return bool(ok)
+
     def fota_status(self) -> dict[str, Any]:
         self.w.update()
         return dict(self.w.fota)
@@ -522,6 +576,61 @@ class SimScope(SimDriver):
             lines.append(f"{t:.7f},{hi if (phase < w.duty or not w.pwm_on) else lo:.3f}")
         path.write_text("\n".join(lines), encoding="utf-8")
         return path
+
+    def setup_cp(self) -> None:
+        self.armed = {}
+
+    def pwm_present(self) -> bool:
+        w = self.w
+        w.update()
+        self.sleep(0.3)
+        return bool(w.pwm_on and w.mains)
+
+    def cp_snapshot(self, folder: Path, name: str) -> dict[str, Any]:
+        """A synthetic 2 ms record of the simulated CP (levels, duty, 1 kHz, linear edges, noise) and
+        the measurements a scope would make on it. SIMULATED."""
+        from .. import waveform
+        w = self.w
+        w.update()
+        self.sleep(0.5)
+        hi, lo = w.cp_levels()
+        pwm = bool(w.pwm_on and w.mains)
+        freq = float(w.fw["cp_freq_hz"])
+        rise_s, fall_s = float(w.fw["cp_rise_us"]) * 1e-6, float(w.fw["cp_fall_us"]) * 1e-6
+        duty = max(0.0, min(100.0, float(w.duty)))
+        period = 1.0 / freq
+        n, span = 2000, 2e-3                    # 1 us per point: enough for the report, cheap in a fast dry run
+        dt = span / n
+        t0 = -span / 2
+        high_s = period * duty / 100.0
+        volts: list[float] = []
+        for i in range(n):
+            t = t0 + i * dt
+            if not pwm:
+                v = hi
+            else:
+                ph = (t - t0) % period              # the record starts on a rising edge
+                if ph < rise_s:
+                    v = lo + (hi - lo) * ph / rise_s
+                elif ph < high_s:
+                    v = hi
+                elif ph < high_s + fall_s:
+                    v = hi - (hi - lo) * (ph - high_s) / fall_s
+                else:
+                    v = lo
+            volts.append(v + w.rng.gauss(0.0, 0.03))
+        top, base = (hi, lo) if pwm else (hi, hi)
+        values = {"top": top, "base": base, "vpp": (max(volts) - min(volts)), "mean": sum(volts) / n}
+        if pwm:
+            values.update(frequency=freq + w.rng.uniform(-0.2, 0.2), duty=duty + w.rng.uniform(-0.05, 0.05),
+                          rise_us=float(w.fw["cp_rise_us"]), fall_us=float(w.fw["cp_fall_us"]),
+                          pwidth_us=high_s * 1e6, nwidth_us=(period - high_s) * 1e6)
+        csv = waveform.write_csv(folder / f"{name}.csv", t0, dt, volts,
+                                 f"SIMULATED CP waveform\nEV state {w.ev}, PWM {'on' if pwm else 'off'}")
+        snap = waveform.snapshot(values, t0=t0, dt=dt, volts=volts, csv=csv, simulated=True)
+        self.publish("scope", {"ch": "cp", "kind": "snapshot", "name": name, "sim": True,
+                               "value": {k: snap[k] for k, _l, _u in waveform.PARAMS} | {"pwm": snap["pwm"]}})
+        return snap
 
     def arm(self, trigger: str, ch2: str = "") -> None:
         self.w.update()
@@ -671,8 +780,126 @@ class SimProg(SimDriver):
         return self._op("reset")
 
 
+RMS_STATUS_CODE = {"AVAILABLE": 0, "GUN_CONNECTED": 1, "PREPARING": 2, "CHARGING": 3, "FAULT": 4, "FINISHING": 5,
+                   "EVSE_SUSPENDED": 6, "EV_SUSPENDED": 7, "BOOTING": 8, "UNAVAILABLE": 9}
+RMS_CP_CODE = {"A": 0, "B": 1, "C": 2, "D": 3, "E": 4, "F": 5}
+
+
+def _iso_wall(t: float) -> str:
+    import datetime as _dt
+    return _dt.datetime.fromtimestamp(t, _dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
 @register("rms", "sim")
-class SimRms(SimDriver):
+class SimRms(SimDriver, RmsBase):
+    """RMS in a dry run: the simulated charger's packets, built from its state when it is online."""
+
+    def __init__(self, run: Any, settings: dict[str, Any]) -> None:
+        RmsBase.__init__(self, run, settings)
+        self._seen_telemetry = 0
+        self.subscribed = False
+
+    def cert_files(self) -> dict[str, Path]:
+        from .. import paths as _paths
+        out = {}
+        for key in ("ca_path", "cert_path", "key_path"):
+            p = _paths.resolve(self.settings.get(key)) or Path(f"sim_{key}.pem")
+            out[key] = p
+        return out
+
+    def wait_ready(self, timeout_s: float) -> bool:
+        return True
+
+    def subscribe(self, serial: str, mac: str) -> str:
+        import re as _re
+        self.client_id = f"{serial}|{_re.sub(r'[:.-]', '', str(mac)).upper()}"
+        self.subscribed = True
+        return self.client_id
+
+    def _pump(self) -> None:
+        """Telemetry the simulated charger sent since the last look -> status packets."""
+        w = self.w
+        w.update()
+        new = w.rms_telemetry[self._seen_telemetry:]
+        self._seen_telemetry = len(w.rms_telemetry)
+        if self.subscribed and w.rms_connected:
+            for _t in new:
+                self._emit("status")
+
+    def device_packets(self, msg_type: str | None = None, since_t: float | None = None) -> list[dict[str, Any]]:
+        self._pump()
+        return RmsBase.device_packets(self, msg_type, since_t)
+
+    def _emit(self, msg_type: str) -> None:
+        w = self.w
+        wall = self.run.clock.wall()
+        if msg_type == "status":
+            v = w.dut("voltage")
+            i = w.dut("current")
+            sess = w.session or (w.sessions[-1] if w.sessions else None)
+            from .. import ble_items as _bi
+            word = 0
+            for name in w.alarms:
+                bit = _bi.ALARM_BIT.get(name)
+                if bit is not None:
+                    word |= 1 << bit
+            body = {"timestamp": _iso_wall(wall),
+                    "51.1": {"51.1.1": v[0] if isinstance(v, list) else v, "51.1.5": i[0] if isinstance(i, list) else i,
+                             "51.1.11": round(w.dut("energy"), 3)},
+                    "51.2": {"51.2.1": int(bool(w.cp is not None and w.cp.connected)), "51.2.3": int(bool(w.wifi_up))},
+                    "51.3": {"51.3.1": word & 0xFFFFFFFF, "51.3.2": word >> 32},
+                    "51.4": {"51.4.1": 1, "51.4.2": {
+                        "51.4.2.1": 1, "51.4.2.3": {"51.4.2.3.1": RMS_STATUS_CODE.get(w.gun_state(), 9)},
+                        # as the charger: +/- PWM voltage, relay PWM duty (100 when PWM is off)
+                        "51.4.2.4": round(w.cp_levels()[0], 2),
+                        "51.4.2.5": round(w.cp_levels()[1], 2) if w.pwm_on else -0.85,
+                        "51.4.2.6": round(w.duty, 1) if w.pwm_on else 100.0,
+                        "51.4.2.7": {"51.4.2.7.1": int(w.session is not None), "51.4.2.7.2": sess.id if sess else 0,
+                                     "51.4.2.7.3": round(sess.energy_kwh, 3) if sess else 0,
+                                     "51.4.2.7.4": round(w.dut("energy") - (sess.energy_kwh if sess else 0), 3),
+                                     "51.4.2.7.7": _iso_wall(wall) if sess else "1900-00-00T00:00:00+05:30"}}}}
+        elif msg_type == "sysinfo.conf":
+            body = {"timestamp": _iso_wall(wall),
+                    "53.1": {"53.1.1": w.serial_no, "53.1.2": f"V{w.fw_version}", "53.1.6": f"BL_V{w.bl_version}",
+                             "53.1.12": w.mac.replace(":", "")},
+                    "53.2": {"53.2.2": round(w.rated_a)}}
+        elif msg_type == "cfg.conf":
+            from urllib.parse import urlparse as _up
+            u = _up(w.ocpp_url or "")
+            body = {"timestamp": _iso_wall(wall),
+                    "52.3": {"52.3.1": {"52.3.1.1": u.hostname or "", "52.3.1.2": u.port or 0,
+                                        "52.3.1.3": (u.path or "").strip("/")},
+                             "52.3.3": {"52.3.3.1": getattr(w, "charger_id", None) or w.serial_no},
+                             "52.3.4": {"52.3.4.1": int(w.rms_enabled), "52.3.4.2": getattr(w, "rms_url", ""),
+                                        "52.3.4.3": getattr(w, "rms_port", 8883)}}}
+        else:
+            return
+        import json as _json
+        self._store(f"rms/dev/ac/{self.client_id}/{msg_type}", _json.dumps(body))
+
+    def request(self, msg_type: str, payload: Any = None, wait: bool = True) -> None:
+        if not self.subscribed:
+            raise MissingConfigError("RMS: not subscribed yet")
+        self._store(f"rms/ser/ac/{self.client_id}/{msg_type}", "{}")
+        if not self.w.rms_connected:
+            return
+        reply = {"trig.stat": "status", "sysinfo.req": "sysinfo.conf", "cfg.req": "cfg.conf"}.get(msg_type)
+        if reply:
+            self._emit(reply)
+
+    def wait_packet(self, msg_type: str | None, since_t: float, timeout_s: float) -> dict[str, Any] | None:
+        ctx = self.run.current
+        got: list[Any] = []
+
+        def seen() -> bool:
+            got[:] = self.device_packets(msg_type, since_t)
+            return bool(got)
+        if ctx is not None:
+            ctx.wait_until(seen, timeout_s, poll_s=0.5)
+        else:
+            seen()
+        return got[0] if got else None
+
     def wait_connected(self, timeout_s: float) -> bool:
         ctx = self.run.current
         return bool(ctx.wait_until(lambda: self.w.rms_connected, timeout_s)) if ctx else self.w.rms_connected
@@ -712,3 +939,31 @@ class SimManual(SimDriver):
     def choose(self, var: str, text: str, options: list[str]) -> str:
         ans = self.ask("choose", text, fields=[var], options=options)
         return str(ans.get("value", options[0] if options else ""))
+
+
+# ----------------------------------------------------------------------------- PC hotspot
+@register("net", "sim")
+class SimNet(SimDriver):
+    """The PC hotspot in a dry run: the simulated charger's access point."""
+    IP = "192.168.137.1"
+
+    def start(self, ssid: str = "", password: str = "", band: str = "") -> dict[str, Any]:
+        w = self.w
+        ssid = ssid or "EVAC-SIM-HOTSPOT"
+        password = password or "evacsim123"
+        w.fw["lab_ssid"], w.fw["lab_wifi_pw"] = ssid, password
+        w.ap_on = True
+        return self.status() | {"ssid": ssid, "password": password}
+
+    def status(self) -> dict[str, Any]:
+        w = self.w
+        return {"ok": True, "state": "On", "ssid": w.fw.get("lab_ssid") or "", "password": w.fw.get("lab_wifi_pw") or "",
+                "band": "2.4", "ip": self.IP, "uplink": "sim", "clients": self.clients()}
+
+    def clients(self) -> list[dict[str, Any]]:
+        w = self.w
+        w.update()
+        return [{"mac": w.mac, "names": [w.serial_no]}] if w.wifi_up else []
+
+    def describe(self) -> str:
+        return "PC hotspot (simulated)"

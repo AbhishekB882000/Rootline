@@ -3,7 +3,13 @@ from __future__ import annotations
 
 
 class EvacError(Exception):
-    """Base class."""
+    """Base class. Where the reason is known, pass it on: ``cause`` (why it may have happened) and
+    ``fix`` (what to correct) go into the result's diagnosis (evac.diagnosis)."""
+
+    def __init__(self, *args: object, cause: str = "", fix: str = "") -> None:
+        super().__init__(*args)
+        self.cause = cause
+        self.fix = fix
 
 
 class CatalogueError(EvacError):

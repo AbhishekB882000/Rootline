@@ -15,7 +15,7 @@ from typing import Any, Callable
 
 from flask import Flask, Response, abort, jsonify, request, send_from_directory
 
-from .. import __version__, catalogue as catalogue_mod, paths
+from .. import __version__, catalogue as catalogue_mod, netmode, paths
 from ..core import registry
 from ..core.events import EventBus
 from ..core.model import Verdict
@@ -133,10 +133,18 @@ def create_app() -> Flask:
         flags = cat.variant_flags(prof.get("variant", "")) if prof.get("variant") in cat.variants else {}
         limits = effective_limits(prof, cat)
         rows = {}
+        try:
+            mode = netmode.net_mode(prof.get("cfg") or {})
+        except Exception:
+            mode = "wifi"
         for t in cat.entries + [x for x in cat.tests if x.parent]:
             reason = ""
-            missing = [r for r in t.requires if not flags.get(r)]
-            if missing:
+            missing = [r for r in t.requires_for(mode) if not flags.get(r)]
+            if not t.runs_in(mode):
+                missing = ["net_mode"]
+                reason = (f"skipped: runs on {' / '.join(netmode.LABELS[m] for m in t.network)} only; "
+                          f"OCPP network is {netmode.LABELS[mode]}")
+            elif missing:
                 reason = f"not on {prof.get('variant')}: needs {', '.join(missing)}"
             elif t.errors:
                 reason = "catalogue: " + t.errors[0].message
@@ -147,7 +155,7 @@ def create_app() -> Flask:
                     reason = "fill " + ", ".join([f"cfg.{k}" for k in need_cfg] + [f"limits.{k}" for k in need_lim])
             rows[t.id] = {"applicable": not missing and not t.errors, "reason": reason,
                           "selected": is_selected(prof, t)}
-        return jsonify({"problems": problems, "tests": rows, "flags": flags})
+        return jsonify({"problems": problems, "tests": rows, "flags": flags, "net_mode": mode})
 
     @app.get("/api/ports")
     @guarded

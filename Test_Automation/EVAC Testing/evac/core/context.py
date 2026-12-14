@@ -56,6 +56,10 @@ class RunContext:
         self.lock = threading.RLock()
         self.expected_outage_until = 0.0           # mains.cut etc.: links may drop until then
         self.config_backup: dict[str, Any] = {}    # BLE values changed by tests: restored at cleanup
+        # where the charger's OCPP connection points (server URL): set once for the mock CSMS and kept for
+        # the whole run, the charger's own value written back when the run ends (Runner._restore_run_config)
+        self.run_config_backup: dict[str, Any] = {}
+        self.ocpp_pointed_url = ""
         self.notes: list[str] = []
 
     # ----------------------------------------------------------------- helpers
@@ -161,6 +165,13 @@ class TestContext:
     def note(self, text: str) -> None:
         if text not in self.result.notes:
             self.result.notes.append(text)
+
+    def observe(self, nature: str, cause: str, fix: str) -> None:
+        """A problem seen while the test goes on (it may still PASS): reported as nature / cause / fix."""
+        obs = {"nature": nature, "cause": cause, "fix": fix}
+        if obs not in self.result.observations:
+            self.result.observations.append(obs)
+        self.note(nature)
 
     # ----------------------------------------------------------------- flow control
     def check(self) -> None:

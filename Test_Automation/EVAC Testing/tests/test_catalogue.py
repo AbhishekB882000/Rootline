@@ -10,6 +10,7 @@ from pathlib import Path
 APP = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(APP))
 
+import helpers  # noqa: E402,F401  (engine tests use the archived full catalogue)
 from evac import catalogue  # noqa: E402
 from evac.expr import Call, parse, preprocess  # noqa: E402
 
@@ -46,15 +47,21 @@ class Preprocess(unittest.TestCase):
 
 
 class RealCatalogue(unittest.TestCase):
+    def test_live_catalogue_loads_clean(self) -> None:
+        cat = catalogue.load(helpers.LIVE_CATALOGUE)
+        self.assertEqual(cat.error_count, 0, [str(i) for i in cat.issues])
+        self.assertIn("TC_01_Start_Stop_Session", [t.id for t in cat.entries])
+
     def test_loads_clean(self) -> None:
         cat = catalogue.load()
         self.assertEqual(cat.error_count, 0, [str(i) for i in cat.issues])
-        self.assertEqual(len(cat.entries), 120)
+        self.assertEqual(len(cat.entries), 121)
         groups = {}
         for t in cat.entries:
             groups[t.group] = groups.get(t.group, 0) + 1
         self.assertEqual(groups, {"PWR": 8, "PRG": 7, "CP": 13, "GUN": 5, "PROT": 18, "MTR": 6, "CHG": 9, "BLE": 6,
-                                  "OCPP": 24, "NET": 8, "HMI": 4, "HV": 4, "PCB": 8})
+                                  "OCPP": 24, "NET": 8, "HMI": 4, "HV": 4, "PCB": 8,
+                                  "SEQ": 1})
 
     def test_generated_rows(self) -> None:
         cat = catalogue.load()

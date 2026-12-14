@@ -26,10 +26,11 @@ import traceback
 from pathlib import Path
 from typing import Any, Callable
 
-from .. import paths
+from .. import netmode, paths
 from ..catalogue import Catalogue, TestDef, compile_test
 from ..clock import Clock
 from ..expr import Arg, Call, Parsed, dotted, evaluate, source
+from ..profile import SIM_DEFAULTS
 from ..util import fmt
 from . import registry
 from .context import RunContext, TestContext
@@ -110,13 +111,18 @@ def run_subtest(ctx: TestContext, test_id: str, judge: bool = True) -> Verdict:
         raise MissingConfig(f"{test_id} has catalogue errors: {sub.errors[0].message}")
     if ctx.depth > 4:
         raise ExprError(f"run() nested too deep at {test_id}")
-    missing = [r for r in sub.requires if not run.flags.get(r)]
+    mode = netmode.net_mode(run.cfg)
+    if not sub.runs_in(mode):
+        ctx.subresults[test_id] = Verdict.SKIPPED
+        ctx.note(f"{test_id} skipped: {network_skip_reason(sub, mode)}")
+        return Verdict.SKIPPED
+    missing = [r for r in sub.requires_for(mode) if not run.flags.get(r)]
     if missing:
         ctx.subresults[test_id] = Verdict.SKIPPED
         ctx.note(f"{test_id} skipped: needs {', '.join(missing)}")
         return Verdict.SKIPPED
     check_config(run, sub)
-    for name in instruments_needed(sub):
+    for name in instruments_needed(sub, mode):
         run.drivers.get(name)
     sub_ctx = TestContext(run, sub, ctx.result, parent=ctx)
     sub_ctx.meta["test_mark"] = ctx.meta.get("test_mark", 0)
@@ -210,8 +216,16 @@ def estimate_duration(ctx: TestContext, calls: list[Call]) -> float:
 
 
 # ============================================================================ gates
-def instruments_needed(test: TestDef) -> list[str]:
-    names = list(test.instruments)
+def network_skip_reason(test: TestDef, mode: str) -> str:
+    only = " / ".join(netmode.LABELS[m] for m in test.network)
+    return (f"runs on {only} only; the OCPP network for this run is {netmode.LABELS[mode]} (cfg.net_mode), "
+            "so it is skipped")
+
+
+def instruments_needed(test: TestDef, mode: str | None = None) -> list[str]:
+    """The instruments a test opens: its own, those of the steps it calls, and (given the OCPP
+    network mode) the ones its ``network:`` section adds for that mode only."""
+    names = test.instruments_for(mode) if mode else list(test.instruments)
 
     def walk(calls: list[Call]) -> None:
         for c in calls:
@@ -501,7 +515,13 @@ class Runner:
         rc = self.rc
         if test.errors:
             return Verdict.NOT_RUN, "catalogue: " + "; ".join(i.message for i in test.errors)
-        missing = [r for r in test.requires if not rc.flags.get(r)]
+        try:
+            mode = netmode.net_mode(rc.cfg)
+        except MissingConfig as exc:
+            return Verdict.NOT_RUN, str(exc)
+        if not test.runs_in(mode):
+            return Verdict.SKIPPED, network_skip_reason(test, mode)
+        missing = [r for r in test.requires_for(mode) if not rc.flags.get(r)]
         if missing:
             return Verdict.SKIPPED, f"not applicable to {rc.variant}: needs {', '.join(missing)}"
         for dep in test.depends_on:
@@ -514,7 +534,7 @@ class Runner:
             check_config(rc, test)
         except MissingConfig as exc:
             return Verdict.NOT_RUN, str(exc)
-        for name in instruments_needed(test):
+        for name in instruments_needed(test, mode):
             try:
                 rc.drivers.get(name)
             except InstrumentUnavailable as exc:
@@ -525,7 +545,7 @@ class Runner:
     def execute(self, test: TestDef, *, retest: bool = False, trigger: str = "",
                 trigger_alarms: list[str] | None = None, note: str = "") -> TestResult:
         rc = self.rc
-        res = TestResult(test.id, test.name, test.group, test.level, attempt=self.store.next_attempt(test.id),
+        res = TestResult(test.id, test.name, test.group, test.level, description=test.description, attempt=self.store.next_attempt(test.id),
                          retest=retest, parent=test.parent, trigger=trigger, simulated=self.sim)
         if note:
             res.notes.append(note)
@@ -534,7 +554,9 @@ class Runner:
         self.current_id = test.id
         self.used_instruments = set()
         if self.sim:
-            scales = (self.profile.get("sim") or {}).get("time_scale_by_group") or {}
+            # a saved profile's per-group scales add to the defaults (a group added later keeps its scale)
+            scales = {**SIM_DEFAULTS["time_scale_by_group"],
+                      **((self.profile.get("sim") or {}).get("time_scale_by_group") or {})}
             self.clock.set_scale(float(scales.get(test.group, (self.profile.get("sim") or {}).get("time_scale", 1000))))
         self.bus.publish("run", {"event": "test_start", "id": test.id, "name": test.name, "group": test.group,
                                  "level": test.level, "attempt": res.attempt})
@@ -545,7 +567,8 @@ class Runner:
             if gate is not None:
                 res.verdict, res.reason = gate
             else:
-                retries = int(self.catalogue.defaults.get("retries_on_link_error", 2))
+                retries = test.link_retries if getattr(test, "link_retries", None) is not None else \
+                    int(self.catalogue.defaults.get("retries_on_link_error", 2))
                 for attempt in range(retries + 1):
                     res.judges, res.steps = [], []
                     ctx = TestContext(rc, test, res)
@@ -579,7 +602,8 @@ class Runner:
             self.store.add(res)
             self.bus.publish("result", {"id": res.id, "verdict": res.verdict.value, "reason": res.reason,
                                         "attempt": res.attempt, "retest": res.retest, "trigger": res.trigger,
-                                        "duration_s": res.duration_s})
+                                        "duration_s": res.duration_s, "diagnosis": res.diagnosis,
+                                        "observations": res.observations})
         return res
 
     def _guarded(self, ctx: TestContext, test: TestDef) -> str:
@@ -642,6 +666,9 @@ class Runner:
 
     def _classify(self, exc: BaseException, tb: str, ctx: TestContext) -> str:
         res, rc = ctx.result, self.rc
+        known = {k: getattr(exc, k, "") for k in ("cause", "fix")}
+        if any(known.values()):
+            res.diagnosis = {k: v for k, v in known.items() if v}
         if isinstance(exc, NOT_RUN_ERRORS):
             res.verdict, res.reason = Verdict.NOT_RUN, str(exc)
             return "error"
@@ -796,6 +823,7 @@ class Runner:
             rc.alert(f"run loop error: {exc}", "danger")
             self.status = "error"
         finally:
+            self._restore_run_config()
             self.store.save_state(status=self.status, current="")
             self._write_reports()
             self.bus.publish("run", {"event": "run_end", "status": self.status})
@@ -804,6 +832,27 @@ class Runner:
                     self.on_finish(self)
                 except Exception:
                     log.exception("on_finish")
+
+    def _restore_run_config(self) -> None:
+        """Write back the charger's own run-level settings (its OCPP server) when the run ends."""
+        rc = self.rc
+        backup = rc.run_config_backup
+        if not backup:
+            return
+        try:
+            ble = rc.drivers.get("ble")
+        except Exception as exc:
+            rc.alert(f"the charger's OCPP server was not restored (BLE: {exc}); set it back by hand: {backup}")
+            return
+        for item, original in list(backup.items()):
+            try:
+                ble.write(item, original)
+                backup.pop(item, None)
+            except Exception as exc:
+                rc.alert(f"could not restore {item} = {original!r} on the charger: {exc}")
+        rc.ocpp_pointed_url = ""
+        if not backup:
+            rc.publish("log", {"test": "run", "level": "info", "text": "the charger's OCPP server setting was restored"})
 
     def _setup_ocpp(self) -> None:
         """Optional (run.ocpp_during_run): start the mock CSMS and point the charger at it, so every
@@ -834,7 +883,7 @@ class Runner:
         for t in self.catalogue.tests:
             if t.is_template or t.id in planned or any(r.id == t.id for r in self.store.results):
                 continue
-            res = TestResult(t.id, t.name, t.group, t.level, verdict=Verdict.NOT_RUN, reason="not selected",
+            res = TestResult(t.id, t.name, t.group, t.level, description=t.description, verdict=Verdict.NOT_RUN, reason="not selected",
                              parent=t.parent, simulated=self.sim)
             res.started = res.finished = self.clock.wall()
             self.store.results.append(res)
@@ -861,7 +910,7 @@ class Runner:
             if post.id in triggered or any(r.id == post.id for r in self.store.results):
                 continue
             gate = self.gate(post)
-            res = TestResult(post.id, post.name, post.group, post.level, simulated=self.sim,
+            res = TestResult(post.id, post.name, post.group, post.level, description=post.description, simulated=self.sim,
                              attempt=self.store.next_attempt(post.id))
             res.verdict, res.reason = gate if gate else (Verdict.NOT_RUN, "no test in its group triggered it")
             res.started = res.finished = self.clock.wall()
@@ -872,7 +921,7 @@ class Runner:
             self.monitor.stop_event.set()
         for m in self.monitor_tests:
             gate = self.gate(m)
-            res = TestResult(m.id, m.name, m.group, m.level, simulated=self.sim, attempt=self.store.next_attempt(m.id))
+            res = TestResult(m.id, m.name, m.group, m.level, description=m.description, simulated=self.sim, attempt=self.store.next_attempt(m.id))
             res.started = self.clock.wall()
             if gate:
                 res.verdict, res.reason = gate
@@ -888,7 +937,7 @@ class Runner:
         have = {r.id for r in self.store.results}
         for t in plan:
             if t.id not in have:
-                res = TestResult(t.id, t.name, t.group, t.level, verdict=Verdict.NOT_RUN, reason=reason,
+                res = TestResult(t.id, t.name, t.group, t.level, description=t.description, verdict=Verdict.NOT_RUN, reason=reason,
                                  parent=t.parent, simulated=self.sim)
                 res.started = res.finished = self.clock.wall()
                 self.store.results.append(res)

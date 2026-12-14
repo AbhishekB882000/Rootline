@@ -1,11 +1,11 @@
 @echo off
 rem Launch EVAC Testing (web UI on http://127.0.0.1:5300). The virtual environment is created on
 rem first run, and rebuilt when it doesn't work here (a .venv copied from another PC points at
-rem that PC's Python). It reuses the Bluetooth, Load_Sim, RMS and Energy Meter folders next to
+rem that PC's Python). It reuses the Bluetooth, Load_Sim, RMS, Energy Meter and EV_Simulator folders next to
 rem this one (read-only); without them those drivers fall back to manual or the tests are NOT RUN.
 title EVAC Testing
 cd /d "%~dp0"
-".venv\Scripts\python.exe" -c "import yaml, flask, websockets, cryptography, serial, reportlab" >nul 2>nul || call :setup || goto :failed
+".venv\Scripts\python.exe" -c "import yaml, flask, websockets, cryptography, serial, reportlab, pymodbus" >nul 2>nul || call :setup || goto :failed
 ".venv\Scripts\python.exe" evac_app.py %* || goto :failed
 exit /b 0
 

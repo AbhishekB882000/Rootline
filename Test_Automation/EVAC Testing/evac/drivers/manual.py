@@ -162,6 +162,34 @@ class ManualScope(ManualDriver):
         self.do(f"Save a screenshot of the CP waveform as {name}.png in the run folder, then press Done.")
         return folder / f"{name}.png"
 
+    def setup_cp(self) -> None:
+        self.do("Set the scope for the CP: CH1 DC coupled, probe ratio matching the probe, 5 V/div, 200 us/div, "
+                "edge trigger on CH1 at 0 V, AUTO sweep. Press Done when set.")
+
+    def pwm_present(self) -> bool:
+        ans = self.ask("confirm", "Is the CP oscillating (PWM on: square wave to -12 V) on the scope now?",
+                       fields=["pwm"])
+        return str(ans.get("action", "")).lower() in ("yes", "done", "ok", "true")
+
+    #: snapshot fields the engineer reads off the scope (scope units)
+    SNAP_FIELDS = [("top", "Top (V)"), ("base", "Base (V)"), ("vpp", "Vpp (V)"), ("duty", "Duty (%)"),
+                   ("frequency", "Frequency (Hz)"), ("rise_us", "Rise 10-90 (us)"), ("fall_us", "Fall 90-10 (us)"),
+                   ("pwidth_us", "+Width (us)"), ("nwidth_us", "-Width (us)")]
+
+    def cp_snapshot(self, folder: Path, name: str) -> dict[str, Any]:
+        from .. import waveform
+        ans = self.ask("enter_table", f"Read the CP measurements off the scope and enter them (for a DC level, enter "
+                                      f"Duty, Frequency, edges and widths as -1). Save a screenshot as {name}.png in "
+                                      f"the run folder's scope\\ folder.",
+                       unit="", fields=[label for _k, label in self.SNAP_FIELDS])
+        raw = ans.get("values") or {}
+        values: dict[str, Any] = {}
+        for key, label in self.SNAP_FIELDS:
+            v = waveform.clean(raw.get(label))
+            values[key] = None if v is None or v < 0 and key not in ("top", "base", "mean") else v
+        png = folder / f"{name}.png"
+        return waveform.snapshot(values, png=png if png.is_file() else None)
+
     def arm(self, trigger: str, ch2: str = "") -> None:
         self.do(f"Arm the scope: single trigger on {trigger}, CH2 = {ch2}. Press Done when armed.")
 

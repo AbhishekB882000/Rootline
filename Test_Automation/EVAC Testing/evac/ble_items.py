@@ -226,12 +226,19 @@ def decode_data(enc: str, data: bytes) -> Any:
         return round(int.from_bytes(d, "big") / 100.0, 2)          # kWh
     if enc == "version":
         return ".".join(str(b) for b in d)
+    if enc == "bl_version":
+        # 0x8A bootloader: D5.D6.D4.D7 (10 AC 8A 00 00 23 19 0E = 35.25.0.14, as RMS 53.1.6 '35.25.00.14')
+        return f"{d[1]}.{d[2]}.{d[0]}.{d[3]}"
     if enc == "gun_state":
         return GUN_STATES.get(d[3], f"UNKNOWN_{d[3]}")
     if enc == "cp_state":
         return CP_STATES.get(d[3], f"UNKNOWN_{d[3]}")
     if enc == "ip4":
         return ".".join(str(b) for b in d)
+    if enc == "d6":
+        return d[2]
+    if enc == "d7":
+        return d[3]
     raise ValueError(f"no scalar decoder for '{enc}'")
 
 
@@ -260,6 +267,13 @@ def chunk_frames(code: int, text: str, chunks: int) -> list[bytes]:
         raise ValueError(f"too long: {len(raw)} characters, at most {4 * chunks}")
     raw = raw.ljust(4 * chunks, b"\0")
     return [bytes((0x10, 0xAC, code, i + 1)) + raw[4 * i:4 * i + 4] for i in range(chunks)]
+
+
+def indexed_frames(code: int, text: str, max_len: int = 128) -> list[bytes]:
+    """0xDD RMS URL: '10 AC DD 01 <II> c1 c2 c3', II from 1 at offset (II-1)*3, then II = FF commits.
+    The Bluetooth module's codec builds the frames (one implementation of the protocol)."""
+    c = codec()
+    return list(c.indexed_frames(code, 0x01, str(text).encode("ascii"), max_len))
 
 
 def chunk_text(reply: bytes) -> str:

@@ -3,6 +3,7 @@ summary, test statistics, results by group, verification history, failures and e
 notes and graphs), complete event timeline, final result. One self-contained file."""
 from __future__ import annotations
 
+import base64
 import datetime as dt
 import html
 from pathlib import Path
@@ -11,6 +12,7 @@ from typing import Any
 from ..core.model import TestResult
 from ..util import atomic_write_text, fmt
 from . import plots
+from . import sequence as seqmod
 from .model import (ERROR, INFO, MUTED, ORDER, OVERALL_TONE, SUCCESS, VERDICT_TONE, WARNING, RunReport, build,
                     clip, clock, duration, stamp)
 
@@ -56,12 +58,19 @@ td{overflow-wrap:anywhere}
 .timeline .b{font-weight:700}
 .prob{border-top:1px solid var(--grid);padding:6px 0 12px}
 .prob h2{margin:12px 0 4px}
+table.diag{width:100%;border-collapse:collapse;margin:6px 0}table.diag caption{text-align:left;font-weight:700;font-size:12px;padding:4px 0}
+table.diag th{width:190px;text-align:left;vertical-align:top;background:#FEF2F2;color:#991B1B;border:1px solid var(--grid);padding:5px 8px;font-size:12px}
+table.diag td{border:1px solid var(--grid);padding:5px 8px;font-size:12px;white-space:normal}
+table.desc td{white-space:normal;vertical-align:top}
 .verdict{text-align:center;font-size:56px;font-weight:700;margin:18px 0 8px}
 .final td{padding:11px 12px;font-size:14px}.final td:nth-child(odd){background:var(--alt);color:var(--label);font-weight:700}
 .legend{display:flex;gap:14px;margin:4px 0;color:var(--muted);font-size:11px;flex-wrap:wrap}
 .legend i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:4px;vertical-align:-1px}
 pre{white-space:pre-wrap;background:var(--alt);border:1px solid var(--grid);padding:8px;font-size:11px;
 max-height:240px;overflow:auto}
+.seq td,.seq th{font-size:11.5px;padding:5px 6px;white-space:nowrap}.seq td.l{white-space:normal}
+.seq tr.pwm td{background:#EFF6FF}.cap{border-top:1px solid var(--grid);padding:4px 0 10px}.cap h2{margin:12px 0 2px}.shot{max-width:100%;border:1px solid var(--grid);margin-top:6px}
+.loglines td{font-size:11.5px;padding:4px 6px}.loglines td:first-child{width:11%;white-space:nowrap}
 .foot{display:flex;justify-content:space-between;color:var(--label);font-size:12px;border-top:1px solid var(--grid);
 margin-top:36px;padding-top:8px}
 @media (max-width:700px){.page{margin:0;padding:0 16px 24px}.banner{margin:20px -16px;font-size:28px;padding:30px 12px}
@@ -151,6 +160,7 @@ def _history(rep: RunReport) -> str:
     if not rep.results:
         return '<h1>Test Verification History</h1><p class="muted">No test was run.</p>'
     trs = []
+    problem_keys = {x.key for x in rep.problems}
     for i, r in enumerate(rep.results, 1):
         v = r.verdict.value
         name = f"<b>{esc(r.name)}</b>"
@@ -158,7 +168,7 @@ def _history(rep: RunReport) -> str:
             name += f'<br><span class="muted">after {esc(r.trigger)}</span>'
         if r.reason and v != "PASS":
             name += f'<br><span class="muted">{esc(r.reason[:200])}</span>'
-        anchor = f'<a class="mono" href="#{esc(r.key)}">{esc(r.id)}</a>' if v in ("FAIL", "ERROR") else \
+        anchor = f'<a class="mono" href="#{esc(r.key)}">{esc(r.id)}</a>' if r.key in problem_keys else \
             f'<span class="mono">{esc(r.id)}</span>'
         att = tone(str(r.attempt), WARNING) if r.attempt > 1 else "1"
         bad = ' class="bad"' if v in ("FAIL", "ERROR") else ""
@@ -186,14 +196,123 @@ def _chart(r: TestResult) -> str:
     return ""
 
 
+def _img(run_dir: Path, rel: str) -> str:
+    p = Path(run_dir) / rel
+    if not rel or not p.is_file() or p.stat().st_size > 2_000_000:
+        return ""
+    data = base64.b64encode(p.read_bytes()).decode("ascii")
+    return f'<img class="shot" alt="scope screenshot {esc(p.name)}" src="data:image/png;base64,{data}">'
+
+
+def _loglines(title: str, lines: list, total: int | None = None) -> str:
+    if not lines:
+        return ""
+    more = f" (last {len(lines)} of {total})" if total is not None and total > len(lines) else ""
+    trs = "".join(f"<tr><td class='mono'>{clock(t)}</td><td class='mono'>{esc(clip(x, 220))}</td></tr>" for t, x in lines)
+    return f"<h2>{esc(title)}{esc(more)}</h2><div class='wrap'><table class='t-black loglines'><tbody>{trs}</tbody></table></div>"
+
+
+def _sequences(rep: RunReport) -> str:
+    """CP Sequence: the captures of each scope.cp_capture test, waveforms, step log and log summary."""
+    seqs = seqmod.build(rep.run_dir, sorted(rep.latest.values(), key=lambda r: r.started or 0))
+    out = []
+    for s in seqs:
+        r = s.result
+        rated = f"{s.rated_a:g} A" if s.rated_a is not None else "not read"
+        exp = f"{s.expected_duty:.2f} %" if s.expected_duty is not None else "-"
+        head = "".join(f"<th>{esc(h)}</th>" for h in ["#", "Step", "EV", "PWM"] + [h for _k, h in seqmod.PARAM_HEADERS] + ["Time (s)"])
+        trs = []
+        for row in s.rows:
+            cells = "".join(f"<td>{esc(seqmod.fmt_param(row, k))}</td>" for k, _h in seqmod.PARAM_HEADERS)
+            pwm = tone("ON", INFO) if row.get("pwm") else "off"
+            trs.append(f"<tr class='{'pwm' if row.get('pwm') else ''}'><td>{row.get('n')}</td><td class='l'>{esc(row.get('label', ''))}</td>"
+                       f"<td>{esc(row.get('ev_state') or '-')}</td><td>{pwm}</td>{cells}<td>{row.get('t_s', '-')}</td></tr>")
+        part = [f'<h1 class="brk">CP Sequence: {esc(r.id)}</h1>',
+                f"<p>{verdict(r.verdict.value)} &nbsp;<b>{esc(r.name)}</b>. Rated current (BLE 0x4F): <b>{esc(rated)}</b>; "
+                f"expected PWM duty (IEC 61851-1, I / 0.6): <b>{esc(exp)}</b>. "
+                + ("<b>SIMULATED</b> waveforms. " if r.simulated else "")
+                + "Each row is one scope acquisition after the step named; '-' = not measurable on a DC level.</p>"
+                + (f"<p class='small'><b>What is tested:</b> {esc(r.description)}</p>" if r.description else "")
+                + _observations(r),
+                f"<div class='wrap'><table class='t-navy seq'><thead><tr>{head}</tr></thead><tbody>{''.join(trs)}</tbody></table></div>",
+                "<h2>Waveforms</h2>"]
+        for row in s.rows:
+            ch = seqmod.chart(row)
+            files = ", ".join(x for x in (row.get("csv"), row.get("png")) if x)
+            part.append(f"<div class='cap'><h2>{esc(row.get('label', ''))}</h2>"
+                        f"<p class='small muted'>EV {esc(row.get('ev_state') or '-')}, {esc(seqmod.summary(row))}, "
+                        f"{row.get('points', 0)} points. "
+                        f"<span class='mono'>{esc(files)}</span></p>"
+                        + (plots.svg(ch, height=200) if ch else "<p class='muted small'>No waveform data.</p>")
+                        + _img(rep.run_dir, row.get("png") or "") + "</div>")
+        lg = s.logs
+        steps = "".join(f"<tr><td class='mono'>{esc(st.get('t', ''))}</td><td class='mono'>{esc(('' if st.get('section') in (None, 'steps') else st['section'] + ': ') + clip(st.get('src', ''), 120))}</td>"
+                        f"<td>{tone('OK', SUCCESS) if st.get('ok') else tone('FAILED', ERROR)}</td><td>{esc(st.get('dt', ''))}</td>"
+                        f"<td class='small'>{esc(clip(st.get('error', ''), 160))}</td></tr>" for st in s.steps)
+        part.append("<h2>Sequence log</h2><div class='wrap'><table class='t-black loglines'><thead><tr><th>t (s)</th><th>Step</th>"
+                    f"<th>Result</th><th>Took (s)</th><th>Error</th></tr></thead><tbody>{steps}</tbody></table></div>")
+        uart_txt = (f"{lg.uart_total} UART line(s), {len(lg.uart_alarms)} alarm line(s)" if lg.has_uart_log
+                    else "no UART log in this run")
+        ble_txt = (f"{lg.ble_total} BLE frame(s) ({lg.ble_tx} sent, {lg.ble_rx} received)" if lg.has_ble_log
+                   else "no BLE log in this run")
+        part.append(f"<h2>Logs summary</h2><p class='small'>While {esc(r.id)} ran: {esc(uart_txt)}; {esc(ble_txt)}. "
+                    "Full logs: <span class='mono'>uart.log, ble.log, events.jsonl</span> in the results folder.</p>")
+        part.append(_loglines("UART alarms", lg.uart_alarms))
+        part.append(_loglines("UART: state, session, PWM and relay lines", lg.uart_key, lg.uart_key_total))
+        part.append(_loglines("BLE frames", lg.ble_lines, lg.ble_total))
+        part.append(_loglines("Test log", lg.test_log))
+        out.append("".join(part))
+    return "".join(out)
+
+
+DIAG_ROWS = (("nature", "Nature of error"), ("cause", "Possible cause"), ("fix", "Required rectification"))
+
+
+def _diag_table(d: dict[str, str], title: str = "") -> str:
+    """Nature of error / Possible cause / Required rectification, as one bordered table."""
+    rows = "".join(f"<tr><th>{h}</th><td>{esc(d.get(k) or '-')}</td></tr>" for k, h in DIAG_ROWS)
+    cap = f"<caption>{esc(title)}</caption>" if title else ""
+    return f"<div class='wrap'><table class='diag'>{cap}{rows}</table></div>"
+
+
+def _observations(r: TestResult) -> str:
+    return "".join(_diag_table(o, f"Observation {i}") for i, o in enumerate(r.observations, 1))
+
+
+def _descriptions(rep: RunReport) -> str:
+    rows = rep.described
+    if not rows:
+        return ""
+    trs = "".join(f"<tr><td class='mono'>{esc(r.id)}</td><td><b>{esc(r.name)}</b><br>"
+                  f"{esc(r.description) if r.description else tone('No description in the catalogue.', WARNING)}</td></tr>"
+                  for r in rows)
+    return ('<h1 class="brk">Test Descriptions</h1><div class="wrap"><table class="t-teal desc"><colgroup>'
+            '<col style="width:22%"><col style="width:78%"></colgroup><thead><tr><th>Test</th><th>What is tested</th>'
+            f"</tr></thead><tbody>{trs}</tbody></table></div>")
+
+
+def _findings(rep: RunReport) -> str:
+    if not rep.findings:
+        return ""
+    out = ['<h1 class="brk">Observations</h1><p class="small muted">Tests that did not fail but recorded '
+           "something that needs attention.</p>"]
+    for r in rep.findings:
+        out.append(f'<div class="prob"><h2>{verdict(r.verdict.value)} &nbsp;<span class="mono">{esc(r.id)}</span> '
+                   f"{esc(r.name)}</h2>" + (_diag_table(r.diagnosis) if r.diagnosis else "") + _observations(r) + "</div>")
+    return "".join(out)
+
+
 def _problems(rep: RunReport) -> str:
     if not rep.problems:
         return ""
-    out = ['<h1 class="brk">Failures and Errors</h1>']
+    out = ['<h1 class="brk">Failures, Errors and Tests Not Run</h1>']
     for r in rep.problems:
         v = r.verdict.value
         part = [f'<div class="prob" id="{esc(r.key)}"><h2>{verdict(v)} &nbsp;<span class="mono">{esc(r.id)}</span> '
-                f"{esc(r.name)}</h2><p class='small'>{esc(r.reason or '-')}</p>"]
+                f"{esc(r.name)}</h2>"
+                + (f"<p class='small muted'><b>Test purpose:</b> {esc(r.description)}</p>" if r.description else "")
+                + _diag_table(r.diagnosis or {"nature": r.reason}) + _observations(r)
+                + f"<p class='small muted'>Recorded reason: {esc(r.reason or '-')}</p>"]
         if r.judges:
             jr = "".join(
                 f"<tr><td class='mono'>{esc(j.src)}</td><td>{esc(fmt(j.measured))[:220]}</td><td>{esc(j.limit or '-')}</td>"
@@ -212,6 +331,29 @@ def _problems(rep: RunReport) -> str:
             part.append(f"<details><summary class='small'>Error trace</summary><pre>{esc(r.error[-4000:])}</pre></details>")
         part.append("</div>")
         out.append("".join(part))
+    return "".join(out)
+
+
+def _sync(rep: RunReport) -> str:
+    """Cross-Interface Data Sync (TC_02): BLE vs OCPP vs RMS, from sync.json."""
+    if not rep.sync:
+        return ""
+    from .sync_view import tables
+    out = ['<h1 class="brk">Cross-Interface Data Sync</h1><p class="small muted">Test '
+           f"{esc(rep.sync.get('test') or '')}. Raw data: sync.json, ble.log, ocpp.jsonl, rms.jsonl.</p>"]
+    for b in tables(rep.sync):
+        out.append(f"<h2>{esc(b['title'])}</h2>")
+        if b.get("note"):
+            out.append(f"<p class='small muted'>{esc(b['note'])}</p>")
+        if "diag" in b:
+            out.extend(_diag_table(d, f"Problem {i}") for i, d in enumerate(b["diag"], 1))
+            continue
+        cols = "".join(f'<col style="width:{w * 100:.0f}%">' for w in b["widths"])
+        th = "".join(f"<th>{esc(h)}</th>" for h in b["head"])
+        trs = "".join("<tr>" + "".join(
+            f"<td>{tone(esc(t), tn) if tn != INFO else esc(t)}</td>" for t, tn in row) + "</tr>" for row in b["rows"])
+        out.append(f'<div class="wrap"><table class="t-navy desc"><colgroup>{cols}</colgroup><thead><tr>{th}</tr>'
+                   f"</thead><tbody>{trs}</tbody></table></div>")
     return "".join(out)
 
 
@@ -261,7 +403,7 @@ def write_report(run_dir: Path, catalogue: Any, results: list[TestResult], profi
            f"<meta name='viewport' content='width=device-width,initial-scale=1'>"
            f"<title>EVAC Testing Report {esc(rep.variant)}</title><style>{CSS}</style></head><body><div class='page'>"
            f"<div class='runhead'><b>EXICOM EVAC Testing Validation Report</b><span>{right}</span></div>"
-           + _summary(rep) + _groups(rep) + _history(rep) + _problems(rep) + _graphs(rep) + _timeline(rep) + _final(rep)
+           + _summary(rep) + _groups(rep) + _history(rep) + _descriptions(rep) + _sequences(rep) + _sync(rep) + _problems(rep) + _findings(rep) + _graphs(rep) + _timeline(rep) + _final(rep)
            + f"<div class='foot'><span>{esc(rep.folder)}</span><span>{generated}</span></div></div></body></html>")
     path = Path(run_dir) / "report.html"
     atomic_write_text(path, doc)

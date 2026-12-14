@@ -47,6 +47,12 @@ FIRMWARE_DEFAULTS: dict[str, Any] = {
     "iccid": "89910271000412345678", "vendor_id": "Exicom", "rfid_holdoff_s": 10.0,
     "cp_freq_hz": 1000.4, "cp_rise_us": 1.1, "cp_fall_us": 1.3,
     "ntc_open_c": -45.0, "ntc_short_c": 155.0,
+    # D-12: "Before PWM starts (DC +9 V)": the CP oscillates only once a start is authorised, and
+    # goes back to DC when the session is stopped (TC_01_Start_Stop_Session relies on it)
+    "pwm_after_auth": True,
+    # cfg.session_mode plug_and_play: the charger is always authorised, so plugging the EV in (B / C / D)
+    # starts the session and the PWM by itself; unplugging (A) ends it
+    "plug_and_play": False,
 }
 
 #: alarms that stay until a restart (D-23 'Latches', plus PWM_FAULT / TEMPERATURE_HIGH which nothing clears)
@@ -619,7 +625,8 @@ class SimCharger:
                 return
         self.offered = self.offered_now()
         plugged = self.ev in ("B", "C", "D")
-        self.pwm_on = bool(self.booted and plugged and self.available and self.offered >= 6.0 and not self.blocking_alarm())
+        self.pwm_on = bool(self.booted and plugged and self.available and self.offered >= 6.0 and not self.blocking_alarm()
+                           and (self.authorized or not self.fw.get("pwm_after_auth")))
         new_duty = (self.offered / 0.6) if self.pwm_on else 100.0
         if abs(new_duty - self.duty) > 1e-6:
             self.duty = new_duty
@@ -836,8 +843,10 @@ class SimCharger:
                     self._end_session(t, "EVDisconnected")
                 self.authorized = False
                 # latched alarms (OUTPUT_CURRENT_HIGH, WELD, EARTH_DETECT, PWM_FAULT...) stay until a restart
-            if state in ("B", "C", "NO_DIODE") and old == "A" and self.user_config.get("0xAD", 0) == 0 and self.flags.get("ble") is False:
-                # Spin Free (no command path): plug and charge
+            if state in ("B", "C", "NO_DIODE") and old == "A" and (
+                    self.fw.get("plug_and_play")
+                    or (self.user_config.get("0xAD", 0) == 0 and self.flags.get("ble") is False)):
+                # plug & play firmware, or Spin Free (no command path): plug and charge
                 self.authorized = True
                 self.auth_method = "plug"
             self._evaluate(t)
@@ -1108,6 +1117,8 @@ class SimCharger:
             self._schedule(t + float(self.fw["lte_attach_s"]), lte)
         self._wifi_try(t)
         self._eth_try(t)
+        if self.rms_enabled:
+            self._rms_schedule(t)
 
     def _wifi_try(self, t: float) -> None:
         if not self.flags.get("wifi") or not self.wifi_ssid or not self.booted:
@@ -1228,6 +1239,11 @@ class SimCharger:
             if not on:
                 self.rms_connected = False
                 return
+            self._rms_schedule(t)
+
+    def _rms_schedule(self, t: float) -> None:
+        """RMS connects rms_connect_s after it is enabled, or after a boot with RMS enabled."""
+        with self.lock:
             gen = self.boot_gen
 
             def connect(tt: float) -> None:

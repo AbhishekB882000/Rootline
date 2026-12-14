@@ -58,6 +58,12 @@ class TestResult:
     plot: dict[str, Any] | None = None
     simulated: bool = False
     alarms: list[str] = field(default_factory=list)
+    #: what the test checks, copied from the catalogue so reports stand on their own
+    description: str = ""
+    #: FAIL / ERROR / NOT RUN: {"nature", "cause", "fix"} (evac.diagnosis)
+    diagnosis: dict[str, str] = field(default_factory=dict)
+    #: problems seen while the test still ran (it may PASS): [{"nature", "cause", "fix"}, ...]
+    observations: list[dict[str, str]] = field(default_factory=list)
 
     @property
     def key(self) -> str:

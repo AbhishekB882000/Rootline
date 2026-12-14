@@ -116,6 +116,24 @@ def write_pdf(run_dir: Path, catalogue: Any, results: list[TestResult], profile:
         ]))
         return table
 
+    def diag_table(d: dict, title: str = "") -> list:
+        """Nature of error / Possible cause / Required rectification."""
+        rows = [[Paragraph(f'<font color="#991B1B"><b>{h}</b></font>', st["small"]),
+                 Paragraph(_text(d.get(k) or "-"), st["cell"])]
+                for k, h in (("nature", "Nature of error"), ("cause", "Possible cause"),
+                             ("fix", "Required rectification"))]
+        t = Table(rows, colWidths=[content_w * 0.24, content_w * 0.76])
+        t.setStyle(TableStyle([("GRID", (0, 0), (-1, -1), 0.5, GRID), ("VALIGN", (0, 0), (-1, -1), "TOP"),
+                               ("BACKGROUND", (0, 0), (0, -1), colors.HexColor("#FEF2F2")),
+                               ("TOPPADDING", (0, 0), (-1, -1), 4), ("BOTTOMPADDING", (0, 0), (-1, -1), 4)]))
+        return ([Paragraph(f"<b>{_text(title)}</b>", st["cell"])] if title else []) + [t, Spacer(1, 5)]
+
+    def observations(r: TestResult) -> list:
+        out: list = []
+        for i, o in enumerate(r.observations, 1):
+            out += diag_table(o, f"Observation {i}")
+        return out
+
     c = rep.counts
     overall_tone = OVERALL_TONE.get(rep.overall, INFO)
     cfg = rep.profile.get("cfg") or {}
@@ -227,13 +245,158 @@ def write_pdf(run_dir: Path, catalogue: Any, results: list[TestResult], profile:
     else:
         story.append(Paragraph("No test was run.", st["muted"]))
 
+    # ---- test descriptions ------------------------------------------------------
+    if rep.described:
+        story += [PageBreak(), *section("Test Descriptions")]
+        drows = [[Paragraph(_text(r.id), st["mono"]),
+                  Paragraph(f"<b>{_text(r.name)}</b><br/>" + (_text(r.description) if r.description else
+                            '<font color="#D97706">No description in the catalogue.</font>'), st["cell"])]
+                 for r in rep.described]
+        story.append(header_table(["Test", "What is tested"], [0.22, 0.78], drows, NAVY))
+
+    # ---- CP sequence (scope.cp_capture) ------------------------------------------
+    from reportlab.graphics.charts.lineplots import LinePlot
+    from reportlab.graphics.shapes import Drawing, String
+    from reportlab.platypus import Image
+
+    from . import sequence as seqmod
+
+    def wave_drawing(row: dict[str, Any]) -> Any:
+        ch = seqmod.chart(row)
+        if ch is None:
+            return Paragraph("No waveform data.", st["muted"])
+        d = Drawing(content_w, 5.0 * cm)
+        lp = LinePlot()
+        lp.x, lp.y, lp.width, lp.height = 1.2 * cm, 0.9 * cm, content_w - 1.6 * cm, 3.4 * cm
+        lp.data = [ch["series"][0]["points"]]
+        lp.lines[0].strokeColor = colors.HexColor(plots.SERIES_COLORS[0])
+        lp.lines[0].strokeWidth = 0.8
+        ys = [p[1] for p in ch["series"][0]["points"]]
+        lo, hi = min(min(ys), 0.0), max(max(ys), 0.0)
+        lp.yValueAxis.valueMin, lp.yValueAxis.valueMax = lo - 1, hi + 1
+        for ax in (lp.xValueAxis, lp.yValueAxis):
+            ax.labels.fontName = "Helvetica"
+            ax.labels.fontSize = 6.5
+            ax.labels.fillColor = colors.HexColor("#6B7280")
+            ax.strokeColor = colors.HexColor("#C2C2C2")
+        lp.yValueAxis.visibleGrid = True
+        lp.yValueAxis.gridStrokeColor = GRID
+        d.add(lp)
+        d.add(String(lp.x + lp.width / 2, 0.05 * cm, "time (ms)", fontName="Helvetica", fontSize=7,
+                     textAnchor="middle", fillColor=colors.HexColor("#6B7280")))
+        d.add(String(lp.x, lp.y + lp.height + 0.45 * cm, "CP (V)", fontName="Helvetica", fontSize=7,
+                     fillColor=colors.HexColor("#6B7280")))
+        return d
+
+    def shot(rel: str) -> Any:
+        p = Path(run_dir) / (rel or "")
+        if not rel or not p.is_file():
+            return None
+        try:
+            img = Image(str(p))
+            ratio = img.imageHeight / float(img.imageWidth or 1)
+            img.drawWidth, img.drawHeight = content_w * 0.7, content_w * 0.7 * ratio
+            return img
+        except Exception:
+            return None
+
+    def lines_table(title: str, lines: list, total: int | None = None) -> list:
+        if not lines:
+            return []
+        more = f" (last {len(lines)} of {total})" if total is not None and total > len(lines) else ""
+        rows = [[Paragraph(clock(t), st["mono"]), Paragraph(_text(clip(x, 200)), st["mono"])] for t, x in lines]
+        return [Paragraph(_text(title + more), st["h2"]), header_table(["Time", "Line"], [0.12, 0.88], rows, NAVY)]
+
+    for s in seqmod.build(Path(run_dir), sorted(rep.latest.values(), key=lambda r: r.started or 0)):
+        r = s.result
+        rated = f"{s.rated_a:g} A" if s.rated_a is not None else "not read"
+        exp = f"{s.expected_duty:.2f} %" if s.expected_duty is not None else "-"
+        story += [PageBreak(), *section(f"CP Sequence: {r.id}")]
+        story.append(Paragraph(f"{verdict_markup(r.verdict.value)} &nbsp; <b>{_text(r.name)}</b>. Rated current (BLE 0x4F): "
+                               f"<b>{_text(rated)}</b>; expected PWM duty (IEC 61851-1, I / 0.6): <b>{_text(exp)}</b>. "
+                               + ("<b>SIMULATED</b> waveforms. " if r.simulated else "")
+                               + "Each row is one scope acquisition after the step named; '-' = not measurable on a DC level.",
+                               st["cell"]))
+        if r.description:
+            story.append(Paragraph(f"<b>What is tested:</b> {_text(r.description)}", st["cell"]))
+        story += observations(r)
+        story.append(Spacer(1, 6))
+        heads = ["#", "Step", "EV", "PWM"] + [_text(h).replace(" (", "<br/>(") for _k, h in seqmod.PARAM_HEADERS]
+        srows, sstyle = [], []
+        for i, row in enumerate(s.rows, 1):
+            srows.append([Paragraph(str(row.get("n")), st["small"]), Paragraph(_text(row.get("label", "")), st["small"]),
+                          Paragraph(_text(row.get("ev_state") or "-"), st["small"]),
+                          Paragraph("<b>ON</b>" if row.get("pwm") else "off", st["small"])]
+                         + [Paragraph(_text(seqmod.fmt_param(row, k)), st["small"]) for k, _h in seqmod.PARAM_HEADERS])
+            if row.get("pwm"):
+                sstyle.append(("BACKGROUND", (0, i), (-1, i), colors.HexColor("#EFF6FF")))
+        head7 = ParagraphStyle("head7", parent=st["head"], fontSize=6.5, leading=8)
+        head = [Paragraph(h, head7) for h in heads]
+        widths = [0.035, 0.185, 0.045, 0.06] + [0.067] * 10
+        stable = Table([head, *srows], colWidths=[content_w * w for w in widths], repeatRows=1)
+        stable.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, 0), NAVY), ("GRID", (0, 0), (-1, -1), 0.5, GRID),
+                                    ("VALIGN", (0, 0), (-1, -1), "MIDDLE"), ("FONTSIZE", (0, 0), (-1, -1), 7),
+                                    ("LEFTPADDING", (0, 0), (-1, -1), 2), ("RIGHTPADDING", (0, 0), (-1, -1), 2),
+                                    *sstyle]))
+        story.append(stable)
+        story.append(Paragraph("Waveforms", st["h2"]))
+        for row in s.rows:
+            files = ", ".join(x for x in (row.get("csv"), row.get("png")) if x)
+            block: list[Any] = [Paragraph(f"<b>{_text(row.get('label', ''))}</b> - EV "
+                                          f"{_text(row.get('ev_state') or '-')}, {_text(seqmod.summary(row))}", st["cell"]),
+                                wave_drawing(row), Paragraph(f'<font name="Courier" size="7">{_text(files)}</font>', st["muted"])]
+            img = shot(row.get("png") or "")
+            if img is not None:
+                block.append(img)
+            story.append(KeepTogether(block))
+            story.append(Spacer(1, 6))
+        lg = s.logs
+        steps_rows = [[Paragraph(_text(st_.get("t", "")), st["mono"]), Paragraph(_text(("" if st_.get("section") in (None, "steps") else st_["section"] + ": ") + clip(st_.get("src", ""), 110)), st["mono"]),
+                       Paragraph(coloured("OK", SUCCESS) if st_.get("ok") else coloured("FAILED", ERROR), st["small"]),
+                       Paragraph(_text(st_.get("dt", "")), st["small"]),
+                       Paragraph(_text(clip(st_.get("error", ""), 140)), st["small"])] for st_ in s.steps]
+        story += [Paragraph("Sequence log", st["h2"]),
+                  header_table(["t (s)", "Step", "Result", "Took (s)", "Error"], [0.08, 0.5, 0.1, 0.1, 0.22], steps_rows, NAVY)]
+        uart_txt = (f"{lg.uart_total} UART line(s), {len(lg.uart_alarms)} alarm line(s)" if lg.has_uart_log
+                    else "no UART log in this run")
+        ble_txt = (f"{lg.ble_total} BLE frame(s) ({lg.ble_tx} sent, {lg.ble_rx} received)" if lg.has_ble_log
+                   else "no BLE log in this run")
+        story += [Paragraph("Logs summary", st["h2"]),
+                  Paragraph(_text(f"While {r.id} ran: {uart_txt}; {ble_txt}. Full logs: uart.log, ble.log, events.jsonl "
+                                  "in the results folder."), st["cell"])]
+        story += lines_table("UART alarms", lg.uart_alarms)
+        story += lines_table("UART: state, session, PWM and relay lines", lg.uart_key, lg.uart_key_total)
+        story += lines_table("BLE frames", lg.ble_lines, lg.ble_total)
+        story += lines_table("Test log", lg.test_log)
+
+    # ---- cross-interface data sync (TC_02) -------------------------------------
+    if rep.sync:
+        from .sync_view import tables as sync_tables
+        story += [PageBreak(), *section("Cross-Interface Data Sync"),
+                  Paragraph(f"Test {_text(rep.sync.get('test') or '')}. Raw data: sync.json, ble.log, ocpp.jsonl, "
+                            "rms.jsonl.", st["muted"])]
+        for b in sync_tables(rep.sync):
+            story.append(Paragraph(_text(b["title"]), st["h2"]))
+            if b.get("note"):
+                story.append(Paragraph(_text(b["note"]), st["muted"]))
+            if "diag" in b:
+                for i, d in enumerate(b["diag"], 1):
+                    story += diag_table(d, f"Problem {i}")
+                continue
+            rows = [[Paragraph(coloured(_text(t), tn, bold=tn not in (INFO, MUTED)), st["cell"]) for t, tn in row]
+                    for row in b["rows"]]
+            story += [header_table(b["head"], b["widths"], rows, NAVY), Spacer(1, 6)]
+
     # ---- failures and errors --------------------------------------------------
     if rep.problems:
-        story += [PageBreak(), *section("Failures and Errors")]
+        story += [PageBreak(), *section("Failures, Errors and Tests Not Run")]
         for r in rep.problems:
             v = r.verdict.value
-            block: list[Any] = [Paragraph(f"{verdict_markup(v)} &nbsp; <b>{_text(r.id)}</b> {_text(r.name)}", st["h2"]),
-                                Paragraph(_text(r.reason or "-"), st["cell"]), Spacer(1, 5)]
+            block: list[Any] = [Paragraph(f"{verdict_markup(v)} &nbsp; <b>{_text(r.id)}</b> {_text(r.name)}", st["h2"])]
+            if r.description:
+                block.append(Paragraph(f"<b>Test purpose:</b> {_text(r.description)}", st["muted"]))
+            block += diag_table(r.diagnosis or {"nature": r.reason}) + observations(r)
+            block += [Paragraph(f"Recorded reason: {_text(r.reason or '-')}", st["muted"]), Spacer(1, 5)]
             if r.judges:
                 jrows = []
                 for j in r.judges:
@@ -253,6 +416,14 @@ def write_pdf(run_dir: Path, catalogue: Any, results: list[TestResult], profile:
             for n in r.notes[:8]:
                 story.append(Paragraph(f"&bull; {_text(n[:300])}", st["muted"]))
             story.append(Spacer(1, 10))
+
+    # ---- observations (not failed, but something to look at) ---------------------
+    if rep.findings:
+        story += [PageBreak(), *section("Observations"),
+                  Paragraph("Tests that did not fail but recorded something that needs attention.", st["muted"])]
+        for r in rep.findings:
+            story.append(Paragraph(f"{verdict_markup(r.verdict.value)} &nbsp; <b>{_text(r.id)}</b> {_text(r.name)}", st["h2"]))
+            story += (diag_table(r.diagnosis) if r.diagnosis else []) + observations(r)
 
     # ---- graphs ----------------------------------------------------------------
     charts = []

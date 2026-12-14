@@ -19,6 +19,7 @@ SIBLINGS = {
     "load_sim": TEST_AUTOMATION_DIR / "Load_Sim",
     "rms": TEST_AUTOMATION_DIR / "RMS",
     "energy_meter": TEST_AUTOMATION_DIR / "Energy Meter",
+    "ev_simulator": TEST_AUTOMATION_DIR / "EV_Simulator",
 }
 
 

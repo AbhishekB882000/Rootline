@@ -5,6 +5,7 @@
   "selection": {},
   "limits": {},
   "cfg": {
+    "session_mode": "start_stop",
     "dut_serial": null,
     "dut_mac": null,
     "expected_fw": null,
@@ -120,7 +121,13 @@
     },
     "ble_password": 1234567,
     "datatransfer_message_id": "CC_CONFIG",
-    "datatransfer_data": "10AC390000000000"
+    "datatransfer_data": "10AC390000000000",
+    "hotspot_ssid": null,
+    "hotspot_password": null,
+    "hotspot_band": "2.4",
+    "net_mode": "sim",
+    "ocpp_public_url": null,
+    "ocpp_cpid": null
   },
   "instruments": {
     "uart": {
@@ -156,7 +163,10 @@
       "probe": 10
     },
     "ev": {
-      "impl": "manual"
+      "impl": "rootline_ev_simulator",
+      "port": "",
+      "slave_id": 112,
+      "baud": 9600
     },
     "leak": {
       "impl": "manual"
@@ -198,6 +208,9 @@
     },
     "manual": {
       "impl": "ui"
+    },
+    "net": {
+      "impl": "windows_hotspot"
     }
   },
   "run": {

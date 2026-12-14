@@ -1,0 +1,287 @@
+nRF Connect, 2026-12-10
+ 610591760030_D6DC (3C:1A:CC:25:D6:DC)
+D	12:47:59.789	[Broadcast] Action received: android.bluetooth.device.action.ACL_CONNECTED
+V	12:47:59.946	Connecting to 3C:1A:CC:25:D6:DC...
+D	12:47:59.946	gatt = device.connectGatt(autoConnect = false, TRANSPORT_LE, preferred PHY = LE 1M)
+D	12:47:59.953	[Callback] Connection state changed with status: 0 and new state: CONNECTED (2)
+I	12:47:59.953	Connected to 3C:1A:CC:25:D6:DC
+I	12:47:59.954	MTU changed to: 517
+V	12:47:59.960	Discovering services...
+D	12:47:59.960	gatt.discoverServices()
+V	12:47:59.960	Discovering services...
+D	12:47:59.960	gatt.discoverServices()
+D	12:47:59.962	[Callback] Services discovered with status: 0
+I	12:47:59.962	Services discovered
+V	12:47:59.964	Generic Access (0x1800)
+- Device Name [R] (0x2A00)
+- Appearance [R] (0x2A01)
+- Resolvable Private Address Only [R] (0x2AC9)
+Generic Attribute (0x1801)
+- Service Changed [I] (0x2A05)
+   Client Characteristic Configuration (0x2902)
+- Client Supported Features [R W] (0x2B29)
+- Database Hash [R] (0x2B2A)
+Unknown Service (49535343-fe7d-4ae5-8fa9-9fafd205e455)
+- Unknown Characteristic [N W] (49535343-8841-43f4-a8d4-ecbe34729bb3)
+   Client Characteristic Configuration (0x2902)
+- Unknown Characteristic [N W] (49535343-1e4d-4bd9-ba61-23c647249616)
+   Client Characteristic Configuration (0x2902)
+D	12:47:59.964	gatt.setCharacteristicNotification(00002a05-0000-1000-8000-00805f9b34fb, true)
+D	12:47:59.965	gatt.setCharacteristicNotification(49535343-8841-43f4-a8d4-ecbe34729bb3, true)
+D	12:47:59.966	gatt.setCharacteristicNotification(49535343-1e4d-4bd9-ba61-23c647249616, true)
+D	12:47:59.967	[Callback] Services discovered with status: 0
+I	12:47:59.967	Services discovered
+V	12:47:59.968	Generic Access (0x1800)
+- Device Name [R] (0x2A00)
+- Appearance [R] (0x2A01)
+- Resolvable Private Address Only [R] (0x2AC9)
+Generic Attribute (0x1801)
+- Service Changed [I] (0x2A05)
+   Client Characteristic Configuration (0x2902)
+- Client Supported Features [R W] (0x2B29)
+- Database Hash [R] (0x2B2A)
+Unknown Service (49535343-fe7d-4ae5-8fa9-9fafd205e455)
+- Unknown Characteristic [N W] (49535343-8841-43f4-a8d4-ecbe34729bb3)
+   Client Characteristic Configuration (0x2902)
+- Unknown Characteristic [N W] (49535343-1e4d-4bd9-ba61-23c647249616)
+   Client Characteristic Configuration (0x2902)
+D	12:47:59.968	gatt.setCharacteristicNotification(00002a05-0000-1000-8000-00805f9b34fb, true)
+D	12:47:59.968	gatt.setCharacteristicNotification(49535343-8841-43f4-a8d4-ecbe34729bb3, true)
+D	12:47:59.969	gatt.setCharacteristicNotification(49535343-1e4d-4bd9-ba61-23c647249616, true)
+I	12:49:19.324	Notification received from 49535343-1e4d-4bd9-ba61-23c647249616, value: (0x) 10-AC-E2-FF-01-00-00-00
+A	12:49:19.324	"(0x) 10-AC-E2-FF-01-00-00-00" received
+I	12:49:19.351	Notification received from 49535343-1e4d-4bd9-ba61-23c647249616, value: (0x) 10-AC-63-00-54-65-73-74-69-6E-67-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00
+A	12:49:19.351	"(0x) 10-AC-63-00-54-65-73-74-69-6E-67-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00" received
+I	12:49:19.396	Notification received from 49535343-1e4d-4bd9-ba61-23c647249616, value: (0x) 10-AC-E2-00-00-00-00-00
+A	12:49:19.396	"(0x) 10-AC-E2-00-00-00-00-00" received
+I	12:49:19.578	Notification received from 49535343-1e4d-4bd9-ba61-23c647249616, value: (0x) 10-AC-61-00-54-65-73-74-72-65-40-31-32-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00
+A	12:49:19.578	"(0x) 10-AC-61-00-54-65-73-74-72-65-40-31-32-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00" received
+I	12:49:19.875	Notification received from 49535343-1e4d-4bd9-ba61-23c647249616, value: (0x) 10-AC-E2-FF-02-0A-00-00
+A	12:49:19.875	"(0x) 10-AC-E2-FF-02-0A-00-00" received
+I	12:49:19.951	Notification received from 49535343-1e4d-4bd9-ba61-23c647249616, value: (0x) 10-AC-E2-01-00-45-00-06-4A-69-6F-50-72-69-76-61-74-65-4E-65-74-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00
+A	12:49:19.951	"(0x) 10-AC-E2-01-00-45-00-06-4A-69-6F-50-72-69-76-61-74-65-4E-65-74-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00" received
+I	12:49:20.116	Notification received from 49535343-1e4d-4bd9-ba61-23c647249616, value: (0x) 10-AC-E2-02-01-43-01-06-4A-69-6F-4E-65-74-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00
+A	12:49:20.116	"(0x) 10-AC-E2-02-01-43-01-06-4A-69-6F-4E-65-74-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00" received
+I	12:49:20.281	Notification received from 49535343-1e4d-4bd9-ba61-23c647249616, value: (0x) 10-AC-E2-03-02-25-01-0B-69-6E-66-6F-74-65-6C-5F-67-75-65-73-74-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00
+A	12:49:20.281	"(0x) 10-AC-E2-03-02-25-01-0B-69-6E-66-6F-74-65-6C-5F-67-75-65-73-74-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00" received
+I	12:49:20.446	Notification received from 49535343-1e4d-4bd9-ba61-23c647249616, value: (0x) 10-AC-E2-04-03-24-04-0B-64-65-73-69-72-65-5F-69-6E-66-6F-74-65-6C-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00
+A	12:49:20.446	"(0x) 10-AC-E2-04-03-24-04-0B-64-65-73-69-72-65-5F-69-6E-66-6F-74-65-6C-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00" received
+I	12:49:20.626	Notification received from 49535343-1e4d-4bd9-ba61-23c647249616, value: (0x) 10-AC-E2-05-04-24-00-0B-72-61-64-69-75-73-5F-69-6E-66-6F-74-65-6C-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00
+A	12:49:20.626	"(0x) 10-AC-E2-05-04-24-00-0B-72-61-64-69-75-73-5F-69-6E-66-6F-74-65-6C-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00" received
+I	12:49:20.808	Notification received from 49535343-1e4d-4bd9-ba61-23c647249616, value: (0x) 10-AC-E2-06-05-24-04-0B-68-66-63-6C-5F-6D-65-73-68-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00
+A	12:49:20.808	"(0x) 10-AC-E2-06-05-24-04-0B-68-66-63-6C-5F-6D-65-73-68-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00" received
+I	12:49:20.969	Notification received from 49535343-1e4d-4bd9-ba61-23c647249616, value: (0x) 10-AC-E2-07-06-24-04-0B-63-67-72-74-73-74-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00
+A	12:49:20.969	"(0x) 10-AC-E2-07-06-24-04-0B-63-67-72-74-73-74-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00" received
+I	12:49:21.106	Notification received from 49535343-1e4d-4bd9-ba61-23c647249616, value: (0x) 10-AC-E2-08-07-24-01-0B-65-78-69-63-6F-6D-5F-67-75-65-73-74-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00
+A	12:49:21.106	"(0x) 10-AC-E2-08-07-24-01-0B-65-78-69-63-6F-6D-5F-67-75-65-73-74-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00" received
+I	12:49:21.271	Notification received from 49535343-1e4d-4bd9-ba61-23c647249616, value: (0x) 10-AC-E2-09-08-1D-00-01-72-61-64-69-75-73-5F-68-66-63-6C-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00
+A	12:49:21.271	"(0x) 10-AC-E2-09-08-1D-00-01-72-61-64-69-75-73-5F-68-66-63-6C-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00" received
+I	12:49:21.435	Notification received from 49535343-1e4d-4bd9-ba61-23c647249616, value: (0x) 10-AC-E2-0A-09-1D-04-01-6F-72-62-69-74-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00
+A	12:49:21.435	"(0x) 10-AC-E2-0A-09-1D-04-01-6F-72-62-69-74-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00" received
+I	13:01:32.900	Notification received from 49535343-1e4d-4bd9-ba61-23c647249616, value: (0x) 10-AC-63-00-54-65-73-74-69-6E-67-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00
+A	13:01:32.900	"(0x) 10-AC-63-00-54-65-73-74-69-6E-67-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00" received
+I	13:01:33.143	Notification received from 49535343-1e4d-4bd9-ba61-23c647249616, value: (0x) 10-AC-61-00-54-65-73-74-72-65-40-31-32-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00
+A	13:01:33.143	"(0x) 10-AC-61-00-54-65-73-74-72-65-40-31-32-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00" received
+I	13:01:58.460	Notification received from 49535343-1e4d-4bd9-ba61-23c647249616, value: (0x) 10-AC-63-01-54-65-73-74
+A	13:01:58.460	"(0x) 10-AC-63-01-54-65-73-74" received
+I	13:01:58.822	Notification received from 49535343-1e4d-4bd9-ba61-23c647249616, value: (0x) 10-AC-63-02-69-6E-67-5F
+A	13:01:58.822	"(0x) 10-AC-63-02-69-6E-67-5F" received
+I	13:01:59.119	Notification received from 49535343-1e4d-4bd9-ba61-23c647249616, value: (0x) 10-AC-63-03-45-56-41-43
+A	13:01:59.119	"(0x) 10-AC-63-03-45-56-41-43" received
+I	13:01:59.471	Notification received from 49535343-1e4d-4bd9-ba61-23c647249616, value: (0x) 10-AC-63-04-00-00-00-00
+A	13:01:59.471	"(0x) 10-AC-63-04-00-00-00-00" received
+I	13:01:59.827	Notification received from 49535343-1e4d-4bd9-ba61-23c647249616, value: (0x) 10-AC-63-05-00-00-00-00
+A	13:01:59.827	"(0x) 10-AC-63-05-00-00-00-00" received
+I	13:02:00.141	Notification received from 49535343-1e4d-4bd9-ba61-23c647249616, value: (0x) 10-AC-63-06-00-00-00-00
+A	13:02:00.141	"(0x) 10-AC-63-06-00-00-00-00" received
+I	13:02:00.503	Notification received from 49535343-1e4d-4bd9-ba61-23c647249616, value: (0x) 10-AC-63-07-00-00-00-00
+A	13:02:00.503	"(0x) 10-AC-63-07-00-00-00-00" received
+I	13:02:01.813	Notification received from 49535343-1e4d-4bd9-ba61-23c647249616, value: (0x) 10-AC-63-08-00-00-00-00
+A	13:02:01.813	"(0x) 10-AC-63-08-00-00-00-00" received
+D	13:02:17.275	[Callback] Connection state changed with status: 8 and new state: DISCONNECTED (0)
+E	13:02:17.275	Error 8 (0x8): GATT CONN TIMEOUT
+I	13:02:17.275	Disconnected
+D	13:02:17.332	[Broadcast] Action received: android.bluetooth.device.action.ACL_DISCONNECTED
+D	13:02:25.862	[Broadcast] Action received: android.bluetooth.device.action.ACL_CONNECTED
+D	13:02:25.862	gatt.close()
+D	13:02:25.864	wait(200)
+V	13:02:26.067	Connecting to 3C:1A:CC:25:D6:DC...
+D	13:02:26.067	gatt = device.connectGatt(autoConnect = false, TRANSPORT_LE, preferred PHY = LE 1M)
+D	13:02:26.085	[Callback] Connection state changed with status: 0 and new state: CONNECTED (2)
+I	13:02:26.085	Connected to 3C:1A:CC:25:D6:DC
+V	13:02:26.086	Discovering services...
+D	13:02:26.086	gatt.discoverServices()
+I	13:02:26.232	Connection parameters updated (interval: 7.5ms, latency: 0, timeout: 5000ms)
+D	13:02:26.437	[Callback] Services discovered with status: 0
+I	13:02:26.437	Services discovered
+V	13:02:26.445	Generic Access (0x1800)
+- Device Name [R] (0x2A00)
+- Appearance [R] (0x2A01)
+- Resolvable Private Address Only [R] (0x2AC9)
+Generic Attribute (0x1801)
+- Service Changed [I] (0x2A05)
+   Client Characteristic Configuration (0x2902)
+- Client Supported Features [R W] (0x2B29)
+- Database Hash [R] (0x2B2A)
+Unknown Service (49535343-fe7d-4ae5-8fa9-9fafd205e455)
+- Unknown Characteristic [N W] (49535343-8841-43f4-a8d4-ecbe34729bb3)
+   Client Characteristic Configuration (0x2902)
+- Unknown Characteristic [N W] (49535343-1e4d-4bd9-ba61-23c647249616)
+   Client Characteristic Configuration (0x2902)
+D	13:02:26.445	gatt.setCharacteristicNotification(00002a05-0000-1000-8000-00805f9b34fb, true)
+D	13:02:26.447	gatt.setCharacteristicNotification(49535343-8841-43f4-a8d4-ecbe34729bb3, true)
+D	13:02:26.450	gatt.setCharacteristicNotification(49535343-1e4d-4bd9-ba61-23c647249616, true)
+I	13:02:26.544	Connection parameters updated (interval: 30.0ms, latency: 0, timeout: 5000ms)
+I	13:02:26.584	Notification received from 49535343-1e4d-4bd9-ba61-23c647249616, value: (0x) 10-AC-52-00-23-20-09-4D
+A	13:02:26.584	"(0x) 10-AC-52-00-23-20-09-4D" received
+I	13:02:26.985	Connection parameters updated (interval: 15.0ms, latency: 1, timeout: 5000ms)
+I	13:02:28.658	Notification received from 49535343-1e4d-4bd9-ba61-23c647249616, value: (0x) 10-AC-4B-00-44-36-32-36
+A	13:02:28.658	"(0x) 10-AC-4B-00-44-36-32-36" received
+I	13:02:28.685	Notification received from 49535343-1e4d-4bd9-ba61-23c647249616, value: (0x) 10-AC-4B-10-31-30-35-39
+A	13:02:28.685	"(0x) 10-AC-4B-10-31-30-35-39" received
+I	13:02:28.763	Notification received from 49535343-1e4d-4bd9-ba61-23c647249616, value: (0x) 10-AC-4B-20-31-37-36-30
+A	13:02:28.763	"(0x) 10-AC-4B-20-31-37-36-30" received
+I	13:02:28.850	Notification received from 49535343-1e4d-4bd9-ba61-23c647249616, value: (0x) 10-AC-4B-30-30-33-30-00
+A	13:02:28.850	"(0x) 10-AC-4B-30-30-33-30-00" received
+I	13:02:28.969	Notification received from 49535343-1e4d-4bd9-ba61-23c647249616, value: (0x) 10-AC-4D-00-48-45-35-33
+A	13:02:28.969	"(0x) 10-AC-4D-00-48-45-35-33" received
+I	13:02:29.059	Notification received from 49535343-1e4d-4bd9-ba61-23c647249616, value: (0x) 10-AC-4D-10-31-31-32-33
+A	13:02:29.059	"(0x) 10-AC-4D-10-31-31-32-33" received
+I	13:02:29.181	Notification received from 49535343-1e4d-4bd9-ba61-23c647249616, value: (0x) 10-AC-4D-20-00-00-00-00
+A	13:02:29.181	"(0x) 10-AC-4D-20-00-00-00-00" received
+I	13:02:29.285	Notification received from 49535343-1e4d-4bd9-ba61-23c647249616, value: (0x) 10-AC-4D-30-00-00-00-00
+A	13:02:29.285	"(0x) 10-AC-4D-30-00-00-00-00" received
+I	13:02:38.904	Notification received from 49535343-1e4d-4bd9-ba61-23c647249616, value: (0x) 10-AC-64-00-77-73-3A-63-2F-31-39-32-2E-31-36-38-2E-31-33-37-2E-31-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00
+A	13:02:38.904	"(0x) 10-AC-64-00-77-73-3A-63-2F-31-39-32-2E-31-36-38-2E-31-33-37-2E-31-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00" received
+I	13:02:39.142	Notification received from 49535343-1e4d-4bd9-ba61-23c647249616, value: (0x) 10-AC-5E-00-00-00-00-50
+A	13:02:39.142	"(0x) 10-AC-5E-00-00-00-00-50" received
+I	13:02:39.398	Notification received from 49535343-1e4d-4bd9-ba61-23c647249616, value: (0x) 10-AC-60-00-45-56-45-58-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00
+A	13:02:39.399	"(0x) 10-AC-60-00-45-56-45-58-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00" received
+I	13:02:39.636	Notification received from 49535343-1e4d-4bd9-ba61-23c647249616, value: (0x) 10-AC-62-00-44-36-32-36-4E-41-49-52-4C-43-44-45-56-30-32-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00
+A	13:02:39.636	"(0x) 10-AC-62-00-44-36-32-36-4E-41-49-52-4C-43-44-45-56-30-32-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00" received
+I	13:04:39.804	Notification received from 49535343-1e4d-4bd9-ba61-23c647249616, value: (0x) 10-AC-64-01-69-70-3A-31
+A	13:04:39.804	"(0x) 10-AC-64-01-69-70-3A-31" received
+I	13:04:39.936	Notification received from 49535343-1e4d-4bd9-ba61-23c647249616, value: (0x) 10-AC-64-02-39-32-2E-31
+A	13:04:39.936	"(0x) 10-AC-64-02-39-32-2E-31" received
+I	13:04:40.072	Notification received from 49535343-1e4d-4bd9-ba61-23c647249616, value: (0x) 10-AC-64-03-36-38-2E-32
+A	13:04:40.072	"(0x) 10-AC-64-03-36-38-2E-32" received
+I	13:04:40.224	Notification received from 49535343-1e4d-4bd9-ba61-23c647249616, value: (0x) 10-AC-64-04-2E-31-30-30
+A	13:04:40.225	"(0x) 10-AC-64-04-2E-31-30-30" received
+I	13:04:40.358	Notification received from 49535343-1e4d-4bd9-ba61-23c647249616, value: (0x) 10-AC-64-05-00-00-00-00
+A	13:04:40.358	"(0x) 10-AC-64-05-00-00-00-00" received
+I	13:04:40.492	Notification received from 49535343-1e4d-4bd9-ba61-23c647249616, value: (0x) 10-AC-64-06-00-00-00-00
+A	13:04:40.492	"(0x) 10-AC-64-06-00-00-00-00" received
+I	13:04:40.627	Notification received from 49535343-1e4d-4bd9-ba61-23c647249616, value: (0x) 10-AC-64-07-00-00-00-00
+A	13:04:40.627	"(0x) 10-AC-64-07-00-00-00-00" received
+I	13:04:40.763	Notification received from 49535343-1e4d-4bd9-ba61-23c647249616, value: (0x) 10-AC-64-08-00-00-00-00
+A	13:04:40.763	"(0x) 10-AC-64-08-00-00-00-00" received
+I	13:04:40.897	Notification received from 49535343-1e4d-4bd9-ba61-23c647249616, value: (0x) 10-AC-64-09-00-00-00-00
+A	13:04:40.897	"(0x) 10-AC-64-09-00-00-00-00" received
+I	13:04:41.050	Notification received from 49535343-1e4d-4bd9-ba61-23c647249616, value: (0x) 10-AC-64-0A-00-00-00-00
+A	13:04:41.050	"(0x) 10-AC-64-0A-00-00-00-00" received
+I	13:04:41.198	Notification received from 49535343-1e4d-4bd9-ba61-23c647249616, value: (0x) 10-AC-64-0B-00-00-00-00
+A	13:04:41.198	"(0x) 10-AC-64-0B-00-00-00-00" received
+I	13:04:41.333	Notification received from 49535343-1e4d-4bd9-ba61-23c647249616, value: (0x) 10-AC-64-0C-00-00-00-00
+A	13:04:41.334	"(0x) 10-AC-64-0C-00-00-00-00" received
+I	13:04:41.466	Notification received from 49535343-1e4d-4bd9-ba61-23c647249616, value: (0x) 10-AC-64-0D-00-00-00-00
+A	13:04:41.466	"(0x) 10-AC-64-0D-00-00-00-00" received
+I	13:04:41.621	Notification received from 49535343-1e4d-4bd9-ba61-23c647249616, value: (0x) 10-AC-64-0E-00-00-00-00
+A	13:04:41.621	"(0x) 10-AC-64-0E-00-00-00-00" received
+I	13:04:41.753	Notification received from 49535343-1e4d-4bd9-ba61-23c647249616, value: (0x) 10-AC-64-0F-00-00-00-00
+A	13:04:41.753	"(0x) 10-AC-64-0F-00-00-00-00" received
+I	13:04:41.905	Notification received from 49535343-1e4d-4bd9-ba61-23c647249616, value: (0x) 10-AC-64-10-00-00-00-00
+A	13:04:41.905	"(0x) 10-AC-64-10-00-00-00-00" received
+I	13:04:42.039	Notification received from 49535343-1e4d-4bd9-ba61-23c647249616, value: (0x) 10-AC-5E-01-00-00-23-28
+A	13:04:42.039	"(0x) 10-AC-5E-01-00-00-23-28" received
+I	13:04:42.172	Notification received from 49535343-1e4d-4bd9-ba61-23c647249616, value: (0x) 10-AC-60-01-00-00-00-00
+A	13:04:42.172	"(0x) 10-AC-60-01-00-00-00-00" received
+I	13:04:42.308	Notification received from 49535343-1e4d-4bd9-ba61-23c647249616, value: (0x) 10-AC-60-02-00-00-00-00
+A	13:04:42.308	"(0x) 10-AC-60-02-00-00-00-00" received
+I	13:04:42.445	Notification received from 49535343-1e4d-4bd9-ba61-23c647249616, value: (0x) 10-AC-60-03-00-00-00-00
+A	13:04:42.445	"(0x) 10-AC-60-03-00-00-00-00" received
+I	13:04:42.577	Notification received from 49535343-1e4d-4bd9-ba61-23c647249616, value: (0x) 10-AC-60-04-00-00-00-00
+A	13:04:42.577	"(0x) 10-AC-60-04-00-00-00-00" received
+I	13:04:42.729	Notification received from 49535343-1e4d-4bd9-ba61-23c647249616, value: (0x) 10-AC-60-05-00-00-00-00
+A	13:04:42.729	"(0x) 10-AC-60-05-00-00-00-00" received
+I	13:04:42.862	Notification received from 49535343-1e4d-4bd9-ba61-23c647249616, value: (0x) 10-AC-60-06-00-00-00-00
+A	13:04:42.862	"(0x) 10-AC-60-06-00-00-00-00" received
+I	13:04:42.996	Notification received from 49535343-1e4d-4bd9-ba61-23c647249616, value: (0x) 10-AC-60-07-00-00-00-00
+A	13:04:42.996	"(0x) 10-AC-60-07-00-00-00-00" received
+I	13:04:43.132	Notification received from 49535343-1e4d-4bd9-ba61-23c647249616, value: (0x) 10-AC-60-08-00-00-00-00
+A	13:04:43.132	"(0x) 10-AC-60-08-00-00-00-00" received
+I	13:04:43.268	Notification received from 49535343-1e4d-4bd9-ba61-23c647249616, value: (0x) 10-AC-60-09-00-00-00-00
+A	13:04:43.268	"(0x) 10-AC-60-09-00-00-00-00" received
+I	13:04:43.402	Notification received from 49535343-1e4d-4bd9-ba61-23c647249616, value: (0x) 10-AC-60-0A-00-00-00-00
+A	13:04:43.402	"(0x) 10-AC-60-0A-00-00-00-00" received
+I	13:04:43.522	Notification received from 49535343-1e4d-4bd9-ba61-23c647249616, value: (0x) 10-AC-60-0B-00-00-00-00
+A	13:04:43.522	"(0x) 10-AC-60-0B-00-00-00-00" received
+I	13:04:43.687	Notification received from 49535343-1e4d-4bd9-ba61-23c647249616, value: (0x) 10-AC-60-0C-00-00-00-00
+A	13:04:43.687	"(0x) 10-AC-60-0C-00-00-00-00" received
+I	13:04:43.838	Notification received from 49535343-1e4d-4bd9-ba61-23c647249616, value: (0x) 10-AC-60-0D-00-00-00-00
+A	13:04:43.838	"(0x) 10-AC-60-0D-00-00-00-00" received
+I	13:04:43.957	Notification received from 49535343-1e4d-4bd9-ba61-23c647249616, value: (0x) 10-AC-60-0E-00-00-00-00
+A	13:04:43.957	"(0x) 10-AC-60-0E-00-00-00-00" received
+I	13:04:44.138	Notification received from 49535343-1e4d-4bd9-ba61-23c647249616, value: (0x) 10-AC-60-0F-00-00-00-00
+A	13:04:44.138	"(0x) 10-AC-60-0F-00-00-00-00" received
+I	13:04:44.272	Notification received from 49535343-1e4d-4bd9-ba61-23c647249616, value: (0x) 10-AC-60-10-00-00-00-00
+A	13:04:44.272	"(0x) 10-AC-60-10-00-00-00-00" received
+I	13:04:44.408	Notification received from 49535343-1e4d-4bd9-ba61-23c647249616, value: (0x) 10-AC-62-01-54-65-73-74
+A	13:04:44.408	"(0x) 10-AC-62-01-54-65-73-74" received
+I	13:04:44.542	Notification received from 49535343-1e4d-4bd9-ba61-23c647249616, value: (0x) 10-AC-62-02-69-6E-67-5F
+A	13:04:44.542	"(0x) 10-AC-62-02-69-6E-67-5F" received
+I	13:04:44.697	Notification received from 49535343-1e4d-4bd9-ba61-23c647249616, value: (0x) 10-AC-62-03-45-56-41-43
+A	13:04:44.697	"(0x) 10-AC-62-03-45-56-41-43" received
+I	13:04:44.843	Notification received from 49535343-1e4d-4bd9-ba61-23c647249616, value: (0x) 10-AC-62-04-5F-30-31-00
+A	13:04:44.843	"(0x) 10-AC-62-04-5F-30-31-00" received
+I	13:04:44.992	Notification received from 49535343-1e4d-4bd9-ba61-23c647249616, value: (0x) 10-AC-62-05-00-00-00-00
+A	13:04:44.992	"(0x) 10-AC-62-05-00-00-00-00" received
+I	13:04:45.144	Notification received from 49535343-1e4d-4bd9-ba61-23c647249616, value: (0x) 10-AC-62-06-00-00-00-00
+A	13:04:45.144	"(0x) 10-AC-62-06-00-00-00-00" received
+I	13:04:45.277	Notification received from 49535343-1e4d-4bd9-ba61-23c647249616, value: (0x) 10-AC-62-07-00-00-00-00
+A	13:04:45.277	"(0x) 10-AC-62-07-00-00-00-00" received
+I	13:04:45.458	Notification received from 49535343-1e4d-4bd9-ba61-23c647249616, value: (0x) 10-AC-62-08-00-00-00-00
+A	13:04:45.458	"(0x) 10-AC-62-08-00-00-00-00" received
+I	13:05:02.995	Notification received from 49535343-1e4d-4bd9-ba61-23c647249616, value: (0x) 10-AC-D9-00-66-74-70-3A-2F-2F-72-6E-64-2E-76-61-6C-69-64-61-74-69-6F-6E-3A-53-70-69-6B-65-5F-30-30-37-31-30-30-40-31-31-39-2E-32-35-32-2E-32-30-38-2E-36-39-2F-41-43-5F-56-61-6C-69-64-61-74-69-6F-6E-2F-53-6F-66-74-77-61-72-65-2F-53-70-69-6E-5F-48-43-2F-53-70-69-6E-41-69-72-48-43-2E-62-69-6E
+A	13:05:02.995	"(0x) 10-AC-D9-00-66-74-70-3A-2F-2F-72-6E-64-2E-76-61-6C-69-64-61-74-69-6F-6E-3A-53-70-69-6B-65-5F-30-30-37-31-30-30-40-31-31-39-2E-32-35-32-2E-32-30-38-2E-36-39-2F-41-43-5F-56-61-6C-69-64-61-74-69-6F-6E-2F-53-6F-66-74-77-61-72-65-2F-53-70-69-6E-5F-48-43-2F-53-70-69-6E-41-69-72-48-43-2E-62-69-6E" received
+I	13:05:03.219	Notification received from 49535343-1e4d-4bd9-ba61-23c647249616, value: (0x) 10-AC-DA-00-66-74-70-3A-2F-2F-63-6D-73-2E-70-72-6F-64-3A-52-4D-53-63-68-33-5F-30-30-30-39-32-35-40-31-31-39-2E-32-35-32-2E-32-30-38-2E-36-39-2F-41-43-5F-43-68-61-72-67-65-72-73-5F-46-69-72-6D-77-61-72-65-2F-52-4D-53-2F-6D-71-74-74-73-5F-63-6C-69-65-6E-74-5F-6B-65-79-5F-30-30-30-37-5F-45-34-38-35-46-42-35-30-31-43-34-44-2E-74-78-74
+A	13:05:03.219	"(0x) 10-AC-DA-00-66-74-70-3A-2F-2F-63-6D-73-2E-70-72-6F-64-3A-52-4D-53-63-68-33-5F-30-30-30-39-32-35-40-31-31-39-2E-32-35-32-2E-32-30-38-2E-36-39-2F-41-43-5F-43-68-61-72-67-65-72-73-5F-46-69-72-6D-77-61-72-65-2F-52-4D-53-2F-6D-71-74-74-73-5F-63-6C-69-65-6E-74-5F-6B-65-79-5F-30-30-30-37-5F-45-34-38-35-46-42-35-30-31-43-34-44-2E-74-78-74" received
+I	13:05:03.476	Notification received from 49535343-1e4d-4bd9-ba61-23c647249616, value: (0x) 10-AC-DB-00-66-74-70-3A-2F-2F-63-6D-73-2E-70-72-6F-64-3A-52-4D-53-63-68-33-5F-30-30-30-39-32-35-40-31-31-39-2E-32-35-32-2E-32-30-38-2E-36-39-2F-41-43-5F-43-68-61-72-67-65-72-73-5F-46-69-72-6D-77-61-72-65-2F-52-4D-53-2F-6D-71-74-74-73-5F-63-6C-69-65-6E-74-5F-63-65-72-74-5F-30-30-30-37-5F-45-34-38-35-46-42-35-30-31-43-34-44-2E-74-78-74
+A	13:05:03.476	"(0x) 10-AC-DB-00-66-74-70-3A-2F-2F-63-6D-73-2E-70-72-6F-64-3A-52-4D-53-63-68-33-5F-30-30-30-39-32-35-40-31-31-39-2E-32-35-32-2E-32-30-38-2E-36-39-2F-41-43-5F-43-68-61-72-67-65-72-73-5F-46-69-72-6D-77-61-72-65-2F-52-4D-53-2F-6D-71-74-74-73-5F-63-6C-69-65-6E-74-5F-63-65-72-74-5F-30-30-30-37-5F-45-34-38-35-46-42-35-30-31-43-34-44-2E-74-78-74" received
+I	13:05:03.745	Notification received from 49535343-1e4d-4bd9-ba61-23c647249616, value: (0x) 10-AC-DC-00-66-74-70-3A-2F-2F-63-6D-73-2E-70-72-6F-64-3A-52-4D-53-63-68-33-5F-30-30-30-39-32-35-40-31-31-39-2E-32-35-32-2E-32-30-38-2E-36-39-2F-41-43-5F-43-68-61-72-67-65-72-73-5F-46-69-72-6D-77-61-72-65-2F-52-4D-53-2F-6D-71-74-74-73-5F-72-6F-6F-74-63-61-5F-63-65-72-74-5F-30-30-30-37-5F-45-34-38-35-46-42-35-30-31-43-34-44-2E-74-78-74
+A	13:05:03.745	"(0x) 10-AC-DC-00-66-74-70-3A-2F-2F-63-6D-73-2E-70-72-6F-64-3A-52-4D-53-63-68-33-5F-30-30-30-39-32-35-40-31-31-39-2E-32-35-32-2E-32-30-38-2E-36-39-2F-41-43-5F-43-68-61-72-67-65-72-73-5F-46-69-72-6D-77-61-72-65-2F-52-4D-53-2F-6D-71-74-74-73-5F-72-6F-6F-74-63-61-5F-63-65-72-74-5F-30-30-30-37-5F-45-34-38-35-46-42-35-30-31-43-34-44-2E-74-78-74" received
+I	13:05:03.999	Notification received from 49535343-1e4d-4bd9-ba61-23c647249616, value: (0x) 10-AC-DD-00-63-68-61-72-67-65-72-2D-69-6F-74-2E-73-70-69-6E-72-6D-73-2E-63-6F-6D
+A	13:05:03.999	"(0x) 10-AC-DD-00-63-68-61-72-67-65-72-2D-69-6F-74-2E-73-70-69-6E-72-6D-73-2E-63-6F-6D" received
+I	13:05:04.269	Notification received from 49535343-1e4d-4bd9-ba61-23c647249616, value: (0x) 10-AC-DE-00-00-00-22-B3
+A	13:05:04.269	"(0x) 10-AC-DE-00-00-00-22-B3" received
+I	13:05:04.493	Notification received from 49535343-1e4d-4bd9-ba61-23c647249616, value: (0x) 10-AC-DF-00-00-00-00-01
+A	13:05:04.493	"(0x) 10-AC-DF-00-00-00-00-01" received
+I	13:05:04.748	Notification received from 49535343-1e4d-4bd9-ba61-23c647249616, value: (0x) 10-AC-E0-00-00-00-00-01
+A	13:05:04.748	"(0x) 10-AC-E0-00-00-00-00-01" received
+I	13:05:05.004	Notification received from 49535343-1e4d-4bd9-ba61-23c647249616, value: (0x) 10-AC-E1-00-44-36-32-36-31-30-35-39-31-37-36-30-30-33-30-7C-33-43-31-41-43-43-32-35-46-45-30-41
+A	13:05:05.004	"(0x) 10-AC-E1-00-44-36-32-36-31-30-35-39-31-37-36-30-30-33-30-7C-33-43-31-41-43-43-32-35-46-45-30-41" received
+I	13:07:57.725	Notification received from 49535343-1e4d-4bd9-ba61-23c647249616, value: (0x) 10-AC-DD-01-01-63-68-61
+A	13:07:57.725	"(0x) 10-AC-DD-01-01-63-68-61" received
+I	13:07:57.726	Notification received from 49535343-1e4d-4bd9-ba61-23c647249616, value: (0x) 10-AC-DE-01-00-00-22-B3
+A	13:07:57.726	"(0x) 10-AC-DE-01-00-00-22-B3" received
+I	13:07:58.103	Notification received from 49535343-1e4d-4bd9-ba61-23c647249616, value: (0x) 10-AC-DD-01-01-63-68-61
+A	13:07:58.103	"(0x) 10-AC-DD-01-01-63-68-61" received
+I	13:07:58.224	Notification received from 49535343-1e4d-4bd9-ba61-23c647249616, value: (0x) 10-AC-DD-01-02-72-67-65
+A	13:07:58.224	"(0x) 10-AC-DD-01-02-72-67-65" received
+I	13:07:58.343	Notification received from 49535343-1e4d-4bd9-ba61-23c647249616, value: (0x) 10-AC-DD-01-03-72-2D-69
+A	13:07:58.343	"(0x) 10-AC-DD-01-03-72-2D-69" received
+I	13:07:58.479	Notification received from 49535343-1e4d-4bd9-ba61-23c647249616, value: (0x) 10-AC-DD-01-04-6F-74-2E
+A	13:07:58.479	"(0x) 10-AC-DD-01-04-6F-74-2E" received
+I	13:07:58.600	Notification received from 49535343-1e4d-4bd9-ba61-23c647249616, value: (0x) 10-AC-DD-01-05-73-70-69
+A	13:07:58.600	"(0x) 10-AC-DD-01-05-73-70-69" received
+I	13:07:58.749	Notification received from 49535343-1e4d-4bd9-ba61-23c647249616, value: (0x) 10-AC-DD-01-06-6E-72-6D
+A	13:07:58.749	"(0x) 10-AC-DD-01-06-6E-72-6D" received
+I	13:07:58.838	Notification received from 49535343-1e4d-4bd9-ba61-23c647249616, value: (0x) 10-AC-DD-01-07-73-2E-63
+A	13:07:58.838	"(0x) 10-AC-DD-01-07-73-2E-63" received
+I	13:07:58.958	Notification received from 49535343-1e4d-4bd9-ba61-23c647249616, value: (0x) 10-AC-DD-01-08-6F-6D-00
+A	13:07:58.958	"(0x) 10-AC-DD-01-08-6F-6D-00" received
+I	13:07:59.215	Notification received from 49535343-1e4d-4bd9-ba61-23c647249616, value: (0x) 10-AC-DD-01-FF-00-00-00
+A	13:07:59.215	"(0x) 10-AC-DD-01-FF-00-00-00" received
+I	13:08:03.562	Notification received from 49535343-1e4d-4bd9-ba61-23c647249616, value: (0x) 10-AC-E0-01-00-00-00-01
+A	13:08:03.562	"(0x) 10-AC-E0-01-00-00-00-01" received
+I	13:08:05.947	Notification received from 49535343-1e4d-4bd9-ba61-23c647249616, value: (0x) 10-AC-E0-01-00-00-00-01
+A	13:08:05.947	"(0x) 10-AC-E0-01-00-00-00-01" received

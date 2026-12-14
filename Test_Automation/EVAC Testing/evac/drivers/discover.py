@@ -37,6 +37,10 @@ def uart(_s: dict[str, Any]) -> Result:
     return _ports_result("USB-serial adapter (charger UART)")
 
 
+def ev(_s: dict[str, Any]) -> Result:
+    return _ports_result("USB-RS485 converter wired to the IO card (EV simulator)")
+
+
 def modbus(_s: dict[str, Any]) -> Result:
     res = _ports_result("USB-RS485 converter")
     base = paths.SIBLINGS.get("energy_meter")
@@ -144,7 +148,7 @@ def csms(_s: dict[str, Any]) -> Result:
 
 
 SCANNERS: dict[str, Callable[[dict[str, Any]], Result]] = {
-    "uart": uart, "modbus": modbus, "ble": ble, "scope": scope, "load": load, "prog": prog, "csms": csms}
+    "uart": uart, "ev": ev, "modbus": modbus, "ble": ble, "scope": scope, "load": load, "prog": prog, "csms": csms}
 
 
 def discover(name: str, settings: dict[str, Any]) -> Result:

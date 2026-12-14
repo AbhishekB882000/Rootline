@@ -105,6 +105,103 @@ class KeysightScope(Driver):
         path.write_bytes(data)
         return path
 
+    # ---- CP snapshots (TC_01 sequence) ----------------------------------------------------
+    def setup_cp(self) -> None:
+        """CP on screen: DC coupling, probe from the profile, 5 V/div around 0 V, 200 us/div (two PWM
+        periods at 1 kHz), edge trigger at 0 V on the CP, AUTO sweep so a DC level is still acquired."""
+        ch = self.cp
+        vdiv = float(self.settings.get("cp_vdiv") or 5.0)
+        tdiv = float(self.settings.get("cp_tdiv_s") or 200e-6)
+        probe = float(self.settings.get("probe") or 10)
+        for cmd in (f":CHANnel{ch}:DISPlay 1", f":CHANnel{ch}:PROBe {probe:g}", f":CHANnel{ch}:COUPling DC",
+                    f":CHANnel{ch}:SCALe {vdiv:g}", f":CHANnel{ch}:OFFSet 0", ":TIMebase:MODE MAIN",
+                    ":TIMebase:REFerence CENTer", f":TIMebase:SCALe {tdiv:g}", ":TIMebase:POSition 0",
+                    ":TRIGger:MODE EDGE", f":TRIGger:EDGE:SOURce CHANnel{ch}", ":TRIGger:EDGE:LEVel 0",
+                    ":TRIGger:EDGE:SLOPe POSitive", ":TRIGger:SWEep AUTO", ":RUN"):
+            self._w(cmd)
+        self.armed = {}
+
+    def _meas(self, query: str) -> float | None:
+        from ..waveform import clean
+        try:
+            return clean(self._q(query))
+        except LinkError:
+            raise
+        except Exception:
+            return None
+
+    def pwm_present(self) -> bool:
+        """Live check while the scope runs: the CP swings (Vpp) and has a frequency."""
+        from ..waveform import pwm_present
+        self._w(":RUN")
+        time.sleep(0.3)
+        ch = self.cp
+        return pwm_present(self._meas(f":MEASure:VPP? CHANnel{ch}"), self._meas(f":MEASure:FREQuency? CHANnel{ch}"))
+
+    def cp_snapshot(self, folder: Path, name: str) -> dict[str, Any]:
+        """One acquisition (:DIGitize), the scope's own measurements on it, the record as CSV and
+        a screenshot; the scope is left running."""
+        from .. import waveform
+        ch = self.cp
+        old_timeout = getattr(self.inst, "timeout", 10000)
+        try:
+            with self.lock:
+                self.inst.timeout = 20000
+                self.inst.write(f":DIGitize CHANnel{ch}")
+                self.inst.query("*OPC?")
+        except Exception as exc:
+            raise LinkError(f"scope: acquisition failed: {exc}") from None
+        finally:
+            try:
+                self.inst.timeout = old_timeout
+            except Exception:
+                pass
+        q = {"top": ":MEASure:VTOP? CHANnel{ch}", "base": ":MEASure:VBASe? CHANnel{ch}",
+             "vpp": ":MEASure:VPP? CHANnel{ch}", "mean": ":MEASure:VAVerage? DISPlay,CHANnel{ch}",
+             "frequency": ":MEASure:FREQuency? CHANnel{ch}", "duty": ":MEASure:DUTYcycle? CHANnel{ch}",
+             "rise_us": ":MEASure:RISetime? CHANnel{ch}", "fall_us": ":MEASure:FALLtime? CHANnel{ch}",
+             "pwidth_us": ":MEASure:PWIDth? CHANnel{ch}", "nwidth_us": ":MEASure:NWIDth? CHANnel{ch}"}
+        values: dict[str, Any] = {k: self._meas(v.format(ch=ch)) for k, v in q.items()}
+        for k in ("rise_us", "fall_us", "pwidth_us", "nwidth_us"):
+            if values[k] is not None:
+                values[k] *= 1e6                       # s -> us
+        self._w(f":WAVeform:SOURce CHANnel{ch}")
+        self._w(":WAVeform:FORMat BYTE")
+        self._w(":WAVeform:UNSigned 1")
+        self._w(":WAVeform:POINts:MODE NORMal")
+        self._w(f":WAVeform:POINts {int(self.settings.get('cp_points') or 10000)}")
+        pre = [float(x) for x in self._q(":WAVeform:PREamble?").split(",")]
+        x_inc, x_org, x_ref, y_inc, y_org, y_ref = pre[4], pre[5], pre[6], pre[7], pre[8], pre[9]
+        try:
+            with self.lock:
+                raw = self.inst.query_binary_values(":WAVeform:DATA?", datatype="B", container=bytes)
+        except Exception as exc:
+            raise LinkError(f"scope: waveform read failed: {exc}") from None
+        volts = [(b - y_ref) * y_inc + y_org for b in raw]
+        # BYTE format: 1 = clipped low, 255 = clipped high (0 = hole). A CP that runs off the screen
+        # gives no Vtop / Vbase / Vpp / edges: almost always the probe setting not matching the probe.
+        clip = (raw.count(1) + raw.count(255)) / max(len(raw), 1)
+        # and, whatever codes this scope uses, samples beyond the screen (4 divisions either side of 0 V)
+        edge = 4.0 * float(self.settings.get("cp_vdiv") or 5.0)
+        off_screen = sum(1 for v in volts if abs(v) > edge * 1.05) / max(len(volts), 1)
+        values["clipped"] = clip > 0.01 or off_screen > 0.01
+        if values["clipped"]:
+            values["clip_v"] = (round((1 - y_ref) * y_inc + y_org, 2), round((255 - y_ref) * y_inc + y_org, 2))
+        t0 = x_org - x_ref * x_inc
+        csv = waveform.write_csv(folder / f"{name}.csv", t0, x_inc, volts,
+                                 f"{self.idn}\nCP channel {ch}, {len(volts)} points\nmeasured: {values}")
+        png = None
+        if self.settings.get("cp_screenshots", True):
+            try:
+                png = self.capture(folder, name)
+            except Exception as exc:                   # a screenshot is supplementary: keep the data
+                log.warning("scope screenshot failed: %s", exc)
+        self._w(":RUN")
+        snap = waveform.snapshot(values, t0=t0, dt=x_inc, volts=volts, csv=csv, png=png)
+        self.publish("scope", {"ch": "cp", "kind": "snapshot", "name": name,
+                               "value": {k: snap[k] for k, _l, _u in waveform.PARAMS} | {"pwm": snap["pwm"]}})
+        return snap
+
     def arm(self, trigger: str, ch2: str = "") -> None:
         level, slope = TRIGGERS.get(str(trigger), (7.5, "EITHer"))
         src = self.epo if str(trigger) == "epo_input" else self.cp

@@ -26,7 +26,8 @@ from .model import TestResult, Verdict
 log = logging.getLogger(__name__)
 
 CSV_COLUMNS = ["id", "name", "level", "limits", "measured", "verdict", "timestamp", "retest", "attempt", "group",
-               "parent", "trigger", "reason", "duration_s", "simulated"]
+               "parent", "trigger", "reason", "duration_s", "simulated", "error_nature", "possible_cause",
+               "rectification"]
 
 
 def new_run_dir(variant: str, serial: str, root: Path | None = None, when: dt.datetime | None = None) -> Path:
@@ -62,6 +63,8 @@ class ResultStore:
 
     # ---- results ----------------------------------------------------------
     def add(self, res: TestResult) -> None:
+        from ..diagnosis import fill
+        fill(res)
         with self.lock:
             self.results.append(res)
             self.write()
@@ -80,7 +83,9 @@ class ResultStore:
             w.writerow([r.id, r.name, r.level, r.limits_text(), r.measured_text(), r.verdict.value,
                         dt.datetime.fromtimestamp(r.finished or r.started or 0).isoformat(timespec="seconds"),
                         "yes" if r.retest else "no", r.attempt, r.group, r.parent, r.trigger, r.reason,
-                        round(r.duration_s, 2), "SIMULATED" if r.simulated else ""])
+                        round(r.duration_s, 2), "SIMULATED" if r.simulated else "",
+                        (r.diagnosis or {}).get("nature", ""), (r.diagnosis or {}).get("cause", ""),
+                        (r.diagnosis or {}).get("fix", "")])
         return buf.getvalue()
 
     def latest(self) -> dict[str, TestResult]:
