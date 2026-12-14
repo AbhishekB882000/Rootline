@@ -28,7 +28,7 @@ from __future__ import annotations
 
 import csv
 from dataclasses import dataclass, field
-from datetime import datetime
+import os
 from pathlib import Path
 import sys
 import time
@@ -42,6 +42,8 @@ import ble_link  # noqa: E402
 import ev_data  # noqa: E402
 import ev_profile as P  # noqa: E402
 import logfile  # noqa: E402
+from datafiles import unique_stem  # noqa: E402
+from rootline_common import timeutil  # noqa: E402
 import recovery as R  # noqa: E402
 
 STOP_RAMP_S = 2.0          # Pause / Stop / session end: to 0 A over this
@@ -109,7 +111,7 @@ def read_pilot_offer(ble: Any) -> Optional[float]:
 
 
 def _wall() -> str:
-    return datetime.now().strftime("%H:%M:%S")
+    return timeutil.now().strftime("%H:%M:%S")
 
 
 class EvSimLoad(AL.AutoLoad):
@@ -128,7 +130,7 @@ class EvSimLoad(AL.AutoLoad):
         super().__init__(sim, settings, ble, definitions, restore)
         self.session_no = session_no        # counts up with "repeat until stopped"
         self.vehicle, self.ev, self.state_def = vehicle, ev, state_def
-        self.folder = Path(folder) if folder else logfile.sub("tests")
+        self.folder = Path(folder) if folder else sim.session_folder()     # the Rootline session folder
         self.n_phases = P.phases_used(vehicle.obc_phases, ev.charger_phases)
         self.vehicle_a = P.vehicle_limit(vehicle.max_a_per_phase, vehicle.max_a_on_1ph_charger, ev.charger_phases)
         self.soc = ev.profile.start_soc
@@ -168,6 +170,8 @@ class EvSimLoad(AL.AutoLoad):
         self.pdf_error = ""
         self._csv: Optional[TextIO] = None
         self._writer: Any = None
+        self.csv_errors = 0                 # rows not written [B3-001]
+        self._csv_retry_at = 0.0
         self._state_retry_at = 0.0
         self._committed: Dict[str, Any] = {}
         if restore:
@@ -418,7 +422,7 @@ class EvSimLoad(AL.AutoLoad):
 
     def _stem(self, rated_a: Optional[float]) -> str:
         rated = f"{rated_a:g}" if isinstance(rated_a, float) else "unknown"
-        return f"EVSim_{self.vehicle.vehicle_id}_{rated}A_{datetime.now().strftime('%Y%m%d_%H%M%S')}"
+        return unique_stem(self.folder, f"EVSim_{self.vehicle.vehicle_id}_{rated}A")    # the session gives the time
 
     def _open_csv(self, rated_a: float) -> None:
         try:
@@ -426,14 +430,14 @@ class EvSimLoad(AL.AutoLoad):
             stem = self._stem(rated_a)
             self.csv_path = str(self.folder / f"{stem}.csv")
             self.summary_path = str(self.folder / f"{stem}_summary.txt")
-            self._csv = open(self.csv_path, "w", newline="", encoding="utf-8")
+            self._csv = open(self.csv_path, "x", newline="", encoding="utf-8")     # new: never over data
             self._writer = csv.writer(self._csv)
             self._writer.writerow(CSV_COLUMNS)
             self._csv.flush()
             self._write_summary()
         except OSError as exc:
-            self._event(f"Cannot write the run CSV in {self.folder}: {exc}. The run goes on without it.")
-            self._csv = self._writer = None
+            self._csv_failed(exc, f"Cannot write the run CSV in {self.folder}: {exc}. The run goes on "
+                                  "and tries again every minute.")
 
     def _reopen_csv(self) -> None:
         """After a restart: go on in the same CSV (a power cut may have cut its last line short)."""
@@ -454,16 +458,38 @@ class EvSimLoad(AL.AutoLoad):
                 self._writer.writerow(CSV_COLUMNS)
             self._csv.flush()
         except OSError as exc:
-            self._event(f"Cannot go on in {self.csv_path}: {exc}. The run goes on without its CSV.")
-            self._csv = self._writer = None
+            self._csv_failed(exc, f"Cannot go on in {self.csv_path}: {exc}. The run goes on and tries "
+                                  "again every minute.")
+
+    def _csv_failed(self, exc: OSError, text: str) -> None:
+        """LOGGING FAILED [B3-001]: counted, shown, the session marked failed; reopened once a minute."""
+        self.csv_errors += 1
+        first = self._csv_retry_at == 0.0
+        logfile.write_failed("EV simulator CSV", exc)
+        if first:
+            self._event("LOGGING FAILED: " + text)
+        if self._csv is not None:
+            try:
+                self._csv.close()
+            except OSError:
+                pass  # reviewed: the handle is already broken; the failure is counted above
+        self._csv = self._writer = None
+        self._csv_retry_at = time.monotonic() + 60.0
 
     def _write_row(self, sample: Dict[str, Any]) -> None:
         if self._writer is None:
-            return
+            if not self.csv_path or time.monotonic() < self._csv_retry_at:
+                if self.csv_path:
+                    self.csv_errors += 1
+                    logfile.write_lost("EV simulator CSV")
+                return
+            self._reopen_csv()                            # once a minute after a write error
+            if self._writer is None:
+                return
         meas = list(self.meas_a) + [""] * 3
         try:
             self._writer.writerow([
-                datetime.now().isoformat(timespec="milliseconds"), round(self.elapsed_real_s, 3),
+                timeutil.iso(timeutil.now()), round(self.elapsed_real_s, 3),
                 round(self.elapsed_sim_s, 1), round(self.soc, 4), self.phase, round(self.cmd_a, 3),
                 *[round(m, 3) if isinstance(m, float) else m for m in meas[:3]],
                 round(self.volts[0], 2) if self.volts else "", round(self.power_w / 1000, 4), round(self.kwh, 5),
@@ -472,8 +498,16 @@ class EvSimLoad(AL.AutoLoad):
                 sample.get("setpoint_a"), sample.get("confirmed_a"),
                 abs(sample["measured_a"]) if isinstance(sample.get("measured_a"), float) else ""])
             self._csv.flush()
-        except (OSError, ValueError):
-            pass
+        except OSError as exc:
+            self._csv_failed(exc, f"The run CSV {Path(self.csv_path).name} cannot be written: {exc}.")
+            return
+        except ValueError as exc:                         # a value the csv module can't write: this row only
+            self.csv_errors += 1
+            logfile.write_failed("EV simulator CSV", exc)
+            return
+        if self._csv_retry_at:
+            self._csv_retry_at = 0.0
+            logfile.write_ok("EV simulator CSV")
 
     def _finalize(self) -> None:
         v = self.vehicle
@@ -485,15 +519,12 @@ class EvSimLoad(AL.AutoLoad):
         if self._csv is not None:
             try:
                 self._csv.close()
-            except OSError:
-                pass
+            except OSError as exc:
+                self.csv_errors += 1
+                logfile.write_failed("EV simulator CSV", exc)
             self._csv = self._writer = None
         if not self.summary_path:
-            try:
-                self.folder.mkdir(parents=True, exist_ok=True)
-                self.summary_path = str(self.folder / f"{self._stem(self.offer_start_a)}_summary.txt")
-            except OSError:
-                pass
+            self.summary_path = str(self.folder / f"{self._stem(self.offer_start_a)}_summary.txt")
         self._write_summary()
         try:
             self._write_pdf()
@@ -641,10 +672,16 @@ class EvSimLoad(AL.AutoLoad):
     def _write_summary(self) -> None:
         if not self.summary_path:
             return
+        # Rewritten as the run goes: a new temporary file, then renamed over the old summary.
+        path = Path(self.summary_path)
+        tmp = path.with_name(path.name + ".tmp")
         try:
-            Path(self.summary_path).write_text("\n".join(self.summary_lines()) + "\n", encoding="utf-8")
-        except OSError:
-            pass
+            tmp.unlink(missing_ok=True)
+            with open(tmp, "x", encoding="utf-8") as f:
+                f.write("\n".join(self.summary_lines()) + "\n")
+            os.replace(tmp, path)
+        except OSError as exc:
+            logfile.write_failed("EV simulator summary", exc)
 
     # -- state -----------------------------------------------------------------
     def snapshot(self) -> Dict[str, Any]:
@@ -668,7 +705,7 @@ class EvSimLoad(AL.AutoLoad):
             "charger_state": self.charger_state, "charger_state_text": self.charger_state_text,
             "events": [{"time": t, "text": x} for t, x in self.tracker.events[-12:]],
             "verdict": self.verdict, "csv": self.csv_path, "summary": self.summary_path,
-            "pdf": self.pdf_path, "pdf_error": self.pdf_error,
+            "pdf": self.pdf_path, "pdf_error": self.pdf_error, "csv_errors": self.csv_errors,
             "points": [list(p) for p in self.points]}
         return snap
 
@@ -678,17 +715,24 @@ def dry_run(vehicle_id: str, charger: str, rated_a: float, factor: float = 600, 
             taper: bool = False, rampup_mode: str = P.RAMPUP_TIME, xlsx: Optional[str] = None,
             out: Optional[str] = None, interval_ms: int = 500, verbose: bool = True) -> Dict[str, Any]:
     """Runs a whole session on a python-can virtual bus (fake BEG module) with a fake charger,
-    through LoadSim.ev_start() exactly as the window does. Returns the final snapshot."""
-    import json
-    import os
+    through LoadSim.ev_start() exactly as the window does. Returns the final snapshot.
+
+    Its own Rootline config in a temporary folder (the real config and settings are never
+    touched); the session lands in ``out`` (a data folder), default a temporary folder."""
     import tempfile
     import load_sim as L
     import sim_fakes as F
+    from rootline_common import config as rl_config
+    from rootline_common import paths as rl_paths
 
     tmp = Path(tempfile.mkdtemp(prefix="ev_dry_run_"))
-    L.SETTINGS_FILE = tmp / "load_sim_settings.json"          # never touch the real settings
-    folder = Path(out) if out else HERE / "logs" / "dry_run"
-    L.SETTINGS_FILE.write_text(json.dumps({"paths": {"log_dir": str(folder)}}), encoding="utf-8")
+    folder = Path(out).resolve() if out else tmp / "data"
+    old_cfg, old_state = os.environ.get(rl_paths.CONFIG_DIR_ENV), L.STATE_DIR
+    os.environ[rl_paths.CONFIG_DIR_ENV] = str(tmp / "config")
+    rl_config.set_data_root(folder, actor="EV simulator dry run")
+    L.STATE_DIR = tmp / "state"
+    if verbose:
+        print(f"Session folder under {folder / L.CODE}")
     channel = f"ev_dry_{os.getpid()}_{time.time_ns()}"
     module = F.FakeModule(channel)
     module.start()
@@ -736,6 +780,11 @@ def dry_run(vehicle_id: str, charger: str, rated_a: float, factor: float = 600, 
         if sim is not None:
             sim.stop_all()
         module.stop = True
+        L.STATE_DIR = old_state
+        if old_cfg is None:
+            os.environ.pop(rl_paths.CONFIG_DIR_ENV, None)
+        else:
+            os.environ[rl_paths.CONFIG_DIR_ENV] = old_cfg
 
 
 def main(argv: Optional[List[str]] = None) -> int:
@@ -750,7 +799,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     ap.add_argument("--taper", action="store_true", help="realistic taper from 95 %%")
     ap.add_argument("--ramp", choices=P.RAMPUP_MODES, default=P.RAMPUP_TIME)
     ap.add_argument("--xlsx", help="vehicle data (default EV_Sim.xlsx next to this script)")
-    ap.add_argument("--out", help="log folder (default Load_Sim\\logs\\dry_run)")
+    ap.add_argument("--out", help="data folder for the session (default: a temporary folder)")
     a = ap.parse_args(argv)
     snap = dry_run(a.vehicle, a.charger, a.rated, a.factor, a.start_soc, a.taper, a.ramp, a.xlsx, a.out)
     return 0 if snap["ev"]["verdict"] and snap["ev"]["verdict"]["overall"] == "PASS" else 1

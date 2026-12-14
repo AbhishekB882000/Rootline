@@ -30,11 +30,13 @@ import traceback
 from collections import deque
 from typing import Any, Deque, Dict, List, Optional, Tuple
 
+from rootline_common import timeutil
+
 import can_hold
 import logfile
 import recovery as R
 import smr_can as SMR
-from datafiles import RotatingCsv
+from datafiles import RotatingCsv, unique_stem
 
 DEFAULTS: Dict[str, Any] = {
     "v_min": 300.0, "v_max": 400.0, "v_step": 50.0,
@@ -126,14 +128,17 @@ class TestRun(R.HeldRun):
 
     # -- control ------------------------------------------------------------
     def start(self) -> None:
+        # In the Rootline session folder; a resumed run goes on in its own folder (its session is
+        # reopened), or, if that folder is gone, in the current session.
         saved = (self.restore or {}).get("csv")
-        stem = saved["stem"] if saved else f"ac_{time.strftime('%Y%m%d_%H%M%S')}"
+        here = self.sim.session_folder()
+        stem = saved["stem"] if saved else unique_stem(here, "ac_test")
         try:
-            self._csv = RotatingCsv(saved["folder"] if saved else logfile.sub("tests"), stem, self._header(), resume=saved)
+            self._csv = RotatingCsv(saved["folder"] if saved else here, stem, self._header(), resume=saved)
         except OSError:
             if not saved:
                 raise
-            self._csv = RotatingCsv(logfile.sub("tests"), stem, self._header(), resume=saved)    # its folder is gone
+            self._csv = RotatingCsv(here, stem, self._header(), resume=saved)    # its folder is gone
         self.csv_path = self._csv.path
         self._commit()
         self._thread.start()
@@ -207,13 +212,21 @@ class TestRun(R.HeldRun):
         """A full or unplugged disk must not end the test."""
         row = self._sample()
         try:
-            self._csv.write(row)
+            self._csv.write(row)                      # a write error is counted there (and marks the session failed)
             self.csv_path = self._csv.path            # changes when a new part starts
-            self.csv_error = ""
-        except (OSError, ValueError) as exc:
+            failing = self._csv.failing
+            error = self._csv.last_error
+        except OSError as exc:                        # a write error RotatingCsv did not catch: counted here
+            logfile.write_failed("AC test CSV", exc)
+            failing, error = True, str(exc)
+        except ValueError as exc:                     # a value the csv module can't write
+            failing, error = True, str(exc)
+        if failing:
             if not self.csv_error:
-                self._record(f"The CSV cannot be written ({exc}); the test goes on and keeps trying.")
-            self.csv_error = str(exc)
+                self._record(f"LOGGING FAILED: the CSV cannot be written ({error}); the test goes on and keeps trying.")
+            self.csv_error = error
+        else:
+            self.csv_error = ""
 
     # -- after a restart of the app -------------------------------------------
     def _commit(self) -> None:
@@ -243,7 +256,7 @@ class TestRun(R.HeldRun):
         try:
             self.sim.bus._note("AC test: " + text, "SYS")
         except Exception:
-            pass
+            pass  # reviewed: the note is for the screen log only
 
     # -- applying a point ---------------------------------------------------
     def _apply(self, v: float, a: float) -> None:
@@ -267,7 +280,7 @@ class TestRun(R.HeldRun):
         try:
             s.set_mode(SMR.MODE_INVERTER)
         except Exception:
-            pass
+            pass  # reviewed: inverter mode at cleanup: the module is already OFF
         s.commanded_mode = None
         s.setpoints = {}
 
@@ -294,12 +307,12 @@ class TestRun(R.HeldRun):
         self.samples += 1
         snap = self.sim.bus.snapshot()
         v = snap["values"]
-        row: List[Any] = [time.strftime("%H:%M:%S"), round(now - self.t0, 1), self.loop, self.step,
+        row: List[Any] = [timeutil.now().strftime("%H:%M:%S"), round(now - self.t0, 1), self.loop, self.step,
                           self.set_v, self.set_a, v.get("dc_v", ""), v.get("dc_a", ""), v.get("ac_w", ""),
                           int(bool(snap["commanded_on"])), "; ".join(f["label"] for f in snap["flags"])]
         dc_v = v.get("dc_v") if isinstance(v.get("dc_v"), float) else 0.0
         dc_a = abs(v.get("dc_a") or 0.0)
-        self.recent.append({"t": time.strftime("%H:%M:%S"), "loop": self.loop, "point": self.step,
+        self.recent.append({"t": time.strftime("%H:%M:%S"), "loop": self.loop, "point": self.step,  # display-only
                             "set_v": self.set_v, "set_a": self.set_a, "meas_v": round(dc_v, 1),
                             "meas_a": round(dc_a, 2), "power_w": round(dc_v * dc_a, 1),
                             "extra": f"AC out {abs(v.get('ac_w') or 0.0) / 1000:.2f} kW"})

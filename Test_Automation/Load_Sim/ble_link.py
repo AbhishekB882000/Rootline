@@ -289,7 +289,7 @@ class BleLink:
             try:
                 self._call(self._disconnect()).result(ble_config.DISCONNECT_TIMEOUT_S + 2 if not IMPORT_ERROR else 5)
             except Exception:
-                pass
+                pass  # reviewed: disconnect at close: the link may already be gone
             self._loop.call_soon_threadsafe(self._loop.stop)
             self._thread.join(5)
         if not self._thread.is_alive() and not self._loop.is_closed():
@@ -328,7 +328,7 @@ class BleLink:
             try:
                 await client.disconnect()
             except Exception:
-                pass
+                pass  # reviewed: cleanup after a failed connect: that error is raised just below
             self._on_state("error", f"BLE connection to {address} failed: {error or type(error).__name__}")
             raise
         self._client, self._tx, self.address = client, tx, address
@@ -340,7 +340,7 @@ class BleLink:
             try:
                 await asyncio.wait_for(client.disconnect(), ble_config.DISCONNECT_TIMEOUT_S)
             except Exception:
-                pass
+                pass  # reviewed: disconnect at close: the link may already be gone
             self._on_state("disconnected", "BLE disconnected.")
 
     def _on_disconnected(self, client):

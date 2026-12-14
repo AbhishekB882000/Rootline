@@ -9,9 +9,18 @@ What it does:
   * automatic load: connects to the charger over BLE (the Bluetooth ATE's protocol), reads
     its rated current every interval (default 500 ms) and sets the module's DC current to
     the equivalent of that AC load (auto_load.py);
-  * free recording of every live value, bus logs, and a choice of log folder;
+  * free recording of every live value, and the bus logs;
   * unattended running: a fault never ends a run (recovery.py), and a run cut off by a crash, a
     power cut or a Windows restart goes on when the app starts again (session_store.py).
+
+Where the files go (Rootline, decisions D4-D6):
+  * test data: one Rootline session folder, {dataRoot}\\LOAD-SIM\\<YYYY-MM>\\<session>\\, started by
+    Connect, Start recording or a resumed run, and ended when Load_Sim is idle again (not
+    connected, nothing running or recording). Everything of that time goes in it: bus_NNN.log,
+    raw_<port>_NNN.log, events.log, the AC test / EV simulator / recording CSVs and PDFs. A run
+    resumed after a restart goes on in its own session folder (Session.reopen).
+  * settings: config.json tools.LOAD-SIM; the resume checkpoint: %APPDATA%\\Rootline\\LOAD-SIM\\.
+  * the app log: %LOCALAPPDATA%\\Rootline\\Logs\\LOAD-SIM.log. Nothing is written in this folder.
 
 One pywebview window, no web server and no port. The page (ui/index.html) calls the
 Python methods of `Bridge` directly through js_api.
@@ -32,13 +41,15 @@ from __future__ import annotations
 
 import concurrent.futures
 import json
+import logging
 import os
+import shutil
 import sys
 import threading
 import time
 import traceback
 from pathlib import Path
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -54,14 +65,30 @@ import ev_sim  # noqa: E402
 import can_hold  # noqa: E402
 import recovery as R  # noqa: E402
 import session_store  # noqa: E402
+from rootline_common import applog, lifecycle, migrate, runinfo  # noqa: E402
+from rootline_common import config as rl_config  # noqa: E402
+from rootline_common import paths as rl_paths  # noqa: E402
+from rootline_common import platform as rl_platform  # noqa: E402
+from rootline_common import session as rl_session  # noqa: E402
+from rootline_common import ui as rl_ui  # noqa: E402
+from rootline_common.errors import RootlineError  # noqa: E402
+
+log = logging.getLogger("load_sim")
 
 APP_TITLE = "Load_Sim  -  Exicom"
+CODE = session_store.CODE                # LOAD-SIM
 BUS_NAME = "load_sim"
 #: Fallback limits until the module has reported its own (registers 11 30..33).
 #: BEG1K075G: 1000 V DC port, 22 kW; the how-to guide releases the limit at 90 A.
 DEFAULT_MAX_V = 1000.0
 DEFAULT_MAX_A = 90.0
-SETTINGS_FILE = HERE / "load_sim_settings.json"
+#: Read only, committed: the starting values until the operator saves their own (config.json).
+SHIPPED_DEFAULTS_FILE = HERE / "load_sim_settings.defaults.json"
+#: Per-PC files of earlier versions, moved out once at start (move_out_of_install_folder).
+OLD_SETTINGS_FILE = HERE / "load_sim_settings.json"
+OLD_SESSION_FILE = HERE / session_store.FILE_NAME
+#: Where the resume checkpoint lives; None = %APPDATA%\Rootline\LOAD-SIM (tests set a folder).
+STATE_DIR: Optional[Path] = None
 KIND_NAMES = {"test": "The AC test", "auto": "The automatic load", "ev": "The EV simulator"}
 BLE_RESET_AFTER = 5          # failed BLE connections in a row before the link is rebuilt
 DEFAULTS: Dict[str, Dict[str, Any]] = {
@@ -69,7 +96,6 @@ DEFAULTS: Dict[str, Dict[str, Any]] = {
     # auto_switch: send 11 26 = A2 after load mode. Both from the NPI grid-on script.
     "bus": {"interface": "ixxat", "channel": "0", "addr": "00", "sys_current": True, "auto_switch": True},
     "test_ac": dict(TS.DEFAULTS),
-    "paths": {"log_dir": ""},            # "" = Load_Sim/logs
     "recorder": {"interval_s": 1.0},
     "auto": {"interval_ms": AL.INTERVAL_MS[2], "power_factor": AL.POWER_FACTOR[2],
              "efficiency_pct": AL.EFFICIENCY_PCT[2], "aux_power_w": AL.AUX_POWER_W[2],
@@ -89,36 +115,63 @@ EV_SHEET_FIELDS = {"rampup_time_s": "Rampup_Time_s", "rampup_end_soc": "Rampup_E
                    "taper_end_fraction": "Taper_End_Fraction", "efficiency": "Charge_Efficiency"}
 
 
+def _overlay(data: Dict[str, Dict[str, Any]], saved: Any) -> None:
+    if not isinstance(saved, dict):
+        return
+    for sect, dflt in DEFAULTS.items():
+        if isinstance(saved.get(sect), dict):
+            data[sect].update({k: saved[sect][k] for k in dflt if k in saved[sect]})
+
+
 def load_settings() -> Dict[str, Dict[str, Any]]:
+    """DEFAULTS, then the shipped load_sim_settings.defaults.json, then config.json
+    tools.LOAD-SIM [A1-001]. An unreadable source is logged and skipped."""
     data = json.loads(json.dumps(DEFAULTS))
-    # Bridge until Phase 2 moves settings to %APPDATA%: a fresh clone has no per-PC file,
-    # so start from the committed load_sim_settings.defaults.json [A1-001].
-    source = SETTINGS_FILE
-    defaults = SETTINGS_FILE.with_name(SETTINGS_FILE.stem + ".defaults.json")
-    if not source.exists() and defaults.exists():
-        source = defaults
     try:
-        saved = json.loads(source.read_text(encoding="utf-8-sig"))
-        for sect, dflt in DEFAULTS.items():
-            if isinstance(saved.get(sect), dict):
-                data[sect].update({k: saved[sect][k] for k in dflt if k in saved[sect]})
-    except Exception:
-        pass
+        if SHIPPED_DEFAULTS_FILE.is_file():
+            _overlay(data, json.loads(SHIPPED_DEFAULTS_FILE.read_text(encoding="utf-8-sig")))
+    except (OSError, ValueError) as exc:
+        log.warning("shipped defaults %s not read: %s", SHIPPED_DEFAULTS_FILE.name, exc)
+    try:
+        _overlay(data, rl_config.tool_settings(CODE))
+    except Exception:  # damaged config.json: the defaults, the reason in the app log
+        log.exception("Load_Sim settings could not be read from config.json; defaults used")
     return data
 
 
 def save_settings(section: str, **vals: Any) -> None:
-    data = load_settings()
-    data[section].update({k: v for k, v in vals.items() if k in DEFAULTS[section]})
-    tmp = SETTINGS_FILE.with_suffix(".tmp")
+    """Into config.json tools.LOAD-SIM. A failure is logged and does not fail a start."""
     try:
-        with open(tmp, "w", encoding="utf-8") as f:
-            f.write(json.dumps(data, indent=2))
-            f.flush()
-            os.fsync(f.fileno())                 # a power cut must not leave an empty file
-        tmp.replace(SETTINGS_FILE)
-    except OSError:
-        pass                                     # a locked settings file must not fail a start
+        saved = rl_config.tool_settings(CODE)
+        sect = saved.get(section) if isinstance(saved.get(section), dict) else {}
+        sect.update({k: v for k, v in vals.items() if k in DEFAULTS[section]})
+        saved[section] = sect
+        rl_config.save_tool_settings(CODE, saved)
+    except Exception:  # a locked or damaged config.json must not fail a start: logged
+        log.exception("Load_Sim settings (%s) not saved to config.json", section)
+
+
+def state_dir() -> Path:
+    return STATE_DIR if STATE_DIR is not None else rl_paths.user_config_dir() / CODE
+
+
+def move_out_of_install_folder() -> None:
+    """Once, at start [A1-001]: the per-PC load_sim_settings.json goes into config.json (renamed
+    *.migrated; its old log folder is dropped: the data root replaces it), and the resume
+    checkpoint load_sim_session.json(.bak) moves to %APPDATA%\\Rootline\\LOAD-SIM. Old logs\\ data
+    is left where it is."""
+    migrate.migrate_settings(CODE, OLD_SETTINGS_FILE, keys=list(DEFAULTS))
+    dest = state_dir()
+    for old in (OLD_SESSION_FILE, Path(str(OLD_SESSION_FILE) + ".bak")):
+        if not old.is_file():
+            continue
+        target = dest / old.name
+        if target.exists():
+            log.info("%s already in %s: the old one stays in the program folder", old.name, dest)
+            continue
+        dest.mkdir(parents=True, exist_ok=True)
+        shutil.move(str(old), str(target))
+        log.info("resume checkpoint %s moved to %s", old.name, dest)
 
 
 def _chan(ch: str) -> Any:
@@ -173,7 +226,7 @@ class LoadSim:
         saved = load_settings()
         self.policy = R.Policy.from_dict(saved["recovery"])
         self.events = R.EventLog()
-        self.store = session_store.SessionStore(SETTINGS_FILE.with_name(session_store.FILE_NAME))
+        self.store = session_store.SessionStore(state_dir() / session_store.FILE_NAME)
         self._session_lock = threading.RLock()
         self._session: Optional[Dict[str, Any]] = None       # what the session file says
         self._pending: Optional[Dict[str, Any]] = None       # the saved run starts again at this time
@@ -195,9 +248,14 @@ class LoadSim:
                 self.ble = self._ble_factory(on_state=self._ble_state)
             except Exception as exc:
                 self.ble_error = f"BLE unavailable: {exc}"
-        self.log_dir_error = logfile.set_folder(saved["paths"].get("log_dir", ""))
-        if self.log_dir_error:                     # saved folder gone (unplugged drive...): use the default
-            logfile.set_folder("")
+        # the Rootline session: all data files of the time Load_Sim is in use [A3-001, A3-002]
+        self._rl_lock = threading.RLock()
+        self.rl: Any = None                        # the open rootline_common Session, or None
+        self.last_session_dir: Optional[Path] = None
+        self._rl_runs: List[Dict[str, Any]] = []   # the runs of the open session (session.json notes.runs)
+        self.data_root_error = ""                  # why the last session could not start
+        #: Asks the operator for a folder (the window's folder dialog); None: never asks (tests, resume)
+        self.ask_folder: Optional[Callable[[], str]] = None
         self.ev: Any = None                        # the current / last EvSimLoad
         self._last_raw: Dict[str, Dict[str, Any]] = {}   # what each kind was last started with (Start again)
         # A saved path that no longer exists falls back to EV_Sim.xlsx next to this script.
@@ -215,12 +273,19 @@ class LoadSim:
             return False, "Module address must be hex, 00 to 3E."
         if not 0 <= a <= 0x3E:
             return False, "Module address must be 00 to 3E (3F is broadcast)."
-        with self._lock:
+        with self._rl_lock, self._lock:
+            new = self.rl is None
+            why = self._need_session(self._device(interface, channel, f"{a:02X}"), "connect")
+            if why:
+                return False, why
             try:
                 self.bus.open(interface, _chan(channel), a)
             except Exception as exc:
-                return False, (f"Could not open {interface} channel {channel}: {exc}. "
-                               f"Is the adapter plugged in and not held by another program?")
+                why = (f"Could not open {interface} channel {channel}: {exc}. "
+                       f"Is the adapter plugged in and not held by another program?")
+                if new:
+                    self._end_session("failed", reason=why)
+                return False, why
             self._can_args, self._can_wanted = (interface, channel, f"{a:02X}"), True
         save_settings("bus", interface=interface, channel=channel, addr=f"{a:02X}")
         return True, (f"Open on {interface} channel {channel} (125 kbit/s). "
@@ -233,8 +298,10 @@ class LoadSim:
         self._end_owners(keep_held=True)
         held = self._owner()
         if not self.bus.connected:
+            self._end_session_if_idle()
             return True, "Not connected."
         self.bus.close()
+        self._end_session_if_idle()
         return True, ("Module OFF sent and channel closed."
                       + (f" {self._Owner()} is still waiting: Connect again to resume it, or End it."
                          if held else ""))
@@ -702,7 +769,7 @@ class LoadSim:
         try:
             self.ble.disconnect().result(15)
         except Exception:
-            pass
+            pass  # reviewed: dropping a link that does not answer: the reconnect follows
 
     def _reset_ble(self) -> None:
         self.events.write("app", "", f"BLE: {self._ble_fails} failed connections in a row, rebuilding the BLE link.")
@@ -740,6 +807,7 @@ class LoadSim:
                 status=status or ("latched" if latched else "running"), saved_at=time.time(),
                 reason=reason or (rec.fault.text if latched and rec.fault else ""), where=run.where(),
                 can=list(self._can_args) if self._can_args else None, ble_address=self._ble_address,
+                rl_dir=str(self.rl.dir) if self.rl is not None else self._session.get("rl_dir"),
                 recorder_s=self.recorder.interval_s if self.recorder is not None and self.recorder.active else None,
                 progress=run.progress())
             self.store.write(self._session)
@@ -752,6 +820,7 @@ class LoadSim:
         if run is not self._run_of(run.session_kind):
             return                                     # replaced meanwhile
         text = f"{run.message} {run.outcome}".strip()
+        self._note_run(run, text)
         if run.recovery.latched and (run.suspending or run.state == "aborted"):      # a latch outlives everything
             self.checkpoint("latched", run, run.recovery.fault.text)
         elif run.suspending:
@@ -790,6 +859,7 @@ class LoadSim:
                     rec["status"] = "stopped"
                     text += " Not resumed by itself: " + ("switched off in the settings." if not self.policy.auto_resume_start
                                                           else f"older than {self.policy.resume_max_age_h:g} h.")
+                    self._close_old_session(rec, "Load_Sim stopped during the run; not resumed")
                 else:
                     self._pending = {"at": time.monotonic() + self.policy.resume_delay_s, "why": text}
                     text += f" Resuming in {self.policy.resume_delay_s:g} s."
@@ -831,6 +901,7 @@ class LoadSim:
                 rec["status"], rec["reason"] = "stopped", text
                 self.store.write(rec)
                 self.events.write(rec["kind"], str(rec.get("where") or ""), text)
+                self._close_old_session(rec, text)
         return had
 
     def _resume_session(self) -> Tuple[bool, str]:
@@ -840,16 +911,23 @@ class LoadSim:
         if rec is None:
             return False, "There is no run to resume."
         kind, raw = rec["kind"], dict(rec["raw"])
-        self._can_wanted = True
-        if not self.bus.connected:
-            self.reopen_can()                          # a failure here is retried by the held run
-        if rec.get("recorder_s") and not (self.recorder is not None and self.recorder.active):
-            try:
-                self.rec_start(rec["recorder_s"])
-            except Exception as exc:
-                self.events.write("app", "", f"The data recording could not be started again: {exc}")
-        start = {"test": self.test_start, "auto": self.auto_start, "ev": self.ev_start}[kind]
-        return start(raw, restore=dict(rec.get("progress") or {}), session_no=int(rec.get("session_no") or 1))
+        with self._rl_lock:
+            # its own session folder again (bus logs, events, its CSV); nothing starts without one
+            why = self._continue_session(rec)
+            if why:
+                return False, why
+            self._can_wanted = True
+            if not self.bus.connected:
+                self.reopen_can()                          # a failure here is retried by the held run
+            if rec.get("recorder_s") and not (self.recorder is not None and self.recorder.active):
+                try:
+                    ok, text = self.rec_start(rec["recorder_s"])
+                    if not ok:
+                        self.events.write("app", "", f"The data recording could not be started again: {text}")
+                except Exception as exc:
+                    self.events.write("app", "", f"The data recording could not be started again: {exc}")
+            start = {"test": self.test_start, "auto": self.auto_start, "ev": self.ev_start}[kind]
+            return start(raw, restore=dict(rec.get("progress") or {}), session_no=int(rec.get("session_no") or 1))
 
     def _supervise(self) -> None:
         """Checkpoints, the restart countdown, the next session, and keeping Windows awake."""
@@ -877,6 +955,8 @@ class LoadSim:
                 if (run is not None or pending is not None) != awake:
                     awake = not awake
                     _keep_awake(awake)
+                if run is None and pending is None:
+                    self._end_session_if_idle()
             except Exception:
                 self.events.write("app", "", "Unexpected error in the supervisor (it goes on)", traceback.format_exc())
                 self._closing.wait(1.0)
@@ -917,7 +997,19 @@ class LoadSim:
             return False, "Interval must be a number of seconds."
         if not 0.1 <= iv <= 3600:
             return False, "Interval must be 0.1 s to 3600 s."
-        self.recorder = REC.DataRecorder(self, iv)
+        with self._rl_lock:
+            new = self.rl is None
+            why = self._need_session(self._device(*(self._can_args or ())), "recording")
+            if why:
+                return False, why
+            try:
+                self.recorder = REC.DataRecorder(self, iv, self.session_folder(),
+                                                 started=self.rl.start_time if new else None)
+            except OSError as exc:
+                why = f"The recording could not be started: {exc}"
+                if new:
+                    self._end_session("failed", reason=why)
+                return False, why
         save_settings("recorder", interval_s=iv)
         return True, f"Recording every {iv:g} s to {self.recorder.csv.path}"
 
@@ -927,16 +1019,149 @@ class LoadSim:
         self.recorder.stop()
         return True, f"Recording stopped: {self.recorder.csv.total_rows} rows in {len(self.recorder.csv.paths)} file(s)."
 
-    def set_log_folder(self, path: str) -> Tuple[bool, str]:
-        if ((self.test is not None and self.test.active) or (self.recorder is not None and self.recorder.active)
-                or (self.ev is not None and self.ev.active)):
-            return False, "Stop the test / EV simulator / recording first: they are writing to the current folder."
-        why = logfile.set_folder(path)
-        if why:
-            return False, why
-        save_settings("paths", log_dir=str(path).strip())
-        self.log_dir_error = ""
-        return True, f"Logs now go to {logfile.folder()} (tests/ and data/ inside it)."
+    def pick_data_root(self) -> Tuple[bool, str]:
+        """Choose the Rootline data folder (the same setting as the Rootline portal's). Not while a
+        session is open: its files are being written."""
+        if self.rl is not None:
+            return False, "A session is open (its files are being written): Disconnect and stop the recording first."
+        chosen = self.ask_folder() if self.ask_folder is not None else ""
+        if not chosen:
+            return False, "No folder chosen: nothing changed."
+        try:
+            root = rl_config.set_data_root(chosen, actor=rl_platform.windows_user())
+        except RootlineError as exc:
+            return False, str(exc)
+        self.data_root_error = ""
+        return True, f"Data folder: {root}. Sessions are saved in {root / CODE}."
+
+    # -- the Rootline session (D6): Connect / Start recording / a resumed run, until idle ---------
+    @staticmethod
+    def _device(interface: str = "", channel: str = "", addr: str = "") -> str:
+        """The session name's device part: the module address and the CAN channel."""
+        return f"SMR{addr}-{interface}{channel}" if interface else "NA"
+
+    def session_folder(self) -> Path:
+        """The open session's folder: every data file goes in it. Raises when there is none (a run
+        only starts after Connect, or a resume, which open one)."""
+        s = self.rl
+        if s is None:
+            raise RuntimeError("No Rootline session is open: Connect first.")
+        return Path(s.dir)
+
+    def _ask(self, _parent: Any) -> str:
+        return self.ask_folder() if self.ask_folder is not None else ""
+
+    def _need_session(self, device: str, why: str, ask: bool = True) -> str:
+        """The open session, or a new one. '' = ready; otherwise why not (nothing was written)."""
+        with self._rl_lock:
+            if self.rl is not None:
+                return ""
+            try:
+                if ask:
+                    rl_ui.require_data_root(None, ask_folder=self._ask, retry=lambda _p, _e: False)
+                session = rl_session.Session.start(CODE, device, meta={"started_by": why})
+            except RootlineError as exc:
+                self.data_root_error = str(exc)
+                return f"Not started: {exc} Nothing was written."
+            except OSError as exc:
+                self.data_root_error = str(exc)
+                return f"Not started: the session folder could not be created ({exc}). Nothing was written."
+            self._adopt(session)
+            return ""
+
+    def _adopt(self, session: Any) -> None:
+        self.rl, self.last_session_dir, self.data_root_error = session, Path(session.dir), ""
+        self._rl_runs = list((session.notes or {}).get("runs") or [])
+        logfile.open_session(session)
+        self.events.flush()                        # what happened while no session was open
+
+    def _continue_session(self, rec: Dict[str, Any]) -> str:
+        """A resumed run: its own session again (reopened), else the open one, else a new one."""
+        old = rec.get("rl_dir")
+        if self.rl is not None:
+            if old and Path(old) != Path(self.rl.dir):
+                self._note_safe("continues", {"run": rec.get("kind"), "session": Path(old).name})
+            return ""
+        if old and (Path(old) / "session.json").is_file():
+            try:
+                self._adopt(rl_session.Session.reopen(old, f"{KIND_NAMES[rec['kind']]} resumed after a restart"))
+                return ""
+            except (OSError, ValueError) as exc:
+                self.events.write("app", "", f"The run's session {Path(old).name} could not be reopened ({exc}): "
+                                             "a new session is started.")
+        why = self._need_session(self._device(*(rec.get("can") or self._can_args or ())), "resume", ask=False)
+        if not why and old:
+            self._note_safe("continues", {"run": rec.get("kind"), "session": Path(old).name})
+        return why
+
+    def _close_old_session(self, rec: Dict[str, Any], reason: str) -> None:
+        """A run that will not be resumed: its session, if a stopped Load_Sim left it running, ends."""
+        old = rec.get("rl_dir")
+        if old and (self.rl is None or Path(old) != Path(self.rl.dir)):
+            try:
+                rl_session.close_stale(old, "aborted", reason)
+            except (OSError, ValueError) as exc:
+                log.warning("session %s not closed: %s", old, exc)
+
+    def _note_safe(self, key: str, value: Any) -> None:
+        s = self.rl
+        if s is None:
+            return
+        try:
+            s.add_note(key, value)
+        except OSError as exc:
+            logfile.write_failed("session.json", exc)
+
+    def _note_run(self, run: Any, text: str) -> None:
+        """Each run that ends is listed in session.json (notes.runs)."""
+        with self._rl_lock:
+            if self.rl is None:
+                return
+            entry = {"kind": run.session_kind, "state": getattr(run, "state", ""), "result": text}
+            for key in ("csv_path", "pdf_path"):
+                value = getattr(run, key, "")
+                if value:
+                    entry[key[:-5]] = Path(value).name
+            self._rl_runs.append(entry)
+            self._note_safe("runs", list(self._rl_runs))
+
+    def _session_idle(self) -> bool:
+        threads = (getattr(r, "_thread", None) for r in (self.test, self.auto, self.ev) if r is not None)
+        return (not self.bus.connected and self._run() is None and self._pending is None
+                and not (self.recorder is not None and self.recorder.active)
+                and not any(t is not None and t.is_alive() for t in threads))
+
+    def _end_session_if_idle(self) -> None:
+        """Not connected, nothing running, recording or about to resume: the session is complete."""
+        if self.rl is None or not self._rl_lock.acquire(blocking=False):
+            return                                     # a Connect / Record / resume is under way
+        try:
+            if self.rl is not None and not self._closing.is_set() and self._session_idle():
+                self._end_session("completed")
+        finally:
+            self._rl_lock.release()
+
+    def _end_session(self, status: str, reason: str = "") -> None:
+        """completed / failed / aborted. The files are closed first; never raises (logged)."""
+        with self._rl_lock:
+            s = self.rl
+            if s is None:
+                return
+            try:
+                st = logfile.status()
+                logfile.close_session()
+                summary = {"runs": list(self._rl_runs), "writeErrors": st["write_errors"],
+                           "lastError": st["last_error"], "rotatedOut": st["rotated_out"]}
+                if status == "aborted":
+                    s.abort(reason or "stopped")
+                else:
+                    if status == "failed":
+                        s.mark_failed(reason or "failed")
+                    s.finish("failed" if status == "failed" else "completed", summary)
+            except OSError:
+                log.exception("the end of session %s could not be recorded", s.dir)
+            finally:
+                self.rl = None                     # only now: session.json says how it ended
 
     def _wait_reports(self, timeout_s: float = 60.0) -> None:
         """Let a finished AC test / EV run write its PDF before the app exits (their threads
@@ -956,14 +1181,18 @@ class LoadSim:
             run.stop()
 
     def stop_all(self) -> None:
+        """Window closed, console closed, logoff, Stop in Rootline [B4-001]. Safe to call twice."""
+        resumes = self._run() is not None or self._pending is not None
         for fn in (self.suspend, self._wait_reports,
                    lambda: self.recorder is not None and self.recorder.active and self.recorder.stop(),
                    self.bus.close,
                    lambda: self.ble is not None and self.ble.close()):
             try:
                 fn()
-            except Exception:
-                pass
+            except Exception:  # each step runs even if one fails: the module OFF matters most
+                log.exception("closing Load_Sim: %s failed", getattr(fn, "__name__", "a step"))
+        self._end_session("aborted", "Load_Sim closed: the run is interrupted and goes on (in this session) "
+                                     "when Load_Sim starts again" if resumes else "Load_Sim closed")
 
     # -- state --------------------------------------------------------------
     def snapshot(self, since: int, polls: bool) -> Dict[str, Any]:
@@ -983,7 +1212,9 @@ class LoadSim:
                 "ev": self.ev.snapshot() if self.ev is not None else None,
                 "test": self.test.snapshot() if self.test is not None else None,
                 "recorder": self.recorder.snapshot() if self.recorder is not None else {"active": False},
-                "logs": {"dir": logfile.folder(), "error": self.log_dir_error, **logfile.status()}}
+                "logs": {**logfile.status(), "session": str(self.rl.dir) if self.rl is not None else "",
+                         "last_session": str(self.last_session_dir or ""), "data_root": _data_root_text(),
+                         "data_root_error": self.data_root_error}}
 
 
 class Bridge:
@@ -1003,7 +1234,7 @@ class Bridge:
                     else f"{type(exc).__name__}: {exc}"}
 
     def settings(self):
-        return {"saved": load_settings(), "can_ok": SMR.can is not None, "log_dir": logfile.folder(),
+        return {"saved": load_settings(), "can_ok": SMR.can is not None, "data_root": _data_root_text(),
                 "ble_error": self._sim.ble_error,
                 "auto_limits": {"interval_ms": AL.INTERVAL_MS, "power_factor": AL.POWER_FACTOR,
                                 "efficiency_pct": AL.EFFICIENCY_PCT, "aux_power_w": AL.AUX_POWER_W,
@@ -1136,26 +1367,38 @@ class Bridge:
     def rec_stop(self):
         return self._wrap(self._sim.rec_stop)
 
-    def set_log_folder(self, path):
-        return self._wrap(self._sim.set_log_folder, str(path or ""))
+    def pick_data_root(self):
+        return self._wrap(self._sim.pick_data_root)
 
-    def open_log_folder(self):
-        return self._open(logfile.folder())
-
-    def open_test_folder(self):
-        return self._open(logfile.sub("tests"))
+    def open_session_folder(self):
+        """The open session's folder, else the last one."""
+        path = (self._sim.rl.dir if self._sim.rl is not None else self._sim.last_session_dir)
+        if not path:
+            return {"ok": False, "message": "No session yet: Connect or Start recording first."}
+        return self._open(path)
 
     def open_data_folder(self):
-        return self._open(logfile.sub("data"))
+        """{dataRoot}\\LOAD-SIM (every session), or the data root."""
+        try:
+            root = rl_paths.data_root()
+        except RootlineError as exc:
+            return {"ok": False, "message": str(exc)}
+        return self._open(root / CODE if (root / CODE).is_dir() else root)
 
     @staticmethod
     def _open(path):
-        import os
         try:
-            os.startfile(str(path))
+            rl_platform.open_folder(path)
             return {"ok": True, "message": str(path)}
         except Exception as exc:
             return {"ok": False, "message": f"{path} ({exc})"}
+
+
+def _data_root_text() -> str:
+    try:
+        return str(rl_paths.data_root())
+    except RootlineError:
+        return ""
 
 
 _SINGLE_INSTANCE_MUTEX = None
@@ -1180,9 +1423,20 @@ def main() -> None:
         return
     import faulthandler
     import webview
+    applog.setup(CODE)
+    try:
+        move_out_of_install_folder()
+    except Exception:  # an old file that can't be moved must not stop the app: logged
+        log.exception("moving the old settings out of the program folder failed")
     sim = LoadSim()
-    crash_log = open(Path(logfile.folder()) / "load_sim_crash.log", "a", encoding="utf-8")   # native crashes
+    crash_file = Path(applog.log_file(CODE)).with_name(f"{CODE}_crash.log")   # native crashes, app log folder
+    crash_log = open(crash_file, "a", encoding="utf-8")
     faulthandler.enable(crash_log)
+    exit_once = lifecycle.install_shutdown(sim.stop_all)
+    try:
+        runinfo.register(CODE)
+    except OSError:
+        log.exception("runinfo not registered")
     threading.excepthook = lambda a: sim.events.write("app", a.thread.name if a.thread else "", "Unexpected exception in a thread",
                                                       "".join(traceback.format_exception(a.exc_type, a.exc_value, a.exc_traceback)))
     sim.events.write("app", "", "Load_Sim started.")
@@ -1190,12 +1444,19 @@ def main() -> None:
     html = (HERE / "ui" / "index.html").read_text(encoding="utf-8")
     window = webview.create_window(APP_TITLE, html=html, js_api=Bridge(sim),
                                    width=1500, height=950, min_size=(1100, 640), maximized=True)
-    window.events.closing += lambda: sim.stop_all()
+
+    def ask_folder() -> str:
+        chosen = window.create_file_dialog(webview.FOLDER_DIALOG)
+        return str(chosen[0]) if chosen else ""
+
+    sim.ask_folder = ask_folder
+    window.events.closing += lambda: exit_once("window closed")
     try:
         webview.start()
     finally:
-        sim.stop_all()
+        exit_once("exit")
         sim.events.write("app", "", "Load_Sim closed.")
+        runinfo.unregister(CODE)
 
 
 if __name__ == "__main__":

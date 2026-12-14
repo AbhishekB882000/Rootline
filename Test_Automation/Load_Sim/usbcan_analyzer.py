@@ -113,7 +113,7 @@ class USBCANAnalyzerBus(can.BusABC):
             logfile.raw(self.port, direction, data)
         with self._raw_lock:
             self._raw_seq += 1
-            self.raw.append({"seq": self._raw_seq, "t": time.strftime("%H:%M:%S") +
+            self.raw.append({"seq": self._raw_seq, "t": time.strftime("%H:%M:%S") +  # display-only
                              f".{int(time.time() * 1000) % 1000:03d}", "dir": direction,
                              "hex": data.hex(" ") if direction != "--" else data.decode(), "note": note})
 
@@ -157,7 +157,7 @@ class USBCANAnalyzerBus(can.BusABC):
         try:
             self._ser.close()
         except Exception:
-            pass
+            pass  # reviewed: closing is best effort: the device or handle may already be gone
 
 
 def open_bus(interface: str, channel, bitrate: int) -> can.BusABC:
@@ -174,8 +174,7 @@ def open_bus(interface: str, channel, bitrate: int) -> can.BusABC:
 
 
 if __name__ == "__main__":
-    import os, pathlib
-    logfile.LOG_DIR = pathlib.Path(os.environ.get("TEMP", ".")) / "load_sim_test_logs"
+    # No Rootline session here: logfile writes nothing (the raw bytes are printed below).
     # Loopback self-test: what we write comes straight back as if the stick received it.
     bus = USBCANAnalyzerBus("loop://", bitrate=125_000)
     bus._buf.clear()

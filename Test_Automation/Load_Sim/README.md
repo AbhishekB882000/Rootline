@@ -10,8 +10,9 @@ The load-test jig. It drives **one Infy BEG1K075G bidirectional 22 kW module** (
 | **EV Simulator** | Draws current the way a real EV does over a whole charge (soft start, bulk, ramp-down or taper), for a vehicle from `EV_Sim.xlsx`, with a CSV and a PASS / FAIL verdict |
 | **AC charger test** | Step / random (cut-off, current) sequences, held and looped, logged to CSV |
 
-Plus free recording of every live value, bus logs, and a choice of log folder. A run goes on
-unattended until **Stop**: see [Unattended running](#unattended-running).
+Plus free recording of every live value, and bus logs, all in one Rootline session folder: see
+[Where are my files?](#where-are-my-files). A run goes on unattended until **Stop**: see
+[Unattended running](#unattended-running).
 
 ## Run
 
@@ -42,14 +43,14 @@ random faults) and `py usbcan_analyzer.py`.
 | `recorder.py`, `datafiles.py`, `logfile.py` | Free recording, CSV parts, log files |
 | `pdf_report.py` | The PDF summary at the end of each logged run |
 | `recovery.py` | The fail-safe: fault categories, hold → repair → resume, the latch, the event log |
-| `session_store.py` | The saved state of a run (`load_sim_session.json` + `.bak`), safe against a power cut |
+| `session_store.py` | The saved state of a run (`%APPDATA%\Rootline\LOAD-SIM\load_sim_session.json` + `.bak`), safe against a power cut |
 | `can_hold.py` | Is the module reachable and may a run drive it? |
 | `can_health.py` | Turns a dead CAN link ("no ACK", error floods) into one clear log line |
 | `usbcan_analyzer.py` | Driver for the CH340 USB-CAN Analyzer stick |
 | `simple_discharge.py` | Standalone: one module ON in load mode from the command line (no app) |
 | `ui/index.html` | The screen |
-| `load_sim_settings.json` | Remembered connection, options, test, automatic-load settings, log folder |
-| `load_sim_test.py`, `ev_sim_test.py`, `recovery_test.py` | Hardware-free tests |
+| `load_sim_settings.defaults.json` | The starting settings (read only); what you change is saved in Rootline's `config.json` |
+| `load_sim_test.py`, `ev_sim_test.py`, `recovery_test.py`, `rootline_session_test.py` | Hardware-free tests |
 | `sim_fakes.py` | The fake module and fake charger used by the tests and the dry run |
 | `CAN_CONNECTIVITY.md`, `HARDWARE_GUIDE.md` | Wiring, adapters, logs, troubleshooting, bring-up |
 
@@ -219,8 +220,8 @@ hardware maximum)`. No command ever exceeds it.
 - **Repeat until stopped** (on by default): when the battery is full, the next session starts from
   the start SOC, each with its own CSV, summary and PDF. Off: the run ends at 100 %.
 
-**Output** (in `<log folder>\tests\`):
-- `EVSim_<Vehicle_ID>_<RatedA>A_<YYYYmmdd_HHMMSS>.csv`, one row per tick: time, real and
+**Output** (in the session folder):
+- `EVSim_<Vehicle_ID>_<RatedA>A.csv` (`..._2.csv` for the next one in the same session), one row per tick: time, real and
   simulated elapsed, SOC, phase, commanded A, measured A (R/Y/B), V, kW, kWh, limiting factor,
   I_target, charger offer and state, DC set-point / confirmed / measured.
 - `..._summary.txt`: the vehicle, the settings, the result and the verdict.
@@ -239,7 +240,8 @@ hardware maximum)`. No command ever exceeds it.
 - **Overall:** PASS (complete, no FAIL), FAIL, or INCOMPLETE (stopped early).
 
 **Dry run** (no hardware: a fake module and a fake charger on a virtual CAN bus, through the
-same code). Output goes to `logs\dry_run\tests\`:
+same code). It uses its own Rootline config in a temporary folder; the session goes to `--out`
+(a data folder, default a temporary folder, printed at the start):
 
 ```
 py ev_sim.py --dry-run --vehicle TATA_TIAGO_EV_MR_3P3KW --charger single --rated 32 --factor 600
@@ -273,7 +275,7 @@ A sequence of (cut-off V, sink A) points, each held for a while, repeated in loo
 | Hold each point (s) | At least 1 s |
 | Log every (s) | 0.2 s up to the hold time |
 
-**Data:** `logs/tests/ac_YYYYmmdd_HHMMSS_NNN.csv`: time, elapsed, loop, point, set V / A,
+**Data:** `ac_test_NNN.csv` in the session folder: time, elapsed, loop, point, set V / A,
 measured DC V / A, AC power, on, alarms. In the AC test the current is the **smaller** of the
 sink current and what the DC source can give.
 
@@ -289,7 +291,8 @@ refuses unsigned files it has no trust or reputation for. Laptops without those 
 the same code works there. It is not a code fault, and reinstalling Python or the packages does not help.
 
 Find out which one it is: on the affected laptop, right-click `ble_policy_check.bat` > Run as
-administrator. It changes nothing. It writes `logs\ble_policy_report_<PC>_<time>.txt` with:
+administrator. It changes nothing. It writes `ble_policy_report_<PC>_<time>.txt` in
+`%LOCALAPPDATA%\Rootline\Logs` with:
 - the Python version and the winrt package versions;
 - every native file in the `.venv`, with its signature and the SHA256 of `_winrt`;
 - the Smart App Control state and the App Control (WDAC) / AppLocker state;
@@ -339,12 +342,15 @@ start: load mode, cut-off, current, ON.
 - **Recovery settings** (top card) change the times and limits.
 
 **Crash, power cut, Windows restart.** Every 5 s, and at every change, the run's settings and
-progress go to `load_sim_session.json` (written to disk, then swapped in; the previous one is kept).
+progress go to `load_sim_session.json` in `%APPDATA%\Rootline\LOAD-SIM` (written to disk, then
+swapped in; the previous one is kept).
 
 1. When Load_Sim starts and finds a run that was cut off, it counts down 15 s (**Don't resume**
    cancels), then starts the run **held**: it opens CAN, connects the charger, and switches ON only
    when both are ready. A run cut off more than 72 h ago waits for you.
-2. The EV Simulator goes on from the saved SOC in the same CSV. The AC test goes on with the first
+2. The run goes on in its own session folder: the session is reopened (`session.json` lists
+   each restart in `reopened`), so its bus log, events and CSV stay together. The EV Simulator
+   goes on from the saved SOC in the same CSV. The AC test goes on with the first
    point that was not completed (random points keep their values), in the next CSV part. A data
    recording that was running starts again in a new file.
 3. Closing the window counts as an interruption, not as Stop. A **stopped** run can also be resumed
@@ -355,9 +361,11 @@ For power cuts the PC itself must come back: set **restore on AC power loss** in
 Windows sign in by itself, and switch on **Start Load_Sim when Windows starts** (top card). Load_Sim
 keeps Windows from sleeping while a run is active; updates can still restart it.
 
-**Event log:** `load_sim_events_YYYY-MM.log` in the log folder: starts, stops and why, every alarm
-and exception (with traceback), recovery attempts and resumes, each with the time and the step. It
-is never deleted. Native crashes go to `load_sim_crash.log`.
+**Event log:** `events.log` in the session folder: starts, stops and why, every alarm and
+exception (with traceback), recovery attempts and resumes, each with the time (ISO, with the UTC
+offset) and the step. It is never deleted. What happens while no session is open (the app starts, a
+run is about to resume) is written at the top of the next session's `events.log`, and always to the
+app log. Native crashes go to `LOAD-SIM_crash.log` next to the app log.
 
 ## Data & logs
 
@@ -366,23 +374,49 @@ is never deleted. Native crashes go to `load_sim_crash.log`.
 
   | Run | PDF | Contents |
   |---|---|---|
-  | EV Simulator | `tests\EVSim_..._summary.pdf` | See EV Simulator above |
-  | AC charger test | `tests\ac_<time>_summary.pdf` | Result, the sequence, min / mean / max, current, voltage and AC power charts, alarms |
-  | Data recording | `data\record_<time>_summary.pdf` | Duration, rows, min / mean / max, DC current / voltage, power and automatic-load charts, alarms |
+  | EV Simulator | `EVSim_..._summary.pdf` | See EV Simulator above |
+  | AC charger test | `ac_test_summary.pdf` | Result, the sequence, min / mean / max, current, voltage and AC power charts, alarms |
+  | Data recording | `recording_summary.pdf` | Duration, rows, min / mean / max, DC current / voltage, power and automatic-load charts, alarms |
 
   - The automatic load has no CSV of its own: record while it runs to get its PDF.
   - Needs `reportlab`, which `Load_Sim.bat` installs. Without it the CSV is still written, and
     the log says why there is no PDF.
 
-- **Record every (s)** + **Start recording**: every live value to
-  `<log folder>\data\record_…_NNN.csv` (the module, the AC test point, and the automatic load:
-  rated current, AC voltages, AC power, DC current calculated / set / confirmed). Empty = not
-  known yet.
-- **Log folder:** type a path and **Apply folder** (checked writable first); empty =
-  `Load_Sim\logs`. Bus logs go in the folder, test CSVs in `tests\`, recordings in `data\`.
-- **Long runs:** bus logs split into 100 MB parts and the oldest parts go past 3 GB (CSVs are
-  never deleted); writing pauses under 1 GB free disk; CSVs split every 500,000 rows; an
-  IXXAT that drops off USB is reopened automatically.
+- **Record every (s)** + **Start recording**: every live value to `recording_NNN.csv` in the
+  session folder (the module, the AC test point, and the automatic load: rated current, AC
+  voltages, AC power, DC current calculated / set / confirmed). Empty = not known yet. Recording
+  without a connection is a session of its own.
+- **Choose data folder** sets the Rootline data folder (the same setting as the portal's), only
+  while no session is open. **Open session folder** / **Open data folder** open them.
+- **LOGGING FAILED** (red, in this card and the header): a bus log, event log or CSV write failed
+  (full or unplugged drive). The count, the reason and since when are shown; the file is retried
+  every minute; the session ends **failed**.
+- **Long runs:** bus logs split into 100 MB parts, and past 3 GB the oldest parts **of this
+  session** are deleted, each listed in `session.json` (`notes.rotatedOut`); CSVs and other
+  sessions are never touched. Writing pauses under 1 GB free disk; CSVs split every 500,000 rows;
+  an IXXAT that drops off USB is reopened automatically.
+
+## Where are my files?
+
+In your Rootline data folder: `{dataRoot}\LOAD-SIM\<YYYY-MM>\<session>\`. Set or change it in the
+portal under Settings.
+
+| What | Where |
+|---|---|
+| Everything recorded while Load_Sim is in use | `{dataRoot}\LOAD-SIM\<YYYY-MM>\LOAD-SIM_SMR<addr>-<adapter><channel>_<date>_<time>_UTC+HHMM\` |
+| ... in that folder | `session.json`, `bus_NNN.log`, `raw_<port>_NNN.log` (USB-CAN Analyzer), `events.log`, `ac_test_NNN.csv` + `ac_test_summary.pdf`, `EVSim_<vehicle>_<rated>A.csv` + `_summary.txt/.pdf`, `recording_NNN.csv` + `recording_summary.pdf` |
+| Settings | `%APPDATA%\Rootline\config.json`, `tools.LOAD-SIM` |
+| Resume checkpoint | `%APPDATA%\Rootline\LOAD-SIM\load_sim_session.json` (+ `.bak`) |
+| App log, native crashes | `%LOCALAPPDATA%\Rootline\Logs\LOAD-SIM.log`, `LOAD-SIM_crash.log` |
+
+A session starts at **Connect**, **Start recording** or a resumed run (not when the window
+opens), and ends **completed** when Load_Sim is idle again: disconnected, nothing running,
+recording or about to resume. Closing the window ends it **aborted** (a run that was active
+resumes in the same session next time). `{dataRoot}` is the Rootline data folder; without it
+nothing starts and nothing is written. Nothing is written in the program folder: on the first
+start the old `load_sim_settings.json` moves into `config.json` (renamed `*.migrated`; its log
+folder setting is dropped) and `load_sim_session.json` moves to `%APPDATA%\Rootline\LOAD-SIM`.
+Old files in `logs\` stay where they are.
 
 ## Protocol facts the code relies on
 

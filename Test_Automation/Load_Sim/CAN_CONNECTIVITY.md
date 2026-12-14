@@ -148,19 +148,24 @@ vendor tool that has it.
 | Follow | Keep the newest line in view |
 | Clear | Empty the log |
 
-### On disk: the log folder (default `Load_Sim/logs/`, set it on the **Data & logs** card)
+### On disk: the session folder (`{dataRoot}\LOAD-SIM\<YYYY-MM>\<session>\`, **Open session folder**)
+
+A session starts at **Connect** (or **Start recording**) and ends when you disconnect and
+nothing runs; see the README, *Where are my files?*
 
 | File | Contents |
 |---|---|
-| `load_sim_YYYY-MM-DD_NNN.log` (100 MB parts) | Every line of the log, **including** the polls |
-| `raw_COMxx_YYYY-MM-DD_NNN.log` | The USB-CAN Analyzer's raw serial bytes, both ways, in hex. Capped at 50 MB a day. |
-| `data/record_…_NNN.csv` | **Data & logs → Start recording**: every live value at a set interval, no test needed |
-| `tests/ac_…_NNN.csv` | One CSV per AC test sequence |
+| `bus_NNN.log` (100 MB parts) | Every line of the log, **including** the polls; ISO time with the UTC offset |
+| `raw_COMxx_NNN.log` | The USB-CAN Analyzer's raw serial bytes, both ways, in hex. Capped at 50 MB a day. |
+| `events.log` | Starts, stops, alarms, recoveries |
+| `recording_NNN.csv` | **Data & logs → Start recording**: every live value at a set interval, no test needed |
+| `ac_test_NNN.csv` | One CSV per AC test sequence |
 
-- Long runs: bus logs past 3 GB lose their oldest parts (CSVs never); writing pauses under
-  1 GB free disk; CSVs split every 500,000 rows.
+- Long runs: bus logs past 3 GB lose the oldest parts of this session (listed in
+  `session.json`; CSVs and other sessions never); writing pauses under 1 GB free disk; CSVs
+  split every 500,000 rows.
 - **Written as it happens:** each line is flushed immediately, so you can read the files while
-  the app runs and after a crash. One file per day, appended across app restarts.
+  the app runs and after a crash. A write error shows **LOGGING FAILED** and fails the session.
 
 ## 6. Reading the raw bytes
 
@@ -219,7 +224,7 @@ py usbcan_analyzer.py
 
 - **`load_sim_test.py`:** a fake module on virtual CAN and a fake charger over BLE: the BLE
   decoding, the AC → DC calculation, the AC test, the automatic load and its safety stops.
-  It writes to `%TEMP%`, never to `logs/`.
+  It writes to `%TEMP%` (its own Rootline config and data folder), never to the program folder.
 - **`usbcan_analyzer.py`:** checks the USB-CAN Analyzer framing over a serial loopback.
 
 ## 9. Status (2026-11-13)

@@ -517,7 +517,7 @@ class AutoLoad(R.HeldRun):
         try:
             self.sim.bus._note(self.log_prefix + text, "SYS")
         except Exception:
-            pass
+            pass  # reviewed: the note is for the screen log only
 
     # -- state --------------------------------------------------------------
     def where(self) -> str:

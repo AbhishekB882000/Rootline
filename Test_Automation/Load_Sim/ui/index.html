@@ -155,8 +155,8 @@ input[type=radio] { height:auto; }
   <div class="header-sep"></div>
   <div class="header-title">Load_Sim</div>
   <div class="header-spacer"></div>
-  <span class="kv" id="hdr-logs" title="The bus log and the raw serial bytes are saved here"></span>
-  <button class="btn btn-ghost btn-sm" id="hdr-open-logs" type="button">Open log folder</button>
+  <span class="kv" id="hdr-logs" title="Every file of this session (bus log, events, CSVs, PDFs) is saved here"></span>
+  <button class="btn btn-ghost btn-sm" id="hdr-open-logs" type="button">Open session folder</button>
   <span class="badge neutral" id="hdr-total"><i class="dot"></i> Load 0.00 kW</span>
 </header>
 
@@ -279,7 +279,7 @@ input[type=radio] { height:auto; }
       <table class="ttable"><thead><tr><th>Time</th><th>Alarm</th><th>Severity</th><th>Lowest DC V</th><th>Highest DC A</th><th>Cleared</th></tr></thead>
         <tbody data-i="alarms"></tbody></table>
     </div>
-    <div class="help" style="margin-top:6px">Lowest DC voltage and highest DC current are from the 5 s before the alarm. Alarms from before this start are in the event log (Open log folder).</div>
+    <div class="help" style="margin-top:6px">Lowest DC voltage and highest DC current are from the 5 s before the alarm. Alarms from before this start are in the event log (events.log, Open session folder).</div>
     <div class="grid2" style="margin-top:20px">
       <div>
         <div class="overline">Module: set, confirmed, reported</div>
@@ -407,7 +407,7 @@ input[type=radio] { height:auto; }
           <button class="btn btn-primary" data-eact="start" type="button">Start EV simulator</button>
           <button class="btn btn-secondary" data-eact="pause" type="button" disabled>Pause</button>
           <button class="btn btn-danger" data-eact="stop" type="button" disabled>Stop</button>
-          <button class="btn btn-ghost" data-eact="folder" type="button">Open data folder</button>
+          <button class="btn btn-ghost" data-eact="folder" type="button">Open session folder</button>
         </div>
         <div class="help" style="margin-top:10px">Uses the Automatic load settings above (charger BLE, configuration, rated current command, interval, PF, efficiency, limits, cut-off, trip). I_target = min(charger rated current, vehicle limit, load hardware maximum); no command ever exceeds it. Ramp-up, bulk, then ramp-down from 99 % (or taper from 95 %), then the session ends. A raised offer is followed within 5 s; an offer below 6 A pauses the EV until it is offered again. Pause and Stop ramp to 0 A over 2 s; Power OFF and any fault switch the module off at once; after a fault the session goes on from the same SOC once the cause is gone. The load module has one current set-point: it cannot draw on L1 only; a single-phase OBC is simulated with the R phase.</div>
         <div class="msg" data-e="msg"></div>
@@ -461,7 +461,7 @@ input[type=radio] { height:auto; }
         <div class="row" style="margin-top:14px">
           <button class="btn btn-primary" data-tact="start" type="button">Start test</button>
           <button class="btn btn-danger" data-tact="stop" type="button" disabled>Stop test</button>
-          <button class="btn btn-ghost" data-tact="folder" type="button">Open data folder</button>
+          <button class="btn btn-ghost" data-tact="folder" type="button">Open session folder</button>
         </div>
         <div class="help" style="margin-top:10px">A DC source feeds the module's DC side; the module turns it into AC on the bus that feeds the charger's AC input (keep the grid connected). Each point sets the cut-off voltage (a little below the DC source's voltage) and the sink current. The module must be OFF to start; it is switched OFF at the end, on Stop and on any alarm. After an alarm or a lost link the same point is held again in full once the cause is gone.</div>
         <div class="msg" data-t="msg"></div>
@@ -489,15 +489,13 @@ input[type=radio] { height:auto; }
     <div class="card-head"><div class="card-title">Data &amp; logs</div><span class="badge neutral" data-r="badge">Not recording</span></div>
     <div class="grid2">
       <div>
-        <div class="row">
-          <label class="field" style="flex:1"><span>Log folder (bus logs; tests/ and data/ go inside it). Empty = Load_Sim\logs</span>
-            <input type="text" data-r="dir" style="width:100%" placeholder="e.g. D:\Load_Logs"></label>
-        </div>
+        <div class="help" data-r="root" style="word-break:break-all"></div>
         <div class="row" style="margin-top:10px">
-          <button class="btn btn-secondary" data-ract="dir" type="button">Apply folder</button>
-          <button class="btn btn-ghost" data-ract="open" type="button">Open log folder</button>
+          <button class="btn btn-secondary" data-ract="pick" type="button">Choose data folder</button>
+          <button class="btn btn-ghost" data-ract="open" type="button">Open session folder</button>
         </div>
         <div class="help" data-r="dirnow" style="margin-top:8px;word-break:break-all"></div>
+        <div class="help" data-r="fail" style="margin-top:6px;word-break:break-all;color:var(--color-critical);font-weight:600" hidden></div>
       </div>
       <div>
         <div class="row">
@@ -861,7 +859,7 @@ async function buildEv(saved) {
     evCall(e && e.paused ? 'ev_resume' : 'ev_pause', []);
   });
   ev.act('stop').addEventListener('click', () => evCall('ev_stop', []));
-  ev.act('folder').addEventListener('click', () => api().open_test_folder());
+  ev.act('folder').addEventListener('click', () => api().open_session_folder());
   buildHold('ev', ev.q('msg'));
 }
 
@@ -955,7 +953,7 @@ function buildTest(saved) {
   };
   tst.act('start').addEventListener('click', () => { const o = { repeat: tst.f('repeat').checked }; for (const k of T_KEYS) o[k] = tst.f(k).value; run('test_start', [o]); });
   tst.act('stop').addEventListener('click', () => run('test_stop', []));
-  tst.act('folder').addEventListener('click', () => api().open_test_folder());
+  tst.act('folder').addEventListener('click', () => api().open_session_folder());
   tst.f('pattern').addEventListener('change', patternFields);
   patternFields();
   buildHold('test', tst.q('msg'));
@@ -1095,14 +1093,13 @@ function paintSess() {
 const rec = { busy: false, q: k => $('#rec').querySelector(`[data-r="${k}"]`), act: k => $('#rec').querySelector(`[data-ract="${k}"]`) };
 
 function buildRec(saved) {
-  rec.q('dir').value = (saved.paths && saved.paths.log_dir) || '';
   rec.q('iv').value = (saved.recorder && saved.recorder.interval_s) || 1;
   const run = async (fn, args) => { rec.busy = true; try { say(rec.q('msg'), await api()[fn](...args)); } catch (e) { say(rec.q('msg'), { ok: false, message: String(e) }); } rec.busy = false; };
-  rec.act('dir').addEventListener('click', () => run('set_log_folder', [rec.q('dir').value]));
-  rec.act('open').addEventListener('click', () => api().open_log_folder());
+  rec.act('pick').addEventListener('click', () => run('pick_data_root', []));
+  rec.act('open').addEventListener('click', async () => say(rec.q('msg'), await api().open_session_folder()));
   rec.act('start').addEventListener('click', () => run('rec_start', [rec.q('iv').value]));
   rec.act('stop').addEventListener('click', () => run('rec_stop', []));
-  rec.act('data').addEventListener('click', () => api().open_data_folder());
+  rec.act('data').addEventListener('click', async () => say(rec.q('msg'), await api().open_data_folder()));
 }
 
 function paintRec() {
@@ -1113,16 +1110,28 @@ function paintRec() {
   rec.act('start').disabled = on || rec.busy;
   rec.act('stop').disabled = !on || rec.busy;
   rec.q('iv').disabled = on;
-  rec.q('dir').disabled = on || testActive;
-  rec.act('dir').disabled = on || testActive || rec.busy;
+  rec.act('pick').disabled = !!(logs && logs.session) || rec.busy;
   rec.q('status').textContent = !r || !r.file ? '' :
     `${on ? 'Writing' : 'Last file'}: ${r.file} · ${r.rows} rows${r.parts > 1 ? ` in ${r.parts} parts` : ''}`
     + `${r.skipped ? ` · ${r.skipped} skipped (disk low)` : ''} · ${r.elapsed_s >= 60 ? dur(r.elapsed_s) : r.elapsed_s + ' s'}`
     + (r.error ? ' · ' + r.error : '') + (r.pdf ? ' · PDF: ' + r.pdf : '') + (r.pdf_error ? ' · ' + r.pdf_error : '');
   if (logs) {
-    rec.q('dirnow').textContent = 'Now writing to: ' + logs.dir + (logs.paused_low_disk ? ' · LOG WRITING PAUSED (disk low)' : '')
-      + (logs.error ? ' · saved folder unusable, using the default: ' + logs.error : '');
-    $('#hdr-logs').textContent = 'Logs: ' + logs.dir;
+    // Rootline data folder and session [A3-001]; write errors are never hidden [B3-001]
+    rec.q('root').textContent = logs.data_root
+      ? `Data folder: ${logs.data_root} (sessions in ${logs.data_root}\\LOAD-SIM)`
+      : 'Data folder: NOT SET. Connect and Start recording ask for it; nothing is saved without it.';
+    rec.q('root').style.color = logs.data_root && !logs.data_root_error ? '' : 'var(--color-critical)';
+    rec.q('dirnow').textContent = (logs.session ? 'Session: ' + logs.session
+      : 'No session open (it starts at Connect or Start recording)' + (logs.last_session ? '. Last: ' + logs.last_session : ''))
+      + (logs.paused_low_disk ? ' · LOG WRITING PAUSED (disk low)' : '')
+      + (logs.rotated_out ? ` · ${logs.rotated_out} old bus log part(s) deleted (3 GB cap)` : '')
+      + (logs.data_root_error ? ' · ' + logs.data_root_error : '');
+    const failing = logs.write_errors > 0;
+    rec.q('fail').hidden = !failing;
+    rec.q('fail').textContent = failing ? `LOGGING FAILED: ${logs.last_error} (${logs.write_errors} write error(s)`
+      + (logs.since ? `, failing since ${logs.since}` : ', writing again') + '). The session is marked failed.' : '';
+    $('#hdr-logs').textContent = (failing ? 'LOGGING FAILED · ' : '') + (logs.session ? 'Session: ' + logs.session : 'No session open');
+    $('#hdr-logs').style.color = failing ? 'var(--color-critical)' : '';
   }
 }
 
@@ -1198,8 +1207,8 @@ async function poll() {
   await ready;
   const cfg = await api().settings();
   if (!cfg.can_ok) $('#no-can').style.display = 'block';
-  $('#hdr-logs').textContent = 'Logs: ' + (cfg.log_dir || '');
-  $('#hdr-open-logs').addEventListener('click', () => api().open_log_folder());
+  $('#hdr-logs').textContent = cfg.data_root ? 'No session open' : 'Data folder not set';
+  $('#hdr-open-logs').addEventListener('click', () => api().open_session_folder());
   document.querySelectorAll('input[name="phases"]').forEach(x => x.addEventListener('change', paintAuto));
   buildSess(cfg);
   buildBus(cfg.saved);

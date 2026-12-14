@@ -7,7 +7,8 @@ Checks the BLE decoding (the Bluetooth ATE's own command definitions), the AC ->
 calculation, the AC charger test, the automatic load (cycle timing, confirmed current, ON only
 after the first confirmed current, OFF on Stop) and its safety stops (BLE timeout, zero DC
 voltage, unconfirmed current: module OFF, run held, resumed), the latched trips, the manual lock-outs, and that rectifier mode is never sent.
-Writes its logs, CSVs and settings to %TEMP%, never to logs/.
+Writes its sessions, settings and checkpoints to %TEMP% (its own Rootline config and data
+folder): never to the real %APPDATA%\\Rootline or the program folder.
 """
 import csv
 import json
@@ -27,9 +28,14 @@ import auto_load as AL          # noqa: E402
 import ble_link                 # noqa: E402
 import load_sim as L            # noqa: E402
 
+from rootline_common import testing as RT  # noqa: E402
+
 TMP = tempfile.mkdtemp(prefix="load_sim_test_")
-L.SETTINGS_FILE = L.Path(TMP) / "load_sim_settings.json"
-L.SETTINGS_FILE.write_text(json.dumps({"paths": {"log_dir": TMP}}), encoding="utf-8")
+_RL = RT.temp_rootline(TMP)                     # private config.json + data root, for the whole run
+CFG_DIR, DATA_ROOT = _RL.__enter__()
+L.STATE_DIR = L.Path(TMP) / "state"
+L.OLD_SETTINGS_FILE = L.Path(TMP) / "old" / "load_sim_settings.json"
+L.OLD_SESSION_FILE = L.Path(TMP) / "old" / "load_sim_session.json"
 FAILED = []
 
 

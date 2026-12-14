@@ -1,8 +1,8 @@
 """The session file: what was running, with which settings, and how far it got, so a run survives a
 crash, a power cut or a Windows restart.
 
-    load_sim_session.json       the last checkpoint (next to load_sim_settings.json)
-    load_sim_session.json.bak   the one before it
+    load_sim_session.json       the last checkpoint, in %APPDATA%\\Rootline\\LOAD-SIM\\ (per PC, never
+    load_sim_session.json.bak   in the program folder [A1-001]); the one before it
 
 Each write goes to a temporary file, is flushed to the disk, then renamed over the old one, and
 carries a checksum: a power cut mid-write leaves the previous checkpoint readable.
@@ -29,6 +29,7 @@ from typing import Any, Dict, Optional
 import zlib
 
 VERSION = 1
+CODE = "LOAD-SIM"
 FILE_NAME = "load_sim_session.json"
 AUTO = ("running", "interrupted", "next")        # these go on without the operator
 
@@ -58,6 +59,11 @@ class SessionStore:
         """Never raises: a full or locked disk must not stop a run (`error` says why)."""
         tmp = Path(str(self.path) + ".tmp")
         with self._lock:
+            try:
+                self.path.parent.mkdir(parents=True, exist_ok=True)
+            except OSError as exc:
+                self.error = f"The session file could not be written: {exc}"
+                return False
             for attempt in range(3):                 # a virus scanner may hold the file for a moment
                 try:
                     with open(tmp, "w", encoding="utf-8") as f:
@@ -84,6 +90,11 @@ class SessionStore:
         return None
 
 
+def default_path() -> Path:
+    from rootline_common import paths
+    return paths.user_config_dir() / CODE / FILE_NAME
+
+
 if __name__ == "__main__":
-    saved = SessionStore(Path(__file__).resolve().parent / FILE_NAME).read()
+    saved = SessionStore(default_path()).read()
     sys.exit(0 if saved and saved.get("status") in AUTO else 1)

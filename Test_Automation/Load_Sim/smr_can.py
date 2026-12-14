@@ -332,11 +332,11 @@ class SMRBus:
         try:     # after the poll thread is gone, so two threads never send at once
             self._send_now(make_id(CMD_WRITE, self.addr), make_data((0x11, 0x10), OFF))
         except Exception:
-            pass
+            pass  # reviewed: module OFF at close: the module also switches itself off after 10 s without frames
         try:
             bus.shutdown()
         except Exception:
-            pass
+            pass  # reviewed: closing is best effort: the device or handle may already be gone
         self.bus = None
         self.commanded_on = False
         self._end_alarms("disconnected")
@@ -409,7 +409,7 @@ class SMRBus:
                 try:
                     self._note(f"Unexpected error in {loop.__name__} (it goes on): {type(exc).__name__}: {exc}", "ERR")
                 except Exception:
-                    pass
+                    pass  # reviewed: the error is already in last_error: the note is for the screen only
                 self._stop.wait(0.5)
 
     def _send_now(self, arb_id: int, data: bytes, poll: bool = False) -> None:
@@ -547,13 +547,13 @@ class SMRBus:
                     if row["label"] in active:
                         listed.add(row["label"])
                     else:
-                        row["cleared"] = time.strftime("%H:%M:%S")
+                        row["cleared"] = time.strftime("%H:%M:%S")  # display-only
             new = [label for label in active if label not in listed]
             if not new:
                 return
             recent = [(k, v) for t, k, v in self._recent_dc if now - t <= ALARM_LOOKBACK_S]
             for label in new:
-                self.alarms.append({"t": time.strftime("%d %b %H:%M:%S"), "label": label, "sev": active[label],
+                self.alarms.append({"t": time.strftime("%d %b %H:%M:%S"), "label": label, "sev": active[label],  # display-only
                                     "min_dc_v": min((v for k, v in recent if k == "dc_v"), default=None),
                                     "max_dc_a": max((v for k, v in recent if k == "dc_a"), default=None),
                                     "cleared": ""})
@@ -582,7 +582,7 @@ class SMRBus:
             try:
                 self.bus.shutdown()
             except Exception:
-                pass
+                pass  # reviewed: closing a failed bus: it is reopened next
             try:
                 from usbcan_analyzer import open_bus
                 self.bus = open_bus(self.interface, self.channel, BITRATE)
@@ -597,7 +597,7 @@ class SMRBus:
 
     # -- log ----------------------------------------------------------------
     def _log(self, kind: str, arb_id: int, data: bytes, poll: bool) -> None:
-        row = {"t": time.strftime("%H:%M:%S") + f".{int(time.time() * 1000) % 1000:03d}", "dir": kind,
+        row = {"t": time.strftime("%H:%M:%S") + f".{int(time.time() * 1000) % 1000:03d}", "dir": kind,  # display-only
                "id": f"{arb_id:08X}", "data": " ".join(f"{b:02X}" for b in data),
                "text": describe(arb_id, data), "poll": poll}
         logfile.line(self.name, row)         # the file gets every frame, polls included
@@ -606,7 +606,7 @@ class SMRBus:
             self.log.append({"seq": self._seq, **row})
 
     def _note(self, text: str, kind: str = "SYS") -> None:
-        row = {"t": time.strftime("%H:%M:%S"), "dir": kind, "id": "", "data": "", "text": text, "poll": False}
+        row = {"t": time.strftime("%H:%M:%S"), "dir": kind, "id": "", "data": "", "text": text, "poll": False}  # display-only
         logfile.line(self.name, row)
         with self._lock:
             self._seq += 1

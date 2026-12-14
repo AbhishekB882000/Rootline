@@ -1,5 +1,6 @@
 # Load_Sim: why does Windows block the Bluetooth module on this laptop?
-# Read-only: changes nothing. Writes logs\ble_policy_report_<PC>_<time>.txt for IT.
+# Read-only: changes nothing. Writes %LOCALAPPDATA%\Rootline\Logs\ble_policy_report_<PC>_<time>.txt for IT
+# (never the program folder).
 # Run it with ble_policy_check.bat (as administrator for the full event and policy details).
 $ErrorActionPreference = 'Continue'
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -113,7 +114,7 @@ if ([int]$sac -eq 1) {
     Add-Line 'just after the failure and send the report.'
 }
 
-$logs = Join-Path $here 'logs'
+$logs = Join-Path $env:LOCALAPPDATA 'Rootline\Logs'
 New-Item -ItemType Directory -Force $logs | Out-Null
 $file = Join-Path $logs ("ble_policy_report_{0}_{1}.txt" -f $env:COMPUTERNAME, (Get-Date -Format 'yyyyMMdd_HHmmss'))
 $out | Out-File -FilePath $file -Encoding utf8

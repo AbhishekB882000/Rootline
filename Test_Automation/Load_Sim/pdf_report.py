@@ -16,9 +16,10 @@ from __future__ import annotations
 
 import csv
 from dataclasses import dataclass
-from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tuple
+
+from rootline_common import timeutil
 
 MAX_POINTS = 1500          # per chart series (the CSV keeps every row)
 COLORS = ("#00BFA6", "#2563EB", "#D97706", "#DC2626", "#7C3AED", "#059669")
@@ -246,7 +247,7 @@ class Report:
             width = A4[0] - 30 * mm
             story: List[Any] = [Paragraph(_esc(self.title), h1)]
             story.append(Paragraph(_esc(self.subtitle + ("  ·  " if self.subtitle else "")
-                                        + "created " + datetime.now().strftime("%Y-%m-%d %H:%M:%S")), small))
+                                        + "created " + timeutil.iso(timeutil.now())[:19].replace("T", " ")), small))
             story.append(Spacer(1, 6))
             grid = TableStyle([("FONTSIZE", (0, 0), (-1, -1), 8.5), ("VALIGN", (0, 0), (-1, -1), "TOP"),
                                ("TEXTCOLOR", (0, 0), (0, -1), colors.HexColor("#666666")),

@@ -4,10 +4,10 @@ loader, and whole sessions on a python-can virtual bus (fake module + fake charg
     py ev_sim_test.py          everything (~3 min)
     py ev_sim_test.py --quick  unit tests only (seconds)
 
-Writes its CSVs, logs and settings to %TEMP%, never to logs/.
+Writes its sessions and settings to %TEMP% (its own Rootline config and data folder): never to
+the real %APPDATA%\\Rootline or the program folder.
 """
 import csv
-import json
 import os
 import re
 import sys
@@ -20,8 +20,12 @@ sys.path.insert(0, str(HERE))
 import ev_data  # noqa: E402
 import ev_profile as P  # noqa: E402
 
+from rootline_common import testing as RT  # noqa: E402
+
 FAILED = []
 TMP = Path(tempfile.mkdtemp(prefix="ev_sim_test_"))
+_RL = RT.temp_rootline(TMP)                     # private config.json + data root, for the whole run
+CFG_DIR, DATA_ROOT = _RL.__enter__()
 
 
 def check(cond, text):
@@ -219,10 +223,10 @@ def loader_tests():
 # -- whole sessions on the virtual bus --------------------------------------------
 def _session(vehicle_id, charger, rated, **ev_raw):
     import load_sim as L
-    import logfile
     import sim_fakes as F
-    L.SETTINGS_FILE = TMP / "load_sim_settings.json"
-    L.SETTINGS_FILE.write_text(json.dumps({"paths": {"log_dir": str(TMP / "logs")}}), encoding="utf-8")
+    L.STATE_DIR = TMP / "state"
+    L.OLD_SETTINGS_FILE = TMP / "old" / "load_sim_settings.json"
+    L.OLD_SESSION_FILE = TMP / "old" / "load_sim_session.json"
     channel = f"ev_test_{time.time_ns()}"
     module = F.FakeModule(channel)
     module.start()
@@ -238,7 +242,7 @@ def _session(vehicle_id, charger, rated, **ev_raw):
     raw = {**dict(L.DEFAULTS["auto"]), "phases": charger, "vehicle_id": vehicle_id, **ev_raw}
     ok, msg = sim.ev_start(raw)
     assert ok, msg
-    assert logfile.folder() == TMP / "logs" or True
+    assert sim.rl is not None and sim.ev.folder == sim.rl.dir, "the run writes into the session folder"
     return module, ble, sim, F
 
 
@@ -317,7 +321,7 @@ def session_tests():
         v = sim.ev.verdict
         check(v is not None and v["overall"] in ("INCOMPLETE", "FAIL", "PASS"), f"verdict after Stop: {v and v['overall']}")
         name = Path(sim.ev.csv_path).name
-        check(re.fullmatch(r"EVSim_HYUNDAI_CRETA_ELECTRIC_STANDARD_11KW_32A_\d{8}_\d{6}\.csv", name) is not None,
+        check(re.fullmatch(r"EVSim_HYUNDAI_CRETA_ELECTRIC_STANDARD_11KW_32A(_\d+)?\.csv", name) is not None,  # the session folder has the time
               f"CSV name: {name}")
         with open(sim.ev.csv_path, newline="", encoding="utf-8") as f:
             rows = list(csv.DictReader(f))

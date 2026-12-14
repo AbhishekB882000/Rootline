@@ -24,14 +24,18 @@ from __future__ import annotations
 
 from collections import deque
 from dataclasses import asdict, dataclass, fields
-from datetime import datetime
+import logging
 import threading
 import time
 import traceback
 from typing import Any, Callable, Deque, Dict, List, Optional, Tuple
 
+from rootline_common import timeutil
+
 import can_hold
 import logfile
+
+log = logging.getLogger("load_sim.events")
 
 COMMUNICATION, RECOVERABLE, HARDWARE, CRITICAL = "communication", "recoverable", "hardware", "critical"
 _SEVERITY = (COMMUNICATION, RECOVERABLE, HARDWARE, CRITICAL)        # least to most serious
@@ -143,24 +147,36 @@ class Policy:
 
 
 class EventLog:
-    """<log folder>/load_sim_events_YYYY-MM.log: starts, stops, alarms, exceptions, recovery attempts
-    and resumes, one line each, with the step the run was at. Small, and (unlike the bus log) never
-    deleted by the size cap."""
+    """events.log in the Rootline session folder: starts, stops, alarms, exceptions, recovery
+    attempts and resumes, one line each (ISO time with offset), with the step the run was at.
+    Small, and (unlike the bus log) never deleted by the size cap. Every entry also goes to the
+    app log (LOAD-SIM.log). Entries made while no session is open (app start, "a run was cut off,
+    resuming in 30 s") are held and written at the top of the next session's events.log (flush()).
+    A write error is counted by logfile [B3-001]."""
+
+    HELD_MAX = 500
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
+        self._held: Deque[str] = deque(maxlen=self.HELD_MAX)
+
+    def flush(self) -> None:
+        """A session has just opened: the entries held since the last one go into it."""
+        with self._lock:
+            while self._held and logfile.event(self._held[0]):
+                self._held.popleft()
 
     def write(self, who: str, where: str, text: str, detail: str = "") -> None:
-        line = f"{datetime.now():%Y-%m-%d %H:%M:%S}  {who:<5}  {where:<34}  {text}\n"
+        line = f"{timeutil.iso(timeutil.now())}  {who:<5}  {where:<34}  {text}\n"
         if detail:
             line += "".join(f"    {part}\n" for part in detail.rstrip().splitlines())
-        try:
-            with self._lock:
-                logfile.LOG_DIR.mkdir(parents=True, exist_ok=True)
-                with open(logfile.LOG_DIR / f"load_sim_events_{datetime.now():%Y-%m}.log", "a", encoding="utf-8") as f:
-                    f.write(line)
-        except OSError:
-            pass                        # logging must never stop a run
+        log.info("%s  %s  %s%s", who, where, text, f"\n{detail.rstrip()}" if detail else "")
+        with self._lock:
+            if self._held:              # keep the order: older held entries first
+                while self._held and logfile.event(self._held[0]):
+                    self._held.popleft()
+            if self._held or not logfile.event(line):     # never raises: a write error is counted
+                self._held.append(line)
 
 
 class Recovery:
@@ -207,7 +223,7 @@ class Recovery:
         self._resume.clear()
         self.waiting_for = "the module"              # until the first look at it: never "ready" by default
         self.holding, self.latched, self.fault, self.attempts = True, False, fault, 0
-        self.since, self.since_wall = now, datetime.now().strftime("%d %b %H:%M:%S")
+        self.since, self.since_wall = now, timeutil.now().strftime("%d %b %H:%M:%S")
         self.stable_s = p.hw_stable_s if fault.category == HARDWARE else can_hold.STABLE_S
         if fault.cause == "can":
             self.count += 1

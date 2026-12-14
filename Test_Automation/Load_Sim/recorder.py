@@ -1,7 +1,8 @@
 """Free data recording: every live value the app can see, to CSV, at a fixed
 interval -- with or without a test running. For measuring raw values by hand.
 
-File: <log folder>/data/record_YYYYmmdd_HHMMSS_NNN.csv (parts of 500,000 rows).
+File: recording_NNN.csv in the Rootline session folder (parts of 500,000 rows; a second
+recording in the same session is recording_2_NNN.csv).
 Per row: wall-clock date + time, elapsed seconds; the module (link, DC V/A, port V, AC
 lines, frequency, AC power, temperature, limit, cut-off, on/off, reported mode, alarms);
 while the AC test runs, its loop / point / set-point; while the automatic load runs, the
@@ -11,12 +12,15 @@ app hasn't got yet is left empty.
 """
 from __future__ import annotations
 
+import datetime as _dt
 import threading
 import time
-from typing import Any, Dict, List
+from pathlib import Path
+from typing import Any, Dict, List, Optional
 
-import logfile
-from datafiles import RotatingCsv
+from rootline_common import timeutil
+
+from datafiles import RotatingCsv, unique_stem
 
 SMR_FIELDS = ["connected", "answering", "no_ack", "dc_v", "dc_a", "dc_w", "port_v", "ac_ab_v", "ac_bc_v",
               "ac_ca_v", "ac_hz", "ac_w", "temp_c", "limit_set", "sys_limit_sent", "cutoff_v", "vout_set", "reg1108",
@@ -27,17 +31,20 @@ AUTO_FIELDS = ["state", "rated_a", "ac_v_r", "ac_v_y", "ac_v_b", "ac_i_r", "ac_i
 
 
 class DataRecorder:
-    def __init__(self, sim: Any, interval_s: float) -> None:
+    def __init__(self, sim: Any, interval_s: float, folder: Path,
+                 started: Optional[_dt.datetime] = None) -> None:
+        """``folder``: the session folder. ``started``: the session's start time when the recording
+        started the session [A3-004]; otherwise the clock is read once, here."""
         self.sim, self.interval_s = sim, interval_s
         self.t0 = time.monotonic()
-        self.started = time.strftime("%Y-%m-%d %H:%M:%S")
+        self.started = timeutil.iso(started or timeutil.now())
         self.samples = 0
         self.error = ""
         self.pdf_path = self.pdf_error = ""
         self._stop = threading.Event()
         header = (["date", "time", "elapsed_s"] + [f"load_sim_{f}" for f in SMR_FIELDS]
                   + [f"test_{f}" for f in TEST_FIELDS] + [f"auto_{f}" for f in AUTO_FIELDS])
-        self.csv = RotatingCsv(logfile.sub("data"), "record_" + time.strftime("%Y%m%d_%H%M%S"), header)
+        self.csv = RotatingCsv(folder, unique_stem(folder, "recording"), header)
         self._thread = threading.Thread(target=self._run, name="recorder", daemon=True)
         self._thread.start()
 
@@ -58,7 +65,7 @@ class DataRecorder:
             self.pdf_error = f"PDF summary failed: {exc}"
         try:
             self.sim.bus._note("Recording: " + (f"PDF summary: {self.pdf_path}" if self.pdf_path else self.pdf_error), "SYS")
-        except Exception:
+        except Exception:  # reviewed: the note is only for the screen log; the PDF result is in snapshot()
             pass
 
     def _run(self) -> None:
@@ -77,7 +84,8 @@ class DataRecorder:
 
     def _row(self) -> List[Any]:
         sim = self.sim
-        row: List[Any] = [time.strftime("%Y-%m-%d"), time.strftime("%H:%M:%S") + f".{int(time.time() * 1000) % 1000:03d}",
+        now = timeutil.now()                  # one clock read per row: date and time always agree
+        row: List[Any] = [now.strftime("%Y-%m-%d"), now.strftime("%H:%M:%S.%f")[:-3],
                           round(time.monotonic() - self.t0, 2)]
         snap = sim.bus.snapshot()
         v: Dict[str, Any] = snap["values"]
@@ -105,4 +113,5 @@ class DataRecorder:
                 "samples": self.samples, "rows": self.csv.total_rows, "skipped": self.csv.skipped_rows,
                 "low_disk": self.csv.low_disk, "file": self.csv.path, "parts": len(self.csv.paths),
                 "elapsed_s": round(time.monotonic() - self.t0), "error": self.error,
-                "pdf": self.pdf_path, "pdf_error": self.pdf_error}
+                "pdf": self.pdf_path, "pdf_error": self.pdf_error,
+                "write_errors": self.csv.write_errors, "last_error": self.csv.last_error}

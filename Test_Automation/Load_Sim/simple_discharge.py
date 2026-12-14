@@ -87,7 +87,7 @@ def main():
             send(bus, WRITE_ALL, frame(0x11, 0x10, 0xA0))
             dv, da, acw = read(bus, 0x11, 0x01), read(bus, 0x11, 0x02), read(bus, 0x21, 0x08)
             f = lambda x, d: "  -  " if x is None else f"{x:.{d}f}"   # noqa: E731
-            print(f"{time.strftime('%H:%M:%S')}  DC {f(dv, 1)} V  {f(da, 2)} A   AC {f(acw, 0)} W")
+            print(f"{time.strftime('%H:%M:%S')}  DC {f(dv, 1)} V  {f(da, 2)} A   AC {f(acw, 0)} W")  # display-only
             time.sleep(0.6)
     except KeyboardInterrupt:
         pass

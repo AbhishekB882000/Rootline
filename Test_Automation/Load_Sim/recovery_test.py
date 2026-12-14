@@ -5,7 +5,8 @@
 
 The crash / power-cut scenarios run the app's own code in a second Python process, which is
 killed while the load is ON; this process then starts the app again from the session file.
-Logs, settings and session files go to %TEMP%.
+Each app folder (Rig) has its own Rootline config and data folder in %TEMP%: the real
+%APPDATA%\\Rootline and the program folder are never touched.
 """
 import csv
 import json
@@ -22,13 +23,18 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import load_sim as L            # noqa: E402
-import logfile                  # noqa: E402
+from rootline_common import config as RC  # noqa: E402
+from rootline_common import paths as RP   # noqa: E402
 import recovery as R            # noqa: E402
 import session_store            # noqa: E402
 import sim_fakes as F           # noqa: E402
 import smr_can as S             # noqa: E402
 
 FAILED = []
+_BASE = Path(tempfile.mkdtemp(prefix="load_sim_recovery_base_"))
+os.environ[RP.CONFIG_DIR_ENV] = str(_BASE / "appdata Rootline")      # until a Rig sets its own
+L.OLD_SETTINGS_FILE = _BASE / "old" / "load_sim_settings.json"
+L.OLD_SESSION_FILE = _BASE / "old" / "load_sim_session.json"
 VEHICLE = "HYUNDAI_CRETA_ELECTRIC_STANDARD_11KW"
 FAST = {"retry_min_s": 1, "retry_max_s": 5, "hw_stable_s": 5, "hw_max_per_hour": 2, "can_reopen_s": 5,
         "checkpoint_s": 1, "resume_delay_s": 1}
@@ -65,10 +71,16 @@ class Rig:
         self.ble = F.FakeBle()
         F.charger_follows(self.module, self.ble, 3)
         self.sim = None
-        L.SETTINGS_FILE = self.tmp / "load_sim_settings.json"
-        if not L.SETTINGS_FILE.exists():
-            L.SETTINGS_FILE.write_text(json.dumps({"paths": {"log_dir": str(self.tmp / "logs")},
-                                                   "recovery": {**FAST, **policy}}), encoding="utf-8")
+        # this app folder's own Rootline config, data folder and resume checkpoint (a restart in the
+        # same folder, also in the --child process, finds them again)
+        os.environ[RP.CONFIG_DIR_ENV] = str(self.tmp / "appdata Rootline")
+        (self.tmp / "appdata Rootline").mkdir(exist_ok=True)
+        L.STATE_DIR = self.tmp
+        self.data = self.tmp / "data"
+        if not RC.load().get("dataRoot"):
+            RC.set_data_root(self.data, actor="recovery_test")
+        if "recovery" not in RC.tool_settings(L.CODE):
+            L.save_settings("recovery", **{**FAST, **policy})
 
     def start_app(self, connect=True):
         self.sim = L.LoadSim(ble_factory=lambda on_state=None: self.ble)
@@ -94,7 +106,10 @@ class Rig:
         return until(lambda: not self.module.on, timeout)
 
     def events(self):
-        return "".join(p.read_text(encoding="utf-8") for p in (self.tmp / "logs").glob("load_sim_events_*.log"))
+        return "".join(p.read_text(encoding="utf-8") for p in sorted((self.data / L.CODE).glob("*/*/events.log")))
+
+    def sessions(self):
+        return sorted(p.parent for p in (self.data / L.CODE).glob("*/*/session.json"))
 
     def close(self):
         if self.sim is not None:
@@ -336,6 +351,10 @@ def restarts():
             rows = list(csv.DictReader(f))
         soc = [float(r["soc_pct"]) for r in rows if r["soc_pct"]]
         check(len(rows) > rows_before and Path(ev.csv_path) == csv_path, f"same CSV continued ({rows_before} -> {len(rows)} lines)")
+        doc = json.loads((csv_path.parent / "session.json").read_text(encoding="utf-8"))
+        check(rig.sim.last_session_dir == csv_path.parent and rig.sessions() == [csv_path.parent]
+              and doc["reopened"][0]["was"] == "running",
+              "the killed run's own Rootline session is reopened: bus log, events and CSV in one folder")
         check(max(b - a for a, b in zip(soc, soc[1:])) < 2 and min(b - a for a, b in zip(soc, soc[1:])) > -2, "SOC is continuous across the crash")
         check("1 x restart" in Path(ev.summary_path).read_text(encoding="utf-8") and bool(ev.pdf_path), "summary and PDF cover the whole session")
     finally:
