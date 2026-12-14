@@ -124,6 +124,17 @@ export function createAgent(opts) {
     return healthCache.value
   }
 
+  /** config.json problems, for the portal to show with the fix (B6-001). */
+  async function configErrors() {
+    try {
+      await cfg()
+      return []
+    } catch (err) {
+      if (err instanceof AgentError) return [{ message: err.message, fix: err.fix }]
+      throw err
+    }
+  }
+
   const tools = createTools({
     testAutomationDir: () => agentJson.testAutomationDir,
     runDirs: async () => {
@@ -157,7 +168,7 @@ export function createAgent(opts) {
   const routes = [
     ['GET', /^\/v1\/health$/, async (req) => {
       const dr = await cachedDataRootStatus()
-      return { agent: 'rootline', version, apiVersion: API_VERSION, paired: auth.verify(req.headers['x-rootline-token']) !== null, user, host: os.hostname(), dataRootSet: dr.set, dataRootOk: dr.ok }
+      return { agent: 'rootline', version, apiVersion: API_VERSION, paired: auth.verify(req.headers['x-rootline-token']) !== null, user, host: os.hostname(), dataRootSet: dr.set, dataRootOk: dr.ok, configErrors: await configErrors() }
     }, { token: false }],
     ['POST', /^\/v1\/pair\/start$/, async (req) => {
       await json(req)
@@ -290,7 +301,7 @@ export function createAgent(opts) {
       return new Promise((resolve, reject) => {
         const onError = (err) => reject(err)
         server.once('error', onError)
-        server.listen({ port: p, host, exclusive: true }, () => {
+        server.listen({ port: p, host, exclusive: true }, () => { // reviewed-bind: agentJson.bind, refused unless loopback (agentJsonProblem)
           server.off('error', onError)
           port = server.address().port
           resolve(port)

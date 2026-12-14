@@ -69,7 +69,7 @@ export function createPortalServer(root = ROOT) {
 function listen(server, port, host) {
   return new Promise((resolve, reject) => {
     server.once('error', reject)
-    server.listen({ port, host, exclusive: true }, () => {
+    server.listen({ port, host, exclusive: true }, () => { // reviewed-bind: called with 127.0.0.1 and ::1 only
       server.off('error', reject)
       resolve()
     })

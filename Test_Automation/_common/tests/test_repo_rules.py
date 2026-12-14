@@ -122,3 +122,88 @@ def test_rules_catch_what_they_should():
     assert "# reviewed:" in SILENT.search("    except OSError:\n        pass  # reviewed: x\n").group(0)
     assert OPEN_W.search('with open(session.path("a.csv"), "w") as f:')
     assert STARTFILE.search("os.startfile(path)")
+
+
+# ----------------------------------------------------------------------------- listeners [B5-003, B6-002]
+#: A server that accepts connections. Python: Flask / Socket.IO / websockets / http.server.
+PY_LISTEN = re.compile(r"\b(?:app\.run|socketio\.run|websockets\.serve|make_server)\(|(?<![\w.])serve\("
+                       r"|\w*(?:HTTPServer|TCPServer)\(\(|\.bind\(\(")
+NODE_LISTEN = re.compile(r"\.listen\(")
+#: The bind is loopback: a literal, the agent's checked bind, or a module HOST constant (checked below).
+LOOPBACK = re.compile(r"127\.0\.0\.1|'::1'|\"::1\"|\bLOCALHOST\b|agentJson\.bind")
+ALL_INTERFACES = re.compile(r"[\"']0\.0\.0\.0[\"']|\bhost\s*=\s*[\"'][\"']|[\"']::[\"']")
+HOST_CONST = re.compile(r"^HOST\s*=\s*[\"']127\.0\.0\.1[\"']", re.M)
+MARK = "reviewed-bind"
+ROOT = TA.parent
+
+
+def _listener_sources() -> list[tuple[str, Path]]:
+    out = [(rel, p) for rel, p in SOURCES if "/tests/" not in f"/{rel}" and not rel.split("/")[-1].startswith("test_")]
+    common = TA / "_common" / "rootline_common"
+    out += [(p.relative_to(TA).as_posix(), p) for p in sorted(common.rglob("*.py"))]
+    for folder in ("agent", "server"):
+        for p in sorted((ROOT / folder).rglob("*")):
+            parts = set(p.relative_to(ROOT).parts)
+            if p.suffix in (".mjs", ".js", ".ts") and not ({"node_modules", "test"} & parts) and ".test." not in p.name:
+                out.append((p.relative_to(ROOT).as_posix(), p))
+    return out
+
+
+def _call_text(lines: list[str], start: int, col: int) -> str:
+    """The call from ``col`` on line ``start`` to its closing parenthesis (at most 12 lines)."""
+    text, depth = "", 0
+    for line in lines[start:start + 12]:
+        chunk = line[col:] if not text else line
+        for ch in chunk:
+            text += ch
+            depth += ch == "("
+            depth -= ch == ")"
+            if depth == 0 and "(" in text:
+                return text
+        text += "\n"
+    return text
+
+
+def bind_problems(rel: str, source: str) -> list[str]:
+    """Every listener in ``source`` must bind loopback (or a reviewed address); 0.0.0.0 / "" fail."""
+    pattern = NODE_LISTEN if rel.endswith((".mjs", ".js", ".ts")) else PY_LISTEN
+    lines = source.splitlines()
+    host_ok = bool(HOST_CONST.search(source))
+    found = []
+    for i, line in enumerate(lines):
+        if line.lstrip().startswith(("#", "//", "*")):
+            continue
+        m = pattern.search(line)
+        if not m:
+            continue
+        call = _call_text(lines, i, m.start())
+        if ALL_INTERFACES.search(call) and MARK not in line:
+            found.append(f"{rel}:{i + 1}: listens on every network: {line.strip()}")
+        elif not (LOOPBACK.search(call) or (host_ok and re.search(r"\bHOST\b", call)) or MARK in line):
+            found.append(f"{rel}:{i + 1}: bind address is not 127.0.0.1 or netsel.csms_bind: {line.strip()}")
+    return found
+
+
+def test_every_listener_binds_loopback_or_the_bench_adapter():
+    found = [f for rel, p in _listener_sources() for f in bind_problems(rel, p.read_text(encoding="utf-8", errors="replace"))]
+    assert not found, ("servers must bind 127.0.0.1, or netsel.csms_bind(...) for a CSMS (mark that line "
+                       f"'{MARK}: netsel.csms_bind'):\n" + _report(found))
+
+
+def test_no_literal_all_interfaces_address():
+    found = [f"{rel}:{i}: {line.strip()}" for rel, p in _listener_sources() for i, line in enumerate(_lines(p), 1)
+             if ALL_INTERFACES.search(line) and MARK not in line]
+    assert not found, f"a literal all-networks bind address (end the line with '# {MARK}' if it is not a bind):\n" + _report(found)
+
+
+def test_bind_rule_catches_what_it_should():
+    assert bind_problems("a.py", 'app.run(host="0.0.0.0", port=5)\n')
+    assert bind_problems("a.py", 'socketio.run(app,\n    host="",\n    port=1)\n')
+    assert bind_problems("a.py", "srv = HTTPServer((addr, 80), H)\n")
+    assert not bind_problems("a.py", 'app.run(host="127.0.0.1", port=5)\n')
+    assert not bind_problems("a.py", 'HOST = "127.0.0.1"\nsocketio.run(app, host=HOST, port=1)\n')
+    assert bind_problems("a.py", 'HOST = "0.0.0.0"\nsocketio.run(app, host=HOST, port=1)\n')
+    assert not bind_problems("a.py", "await serve(h, self.bound, 9000)  # reviewed-bind: netsel.csms_bind\n")
+    assert bind_problems("x.mjs", "server.listen(port, '0.0.0.0')\n")
+    assert not bind_problems("x.mjs", "server.listen(0, '127.0.0.1', cb)\n")
+    assert not bind_problems("a.py", "ctx.observe(x)\nself._serve()\n")
