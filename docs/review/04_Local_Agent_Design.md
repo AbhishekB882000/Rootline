@@ -18,7 +18,8 @@ Test_Automation\<Tool>\<Tool>.bat → Python tool (unchanged)
 ```
 
 - **What it is:** the existing `server/toolLauncher.ts` logic moved into a standalone Node process: `agent/agent.mjs`, with the shared code in `agent/lib/*`. The Vite plugin imports the same lib, so local dev keeps working.
-- **What it is not:** it is not a web server for the portal UI and it does not store records. It only launches, stops, reports status and picks the data folder.
+- **What it is not:** it is not a web server for the portal UI. It launches, stops and reports on tools, picks the data folder, lists recent sessions and **stores the portal's records** on this PC in `{dataRoot}\portal\db.json` (decision D3, amended in Phase 3: the hosted and the local portal on one PC then show the same records).
+- **Built:** `agent/agent.mjs` and `agent/lib/*.mjs` (Node standard library only, no `node_modules`), tests in `agent/test`, `agent/README.md`.
 
 ## 2. Network and browser rules
 
@@ -28,8 +29,8 @@ Test_Automation\<Tool>\<Tool>.bat → Python tool (unchanged)
 | Port | Default `47800`, configurable in `%APPDATA%\Rootline\agent.json`. If the port is busy, exit with "port 47800 used by <process> (pid n)". Never hop to another port, because the portal would not find it. |
 | Host header | Must be `127.0.0.1:<port>` or `localhost:<port>`, else 403. This blocks DNS rebinding. |
 | CORS | `Access-Control-Allow-Origin` = the request Origin **only if** it is in `allowedOrigins` (default: the hosted portal origin plus `http://localhost:5173` for dev). Never `*`. Send `Vary: Origin`. |
-| Preflight | Answer `OPTIONS` with `Access-Control-Allow-Methods: GET, POST`, `Access-Control-Allow-Headers: Content-Type, X-Rootline-Token`, `Access-Control-Allow-Private-Network: true` (the Chrome PNA preflight header), and `Access-Control-Max-Age: 600`. |
-| Chrome/Edge Local Network Access | Newer Chrome versions ask the user once to allow the site to reach devices on the local network or this PC. The hosted page should call `fetch(url, { targetAddressSpace: 'loopback' })` where supported. Verify the exact current behaviour against Chrome's Local Network Access documentation during implementation, because this area changed during 2025. |
+| Preflight | Answer `OPTIONS` with `Access-Control-Allow-Methods: GET, POST, PUT`, `Access-Control-Allow-Headers: Content-Type, X-Rootline-Token, If-Match`, `Access-Control-Expose-Headers: ETag`, `Access-Control-Allow-Private-Network: true` (the Chrome PNA preflight header), and `Access-Control-Max-Age: 600`. |
+| Chrome/Edge Local Network Access | Checked in Phase 3 (Dec 2026) against Chrome's Local Network Access documentation. Chrome 142+ replaced the PNA preflight with a **permission prompt**: the first time the hosted page calls the agent, the user is asked to allow it. From Chrome 145 the permission is split, and loopback (`127.0.0.0/8`, `::1`, `localhost`) needs `loopback-network`. Permission is denied automatically on an insecure `http` top-level page (the hosted portal is `https`; the local portal is on localhost, which is the same address space as the agent, so it isn't asked). The portal should pass `targetAddressSpace: 'loopback'` in `fetch()` (Phase 4). The agent still answers the PNA preflight header for older browsers. |
 | Mixed content | An `https` page calling `http://127.0.0.1` is allowed by Chrome, Edge and Firefox, because loopback counts as potentially trustworthy. Safari may block it, so document Safari as unsupported. Don't add a self-signed HTTPS certificate on loopback: it needs a trusted CA install (admin) and adds a private key to manage. |
 | Timeouts | The portal uses `AbortSignal.timeout(3000)` for health and `10000` for launch and stop. |
 
@@ -52,13 +53,37 @@ Missing or wrong token returns 401. An origin that isn't allowed returns 403, wi
 | `GET /v1/health` | no | `{agent:"rootline", version, apiVersion:1, paired:boolean, user, host}` |
 | `POST /v1/pair/start` / `POST /v1/pair/finish` | no | see §3 |
 | `GET /v1/tools` | yes | Tools from `tools.json` with `{id, name, installed:boolean, running:boolean, pid?}` |
-| `POST /v1/tools/:id/launch` | yes | `{pid}`, or 409 `already_running`, 412 `data_root_not_set`, 404 `not_installed` |
-| `POST /v1/tools/:id/stop` | yes | Graceful stop (CTRL_BREAK or the tool's `/api/shutdown`), then `taskkill /PID n /T /F` after 10 s |
-| `GET /v1/data-root` / `POST /v1/data-root/pick` | yes | Opens the native folder dialog on this PC, validates the folder, saves it (A4-001), writes to the audit log |
+| `POST /v1/pair/forget` | yes | Removes this browser's token |
+| `GET /v1/whoami` | yes | `{windowsUser, displayName, role}` (see §4a) |
+| `POST /v1/tools/:id/launch` | yes | `{pid}`, or 404 `unknown_tool` / `not_installed`, 409 `already_running` with `url` (the UI offers **Open**), 501 off Windows. Launch does **not** need a data root: the tool asks for it when a session starts (D6). |
+| `POST /v1/tools/:id/stop` | yes | 1) the tool's `shutdownUrl` from its run file, 2) a close request to its windows (`taskkill` without `/F`: Qt tools run their shutdown and end their session as aborted), each with up to 10 s to exit, 3) `taskkill /PID n /T /F` of the tool and its launcher console, 4) the run file is removed. Returns `{stopped, method}`. Node can't send CTRL_BREAK to another console, so step 2 replaces it. |
+| `GET /v1/data-root` | yes | `{path, set, ok, reason}`, with the same checks as `rootline_common.paths.check_data_root` |
+| `POST /v1/data-root/pick` | yes, admin | Opens the native folder dialog on this PC, validates the folder, saves `config.json` atomically, audits old and new (A4-001). Cancel → 204. |
+| `POST /v1/data-root/recheck` | yes | Re-runs the checks and recreates a deleted data folder (audited) |
+| `GET /v1/sessions?limit=2` | yes | Newest entries of `{dataRoot}\sessions_index.json`, newest first; 412 when no data root |
+| `GET /v1/db` | yes | `{dataRoot}\portal\db.json` with `ETag: "<sha256>"`; 404 `no_db`; 409 `db_corrupt` with `{backups}` (the file is not touched) |
+| `PUT /v1/db` | yes | `If-Match: <ETag>`, or `*` when there is no `db.json` yet; 428 without it; 412 `db_conflict` with the current ETag. Atomic write, `db.json.bak1`–`bak3`, one `backup-YYYY-MM-DD.json` a day, 14 kept. 10 MB limit (1 MB elsewhere). |
+| `POST /v1/db/restore` | yes, admin | `{from: "bak1".. "bak3" or "backup-YYYY-MM-DD"}`; a damaged `db.json` is kept as `db.json.corrupt-<time>` |
+
+All errors: `{error, message, fix}`.
 
 - **Tool manifest:** `Test_Automation/tools.json` is the single source for tool IDs, launchers and folders. It replaces the free-text Launcher/Location fields in `src/data/seed.ts`. A user-added tool must be added to the agent's allow-list in `agent.json` by the PC owner. The browser can never supply a path.
 - **Versioning:** the portal declares `MIN_AGENT_API = 1` and a minimum agent version. If `/v1/health` reports less, Launch is disabled with an "Update the agent" message.
-- **Audit log:** `%LOCALAPPDATA%\Rootline\agent\audit.log` gets one JSON line per pair, launch, stop and data-root change: `{ts, windowsUser, origin, action, toolId, pid, result}`.
+- **Audit log:** `{dataRoot}\audit.log` (shared with the tools), or `%LOCALAPPDATA%\Rootline\agent\audit.log` while no data root is set. One JSON line per event: `{ts, windowsUser, origin, action, toolId?, pid?, result, detail?}`. Actions: `pair`, `pair_fail`, `unpair`, `launch`, `stop`, `data_root_set`, `data_root_recreated`, `db_restore`, `refused_origin`, `role_denied`.
+
+## 4a. Roles
+
+`%APPDATA%\Rootline\roles.json`: `{"admins": ["DOMAIN\\user"], "viewers": []}`. Anyone not listed is a **tester**. If the file is missing, the Windows user who pairs first becomes admin (written to the file and audited). A damaged file grants only viewer.
+
+| Role | Allowed |
+|---|---|
+| viewer | `GET` only |
+| tester | launch, stop, `GET`/`PUT /v1/db`, data-root recheck |
+| admin | everything, including the data-root pick and `/v1/db/restore` |
+
+A refused call gets 403 `role_required` (fix: "Ask a Rootline admin on this PC (listed in roles.json)") and a `role_denied` audit line.
+
+**Limitation (risk R3):** the role belongs to the Windows account that runs the agent. Everyone who shares one Windows login on a PC gets the same role.
 
 ## 5. Install and run
 
