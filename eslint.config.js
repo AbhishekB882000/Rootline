@@ -24,8 +24,8 @@ export default defineConfig([
     },
   },
   {
-    // The Rootline agent: plain Node ESM, standard library only.
-    files: ['agent/**/*.mjs'],
+    // The Rootline agent and the release portal server: plain Node ESM, standard library only.
+    files: ['agent/**/*.mjs', 'server/**/*.mjs'],
     extends: [js.configs.recommended],
     languageOptions: {
       ecmaVersion: 2024,

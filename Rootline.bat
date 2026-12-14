@@ -2,35 +2,22 @@
 title Rootline - Validation Portal
 cd /d "%~dp0"
 
-where npm >nul 2>nul
+where node >nul 2>nul
 if errorlevel 1 (
-  echo Node.js/npm not found. Install Node.js from https://nodejs.org and try again.
+  echo Node.js not found. Install Node.js 22 LTS from https://nodejs.org and try again.
   pause
   exit /b 1
 )
 
-node -e "const [a,b]=process.versions.node.split('.').map(Number);process.exit((a===20&&b>=19)||(a===22&&b>=12)||a>22?0:1)"
+node -e "const [a,b]=process.versions.node.split('.').map(Number);process.exit(a>22||(a===22&&b>=12)?0:1)"
 if errorlevel 1 (
-  echo This Node.js version is too old. Install version 22 or newer from https://nodejs.org and try again.
+  echo This Node.js version is too old. Install Node.js 22.12 or newer from https://nodejs.org and try again.
   pause
   exit /b 1
 )
 
-rem A missing or copied node_modules that doesn't run on this PC is installed again.
-rem Vite runs through node directly: npm's .cmd wrappers break on a folder name with "&" in it.
-node "node_modules\vite\bin\vite.js" --version >nul 2>nul
-if errorlevel 1 (
-  echo Installing dependencies. This needs internet and takes a few minutes...
-  call npm install
-  if errorlevel 1 (
-    echo npm install failed.
-    pause
-    exit /b 1
-  )
-)
-
-rem The Rootline agent (127.0.0.1:47800) launches the tools, for this page and for the hosted
-rem portal. One that is already running is reused; otherwise it starts in its own window.
+rem The Rootline agent (127.0.0.1:47800) launches the tools and keeps the records, for this page
+rem and for the hosted portal. One that is already running is reused.
 call :agent_up
 if not errorlevel 1 goto agent_ok
 echo Starting the Rootline agent...
@@ -42,12 +29,35 @@ call :agent_up
 if not errorlevel 1 goto agent_ok
 set /a AGENT_WAIT+=1
 if %AGENT_WAIT% lss 10 goto agent_wait
-echo The Rootline agent did not start, so tools can't be launched from the portal.
+echo The Rootline agent did not start, so tools can't be launched and records are read-only.
 echo See the "Rootline Agent" window for the reason.
 :agent_ok
 
-echo Starting Rootline. The dashboard will open in your browser.
-echo Close this window or press Ctrl+C to stop the server.
+if not exist "%~dp0dist\index.html" goto developer
+
+rem Release: the built portal, served as static files on http://localhost:5173 (no dev server).
+echo Starting Rootline. The dashboard opens in your browser.
+echo Close this window to stop the portal (the agent keeps running in its own window).
+start "" "http://localhost:5173"
+node "%~dp0server\serve.mjs"
+pause
+exit /b
+
+:developer
+echo Developer mode: no built portal (dist\index.html), running the Vite dev server.
+rem A missing or copied node_modules that doesn't run on this PC is installed again, exactly as
+rem package-lock.json says. Vite runs through node directly: npm's .cmd wrappers break on a folder
+rem name with "&" in it.
+node "node_modules\vite\bin\vite.js" --version >nul 2>nul
+if errorlevel 1 (
+  echo Installing dependencies with npm ci. This needs internet and takes a few minutes...
+  call npm ci
+  if errorlevel 1 (
+    echo npm ci failed.
+    pause
+    exit /b 1
+  )
+)
 node "node_modules\vite\bin\vite.js" --open
 pause
 exit /b
