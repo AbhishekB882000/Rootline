@@ -44,7 +44,7 @@ describe('agentClient.health: the five states', () => {
     useAgent(() => json(200, health({ paired: false })))
     expect(await agentClient.health()).toEqual({ kind: 'not_paired', host: 'PC1', version: '1.0.0' })
     useAgent(() => json(200, health()))
-    expect(await agentClient.health()).toEqual({ kind: 'connected', host: 'PC1', user: 'D\\u', version: '1.0.0', dataRootSet: true, dataRootOk: true })
+    expect(await agentClient.health()).toEqual({ kind: 'connected', host: 'PC1', user: 'D\\u', version: '1.0.0', dataRootSet: true, dataRootOk: true, configErrors: [] })
     useAgent(() => json(403, { error: 'origin_not_allowed', message: 'The page may not use the agent.' }))
     expect(await agentClient.health()).toEqual({ kind: 'blocked', reason: 'The page may not use the agent.' })
   })

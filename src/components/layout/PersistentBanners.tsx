@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { AlertTriangle, Download, HardDrive, Lock, RefreshCw } from 'lucide-react'
+import { AlertTriangle, Download, FileWarning, HardDrive, Lock, RefreshCw } from 'lucide-react'
 import { AGENT_DOWNLOAD_URL } from '@/config'
 import { Button } from '@/components/ui/Button'
 import { downloadBackup } from '@/lib/backup'
@@ -38,6 +38,7 @@ export function PersistentBanners() {
   const s = useSync()
   const { busy, run } = useBusy()
   const rootUnavailable = s.agent.kind === 'connected' && s.agent.dataRootSet && !s.agent.dataRootOk
+  const configErrors = s.agent.kind === 'connected' ? s.agent.configErrors : []
   const { data: root } = useQuery({ queryKey: ['agent', 'data-root'], queryFn: () => agentClient.dataRoot(), enabled: rootUnavailable })
   const exportButton = (
     <Button size="sm" onClick={() => void downloadBackup()}>
@@ -73,6 +74,11 @@ export function PersistentBanners() {
       {s.conflict && (
         <PersistentBanner tone="danger" icon={<AlertTriangle className="size-4" aria-hidden />} actions={<><Button size="sm" onClick={() => window.location.reload()}>Reload</Button>{exportButton}</>}>
           This record was changed in another tab or window. Reload to see the latest.
+        </PersistentBanner>
+      )}
+      {configErrors.length > 0 && (
+        <PersistentBanner tone="danger" icon={<FileWarning className="size-4" aria-hidden />} actions={retry}>
+          Rootline settings on this PC (config.json) have a problem: {configErrors.map((e) => `${e.message}${e.fix ? ` ${e.fix}` : ''}`).join(' ')} Tools won’t start until it is fixed.
         </PersistentBanner>
       )}
       {rootUnavailable && (

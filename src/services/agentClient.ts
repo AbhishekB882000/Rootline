@@ -11,7 +11,13 @@ export type AgentState =
   | { kind: 'not_paired'; host: string; version: string }
   | { kind: 'too_old'; have: string; need: string }
   | { kind: 'blocked'; reason: string }
-  | { kind: 'connected'; host: string; user: string; version: string; dataRootSet: boolean; dataRootOk: boolean }
+  | { kind: 'connected'; host: string; user: string; version: string; dataRootSet: boolean; dataRootOk: boolean; configErrors: ConfigError[] }
+
+/** A problem in %APPDATA%\Rootline\config.json, as /v1/health reports it (B6-001). */
+export interface ConfigError {
+  message: string
+  fix?: string
+}
 
 export type Role = 'viewer' | 'tester' | 'admin'
 
@@ -243,6 +249,7 @@ interface Health {
   host: string
   dataRootSet: boolean
   dataRootOk: boolean
+  configErrors?: ConfigError[]
 }
 
 export const agentClient = {
@@ -273,7 +280,7 @@ export const agentClient = {
     if (!h || h.agent !== 'rootline') return { kind: 'not_running' }
     if (h.apiVersion < MIN_AGENT_API || compareVersions(h.version, MIN_AGENT_VERSION) < 0) return { kind: 'too_old', have: h.version, need: MIN_AGENT_VERSION }
     if (!h.paired) return { kind: 'not_paired', host: h.host, version: h.version }
-    return { kind: 'connected', host: h.host, user: h.user, version: h.version, dataRootSet: h.dataRootSet, dataRootOk: h.dataRootOk }
+    return { kind: 'connected', host: h.host, user: h.user, version: h.version, dataRootSet: h.dataRootSet, dataRootOk: h.dataRootOk, configErrors: h.configErrors ?? [] }
   },
 
   pairStart(): Promise<{ expiresInS: number }> {
