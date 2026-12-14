@@ -52,7 +52,7 @@ from oscilloscope.drivers.errors import OscilloscopeError, UnsupportedFeature
 from oscilloscope.drivers.registry import driver_factory
 from oscilloscope.drivers.simulated_driver import CP_LEVELS, SimulatedOscilloscopeDriver
 from oscilloscope.iec61851 import DISCLAIMER, load_limits
-from oscilloscope.measurements import MEASUREMENTS, compare, software_measurements
+from oscilloscope.measurements import compare, software_measurements
 from oscilloscope.models.instrument import InstrumentInfo
 from oscilloscope.models.session import EventCategory, EventLevel, SessionStatus
 from oscilloscope.models.settings import ChannelSettings, TimebaseSettings, TriggerSettings

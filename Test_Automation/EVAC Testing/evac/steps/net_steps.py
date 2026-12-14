@@ -705,7 +705,7 @@ def _request(rms: Any, msg: str) -> None:
     try:
         rms.request(msg, wait=False)
     except Exception:
-        pass  # reviewed: fire-and-forget request: the step checks the answer
+        log.debug("fire-and-forget request: the step checks the answer", exc_info=True)  # reviewed
 
 
 # ----------------------------------------------------------------------------- snapshots

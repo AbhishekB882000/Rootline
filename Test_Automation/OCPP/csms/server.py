@@ -87,10 +87,14 @@ def public_refusal(station_id: str | None, allowed: list[str]) -> str | None:
     return None
 
 
-PASSWORD_SECRET = "ocpp.basicPassword"  # in %APPDATA%\\Rootline\\secrets.json, never in settings
+PASSWORD_SECRET = (
+    "ocpp.basicPassword"  # in %APPDATA%\\Rootline\\secrets.json, never in settings
+)
 
 
-def id_refusal(station_id: str | None, allowed: list[str], accept_any: bool) -> str | None:
+def id_refusal(
+    station_id: str | None, allowed: list[str], accept_any: bool
+) -> str | None:
     """Why a charger ID is refused at the handshake, or None [B5-003].
 
     Only the chargers under test may connect: the IDs in Settings > Allowed charger IDs,
@@ -110,8 +114,10 @@ def id_refusal(station_id: str | None, allowed: list[str], accept_any: bool) -> 
     return None
 
 
-def password_refusal(headers, station_id: str | None, password: str | None) -> str | None:
-    """OCPP security profile 1: HTTP Basic with user = charge point ID. None = accepted."""
+def password_refusal(
+    headers, station_id: str | None, password: str | None
+) -> str | None:
+    """OCPP security profile 1: HTTP Basic, user = charge point ID. None = accepted."""
     if not password:
         return (
             "Require password is on but no password is set. Set it under Settings, "
@@ -221,9 +227,15 @@ class LoggedProtocol(WebSocketServerProtocol):
         refused = self._csms.handshake_refusal(station_id, request_headers)
         if refused:
             status, reason = refused
-            who = f"the public address ({self._csms.tunnel.relay})" if public and self._csms.tunnel else remote
+            who = (
+                f"the public address ({self._csms.tunnel.relay})"
+                if public and self._csms.tunnel
+                else remote
+            )
             self._csms.refuse(where, station_id, who, path, reason)
-            headers = [("WWW-Authenticate", 'Basic realm="OCPP"')] if status == 401 else []
+            headers = (
+                [("WWW-Authenticate", 'Basic realm="OCPP"')] if status == 401 else []
+            )
             text = b"Unknown charge point ID\n" if status == 404 else b"Unauthorized\n"
             return http.HTTPStatus(status), headers, text
         return await super().process_request(path, request_headers)
@@ -287,7 +299,8 @@ class CsmsServer:
     def __init__(self, store, host=None, port=DEFAULT_PORT, tunnel=None):
         """``host``: None = the bench adapter from the CSMS network settings, plus
         127.0.0.1 for the public address relay (netsel.csms_bind) [B5-003]. Tests pass
-        127.0.0.1. ``tunnel``: the PublicTunnel, if any (its connections are told apart)."""
+        127.0.0.1. ``tunnel``: the PublicTunnel, if any (its connections are told
+        apart)."""
         self.store = store
         self.host = host
         # What it listens on now, and why chargers on the bench network can't reach it
@@ -345,7 +358,8 @@ class CsmsServer:
 
     def handshake_refusal(self, station_id, headers) -> tuple[int, str] | None:
         """(HTTP status, reason) when the charger must be refused before the WebSocket
-        opens, else None. A missing or malformed ID is left to _refusal, which says why."""
+        opens, else None. A missing or malformed ID is left to _refusal, which says
+        why."""
         if not station_id:
             return None
         reason = id_refusal(
@@ -368,7 +382,9 @@ class CsmsServer:
     def refuse(self, where, station_id, remote, path, reason) -> None:
         LOGGER.warning("refused charger id %s from %s: %s", station_id, remote, reason)
         self.store.refused(remote, path[:200], reason)
-        self.net(where, f"refused charger id {station_id} from {remote}: {reason}", "problem")
+        self.net(
+            where, f"refused charger id {station_id} from {remote}: {reason}", "problem"
+        )
 
     def _hosts(self) -> list[str]:
         """Where to listen; sets bind_problem when the bench network can't be used."""
@@ -405,7 +421,11 @@ class CsmsServer:
             LOGGER.warning(netsel.ALL_NETWORKS_WARNING)
             self.net("Local", netsel.ALL_NETWORKS_WARNING, "problem")
         if self.bind_problem:
-            self.net("Local", f"Chargers on the bench network can't connect: {self.bind_problem}", "problem")
+            self.net(
+                "Local",
+                f"Chargers on the bench network can't connect: {self.bind_problem}",
+                "problem",
+            )
 
     def rebind(self) -> None:
         """Listen again with the current network settings. Open connections are closed;
@@ -422,7 +442,9 @@ class CsmsServer:
 
     async def _listen(self, hosts: list[str]):
         if self.port == 0 and len(hosts) > 1:  # one port for every address
-            probe = await websockets.serve(lambda ws: None, hosts[0], 0)  # reviewed-bind: netsel.csms_bind
+            probe = await websockets.serve(  # reviewed-bind: netsel.csms_bind
+                lambda ws: None, hosts[0], 0
+            )
             self.port = probe.sockets[0].getsockname()[1]
             probe.close()
             await probe.wait_closed()
@@ -570,8 +592,7 @@ class CsmsServer:
         if protocol is None:
             offered = websocket.request_headers.get("Sec-WebSocket-Protocol")
             return (
-                f"Unsupported subprotocol {offered!r} "
-                "(expected ocpp1.6 or ocpp2.0.1)"
+                f"Unsupported subprotocol {offered!r} (expected ocpp1.6 or ocpp2.0.1)"
             )
         if not station_id:
             return f"No charge point ID in the URL path {websocket.path[:100]!r}"

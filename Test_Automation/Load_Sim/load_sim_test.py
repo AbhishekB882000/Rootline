@@ -17,12 +17,11 @@ import shutil
 import struct
 import sys
 import tempfile
-import threading
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-import can                      # noqa: E402
+import can                      # noqa: E402, F401 - fail at once when python-can is missing
 import smr_can as S             # noqa: E402
 import auto_load as AL          # noqa: E402
 import ble_link                 # noqa: E402

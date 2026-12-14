@@ -12,6 +12,7 @@ app hasn't got yet is left empty.
 """
 from __future__ import annotations
 
+import logging
 import datetime as _dt
 import threading
 import time
@@ -21,6 +22,8 @@ from typing import Any, Dict, List, Optional
 from rootline_common import timeutil
 
 from datafiles import RotatingCsv, unique_stem
+
+log = logging.getLogger(__name__)
 
 SMR_FIELDS = ["connected", "answering", "no_ack", "dc_v", "dc_a", "dc_w", "port_v", "ac_ab_v", "ac_bc_v",
               "ac_ca_v", "ac_hz", "ac_w", "temp_c", "limit_set", "sys_limit_sent", "cutoff_v", "vout_set", "reg1108",
@@ -65,8 +68,8 @@ class DataRecorder:
             self.pdf_error = f"PDF summary failed: {exc}"
         try:
             self.sim.bus._note("Recording: " + (f"PDF summary: {self.pdf_path}" if self.pdf_path else self.pdf_error), "SYS")
-        except Exception:  # reviewed: the note is only for the screen log; the PDF result is in snapshot()
-            pass
+        except Exception:
+            log.debug("the note is only for the screen log; the PDF result is in snapshot()", exc_info=True)  # reviewed
 
     def _run(self) -> None:
         nxt = time.monotonic()

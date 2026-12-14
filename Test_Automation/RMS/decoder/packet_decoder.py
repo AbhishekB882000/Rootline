@@ -183,7 +183,7 @@ def decode_packet(topic: str, payload, field_map: dict, overrides=None) -> dict:
     for key in sorted(seen, key=sort_key):
         try:
             records.append(decode_field(key, seen[key], field_map, overrides))
-        except Exception as error:
+        except Exception as error:  # noqa: BLE001 - one bad field is reported, the rest decode
             render_errors += 1
             packet["errors"].append(f"{key} could not be decoded: {error}")
 

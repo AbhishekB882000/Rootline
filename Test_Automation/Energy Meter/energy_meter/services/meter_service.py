@@ -19,6 +19,7 @@ Values are shown stale (never as current) while communication is down.
 """
 from __future__ import annotations
 
+import logging
 import threading
 import time
 from collections.abc import Callable
@@ -33,6 +34,8 @@ from ..config.loader import Communication, MeterConfig
 from ..decoders.register_decoder import DecodeError, decode
 from ..diagnostics.communication_logger import CommunicationLogger
 from .measurement import INVALID, NO_DATA, STALE, UNSUPPORTED, VALID, Measurement, MeterSnapshot
+
+log = logging.getLogger(__name__)
 
 CONNECTED, CONNECTING, COMM_ERROR, RECOVERING, STOPPED, DISCONNECTED = (
     "connected", "connecting", "comm_error", "recovering", "stopped", "disconnected")
@@ -276,8 +279,8 @@ class MeterService:
         if self._on_update is not None:
             try:
                 self._on_update(self.snapshot())
-            except Exception:                              # noqa: BLE001 - a consumer must not stop polling
-                pass  # reviewed: a failing display callback must not stop polling
+            except Exception:
+                log.debug("a failing display callback must not stop polling", exc_info=True)  # reviewed
 
     # ---- the standard data --------------------------------------------------------
 

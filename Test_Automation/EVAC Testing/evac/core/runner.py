@@ -28,7 +28,7 @@ from typing import Any, Callable
 from .. import netmode, paths
 from ..catalogue import Catalogue, TestDef, compile_test
 from ..clock import Clock
-from ..expr import Arg, Call, Parsed, dotted, evaluate, source
+from ..expr import Call, Parsed, evaluate, source
 from ..profile import SIM_DEFAULTS
 from ..util import fmt
 from . import registry
@@ -301,7 +301,7 @@ class Watchdog(threading.Thread):
                     vals = vals if isinstance(vals, list) else [vals]
                     current = max([float(v) for v in vals] + ([current] if current is not None else []))
                 except Exception:
-                    pass  # reviewed: an optional meter reading: the check goes on with the values it has
+                    log.debug("an optional meter reading: the check goes on with the values it has", exc_info=True)  # reviewed
         if temp is not None and not (-30.0 <= float(temp) <= 140.0):
             temp = None                      # an open/shorted NTC is a sensor fault, not a temperature
         return current, temp
@@ -495,7 +495,7 @@ class Runner:
             if self.rc.drivers.available("uart"):
                 self.rc.uart_run_mark = 0
         except Exception:
-            pass  # reviewed: no UART driver: nothing to reset
+            log.debug("no UART driver: nothing to reset", exc_info=True)  # reviewed
 
     def shutdown(self) -> None:
         for t in (self.watchdog, self.monitor):
@@ -506,7 +506,7 @@ class Runner:
             if load is not None:
                 load.off()
         except Exception:
-            pass  # reviewed: best-effort load OFF in cleanup: the driver logs its own errors
+            log.debug("best-effort load OFF in cleanup: the driver logs its own errors", exc_info=True)  # reviewed
         self.rc.drivers.close_all()
         if self.bench is not None:
             self.bench.stop()
@@ -756,7 +756,7 @@ class Runner:
                 try:
                     load.off()
                 except Exception:
-                    pass  # reviewed: best-effort load OFF in cleanup: the driver logs its own errors
+                    log.debug("best-effort load OFF in cleanup: the driver logs its own errors", exc_info=True)  # reviewed
         rc.current = None
 
     def _csms_baseline(self, ctx: TestContext) -> None:

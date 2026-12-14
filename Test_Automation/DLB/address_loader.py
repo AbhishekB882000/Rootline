@@ -153,7 +153,7 @@ class AddressLoader:
             if not self.defs:
                 raise ValueError("no sheet has byte offset rows")
             self.source = f"Excel ({self.path.name})"
-        except Exception as exc:  # any unreadable workbook means the fallback, as documented
+        except Exception as exc:  # noqa: BLE001 - any unreadable workbook means the fallback, as documented
             self.error = "" if isinstance(exc, FileNotFoundError) else str(exc)
             self.defs = [_static_def()]
             self.source = STATIC_SOURCE

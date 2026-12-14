@@ -53,7 +53,7 @@ def command(command_id: str) -> Any:
     try:
         return reg.by_id(command_id)
     except Exception:
-        pass  # reviewed: not in the Bluetooth ATE registry: the caller falls back to the built-in item
+        log.debug("not in the Bluetooth ATE registry: the caller falls back to the built-in item", exc_info=True)  # reviewed
     try:
         code = int(str(command_id), 0)
     except ValueError:

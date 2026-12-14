@@ -4,7 +4,7 @@ from __future__ import annotations
 from typing import Any
 
 from .. import paths
-from ..core.errors import MissingConfig, NotMeasured, StepFailed
+from ..core.errors import MissingConfig, StepFailed
 from ..core.registry import step
 from ..expr import Arg
 from ..util import as_number

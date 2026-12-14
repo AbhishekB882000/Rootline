@@ -6,7 +6,7 @@ from typing import Any
 
 from ..core.errors import NotMeasured
 from ..core.registry import judge, value
-from ..expr import Arg, Symbol
+from ..expr import Arg
 from ..util import as_number, fmt
 from .common import J, flatten, val
 

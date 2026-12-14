@@ -1,6 +1,7 @@
 """The session against a separate fake MQTTX process, through the real web routes."""
 
 import json
+import queue
 import sys
 import time
 from pathlib import Path
@@ -62,7 +63,7 @@ class Rig:
         while time.monotonic() < end:
             try:
                 message = self.messages.get(timeout=0.1)
-            except Exception:
+            except queue.Empty:
                 continue
             if message["type"] == kind and all(
                 message.get(k) == v for k, v in match.items()

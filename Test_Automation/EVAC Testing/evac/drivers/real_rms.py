@@ -236,7 +236,7 @@ class RmsDriver(RmsBase):
             try:
                 self.session.stop()
             except Exception:
-                pass  # reviewed: stopping the RMS session at close: it ends itself when the run ends
+                log.debug("stopping the RMS session at close: it ends itself when the run ends", exc_info=True)  # reviewed
         self.session = None
 
     def connected(self) -> bool:

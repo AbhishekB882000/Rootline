@@ -177,9 +177,11 @@ def bind_problems(rel: str, source: str) -> list[str]:
         if not m:
             continue
         call = _call_text(lines, i, m.start())
-        if ALL_INTERFACES.search(call) and MARK not in line:
+        # the marker may sit on any line of the call: a formatter can move the comment
+        marked = any(MARK in ln for ln in lines[i:i + call.count("\n") + 1])
+        if ALL_INTERFACES.search(call) and not marked:
             found.append(f"{rel}:{i + 1}: listens on every network: {line.strip()}")
-        elif not (LOOPBACK.search(call) or (host_ok and re.search(r"\bHOST\b", call)) or MARK in line):
+        elif not (LOOPBACK.search(call) or (host_ok and re.search(r"\bHOST\b", call)) or marked):
             found.append(f"{rel}:{i + 1}: bind address is not 127.0.0.1 or netsel.csms_bind: {line.strip()}")
     return found
 

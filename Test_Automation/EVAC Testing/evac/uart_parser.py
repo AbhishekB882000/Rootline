@@ -13,6 +13,7 @@ known patterns (``config/uart_patterns.json``) into ``state``, and lets steps se
 collect. Searches also try each pair of adjacent lines joined, for splits it could not undo."""
 from __future__ import annotations
 
+import logging
 import re
 import threading
 from collections import deque
@@ -21,6 +22,8 @@ from typing import Any, Callable
 
 from . import paths
 from .util import coerce, read_json
+
+log = logging.getLogger(__name__)
 
 _TS = re.compile(r"(?:^|\r?\n)\d{2}-\d{2}-\d{4} \d{2}:\d{2}:\d{2}\.\d{3} \[(?:RX|TX)\] - ")
 _MARKERS = re.compile(r"<CR><LF>|<LF><CR>|<CR>|<LF>")
@@ -183,7 +186,7 @@ class UartParser:
             try:
                 self.on_line(line)
             except Exception:
-                pass  # reviewed: a listener error must not stop the UART reader
+                log.debug("a listener error must not stop the UART reader", exc_info=True)  # reviewed
 
     def _extract(self, line: Line) -> None:
         text = line.text

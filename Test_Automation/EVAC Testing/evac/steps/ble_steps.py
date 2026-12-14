@@ -2,15 +2,18 @@
 live_current...) or command ids from the Bluetooth module's list ('0x1D')."""
 from __future__ import annotations
 
+import logging
 import ast
 from typing import Any
 from urllib.parse import urlparse
 
 from .. import ble_items
-from ..core.errors import MissingConfig, NotMeasured, Rejected, StepFailed
+from ..core.errors import MissingConfig, NotMeasured, StepFailed
 from ..core.registry import step
 from ..expr import Arg
 from ..util import as_number
+
+log = logging.getLogger(__name__)
 
 PROVISIONING = {"serial_no", "mac", "calibration"}      # deliberately written: never auto-restored
 #: the charger's OCPP server address. Restoring it after each test (config.restore) sent the charger back
@@ -177,7 +180,7 @@ def ble_reconnect(ctx: Any) -> None:
     try:
         drv.disconnect()
     except Exception:
-        pass  # reviewed: disconnect before a reboot: the link may already be down
+        log.debug("disconnect before a reboot: the link may already be down", exc_info=True)  # reviewed
     last: Exception | None = None
     end = ctx.now() + float(ctx.param("boot_wait_s", 60)) + 30
     while ctx.now() < end:
@@ -208,7 +211,7 @@ def ble_scan(ctx: Any, var: Arg, name: Arg) -> None:
     try:
         drv.disconnect()
     except Exception:
-        pass  # reviewed: disconnect before a reboot: the link may already be down
+        log.debug("disconnect before a reboot: the link may already be down", exc_info=True)  # reviewed
     adv = str(name.value(ctx)) if name.string is None else name.text
     t = drv.scan(adv, float(ctx.param("ble_scan_timeout_s", 30)))
     if t is None:

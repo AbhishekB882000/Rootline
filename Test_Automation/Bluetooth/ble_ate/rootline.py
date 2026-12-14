@@ -100,7 +100,7 @@ def _warn(parent: Any, text: str) -> None:
     try:
         from PySide6.QtWidgets import QMessageBox
         QMessageBox.warning(parent, "Rootline data folder", text)
-    except Exception:  # no GUI (tests, console): the log has it
+    except Exception:  # noqa: BLE001 - no GUI (tests, console): the log has it
         logger.warning("%s", text)
 
 

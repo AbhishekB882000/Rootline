@@ -22,7 +22,6 @@ from .. import __version__, catalogue as catalogue_mod, netmode, paths
 from ..core import registry
 from ..core.errors import EvacError
 from ..core.events import EventBus
-from ..core.model import Verdict
 from ..core.results import list_runs
 from ..profile import (INSTRUMENT_DEFAULTS, RUN_DEFAULTS, blank, effective_limits, is_selected, list_profiles,
                        load_profile, merged, save_profile, validate)

@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import struct
 import sys
-import time
 import unittest
 from pathlib import Path
 

@@ -23,6 +23,7 @@ not completed.
 """
 from __future__ import annotations
 
+import logging
 import random
 import threading
 import time
@@ -37,6 +38,8 @@ import logfile
 import recovery as R
 import smr_can as SMR
 from datafiles import RotatingCsv, unique_stem
+
+log = logging.getLogger(__name__)
 
 DEFAULTS: Dict[str, Any] = {
     "v_min": 300.0, "v_max": 400.0, "v_step": 50.0,
@@ -256,7 +259,7 @@ class TestRun(R.HeldRun):
         try:
             self.sim.bus._note("AC test: " + text, "SYS")
         except Exception:
-            pass  # reviewed: the note is for the screen log only
+            log.debug("the note is for the screen log only", exc_info=True)  # reviewed
 
     # -- applying a point ---------------------------------------------------
     def _apply(self, v: float, a: float) -> None:
@@ -280,7 +283,7 @@ class TestRun(R.HeldRun):
         try:
             s.set_mode(SMR.MODE_INVERTER)
         except Exception:
-            pass  # reviewed: inverter mode at cleanup: the module is already OFF
+            log.debug("inverter mode at cleanup: the module is already OFF", exc_info=True)  # reviewed
         s.commanded_mode = None
         s.setpoints = {}
 

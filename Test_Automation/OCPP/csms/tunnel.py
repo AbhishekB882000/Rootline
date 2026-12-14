@@ -252,7 +252,7 @@ class PublicTunnel:
         future = asyncio.run_coroutine_threadsafe(self._self_test(port, timeout), loop)
         try:
             return future.result(timeout * 2 + 5)
-        except Exception as error:  # the loop stopped meanwhile
+        except Exception as error:  # noqa: BLE001 - the loop stopped meanwhile
             return {"ok": False, "text": f"Test failed: {describe(error)}"}
 
     # The tunnel's own thread

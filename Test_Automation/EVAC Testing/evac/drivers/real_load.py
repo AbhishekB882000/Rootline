@@ -50,11 +50,11 @@ class LoadSimLoad(Driver):
             try:
                 self.bus.off_now()
             except Exception:
-                pass  # reviewed: best-effort OFF at close: the load also drops on its own link timeout
+                log.debug("best-effort OFF at close: the load also drops on its own link timeout", exc_info=True)  # reviewed
             try:
                 self.bus.close()
             except Exception:
-                pass  # reviewed: closing is best effort: the device or handle may already be gone
+                log.debug("closing is best effort: the device or handle may already be gone", exc_info=True)  # reviewed
         self.bus = None
 
     def connected(self) -> bool:

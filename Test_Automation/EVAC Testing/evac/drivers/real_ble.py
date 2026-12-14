@@ -36,7 +36,7 @@ def _uuids() -> tuple[str, str]:
             from ble_ate import config as bcfg  # type: ignore[import-not-found]
             return bcfg.SET_GATT_TX_CHAR, bcfg.SET_GATT_RX_CHAR
         except Exception:
-            pass  # reviewed: Bluetooth ATE not importable: the built-in UUIDs are used
+            log.debug("Bluetooth ATE not importable: the built-in UUIDs are used", exc_info=True)  # reviewed
     return "49535343-8841-43F4-A8D4-ECBE34729BB3", "49535343-1E4D-4BD9-BA61-23C647249616"
 
 
@@ -150,7 +150,7 @@ class BleakBle(Driver):
             try:
                 self._run(self.client.disconnect(), 15)
             except Exception:
-                pass  # reviewed: disconnect at close: the link may already be gone
+                log.debug("disconnect at close: the link may already be gone", exc_info=True)  # reviewed
         self.client = None
 
     def close(self) -> None:
@@ -652,7 +652,7 @@ class BleakBle(Driver):
                     try:
                         self.disconnect()
                     except Exception:
-                        pass  # reviewed: dropping a stale link: the next round connects afresh
+                        log.debug("dropping a stale link: the next round connects afresh", exc_info=True)  # reviewed
                     fails = 0
             time.sleep(3)
         return False

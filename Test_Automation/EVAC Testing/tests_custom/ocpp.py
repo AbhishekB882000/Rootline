@@ -1,15 +1,18 @@
 """OCPP judges and steps that need the mock CSMS's message log."""
 from __future__ import annotations
 
+import logging
 from typing import Any
 
 from evac.core.errors import NotMeasured, StepFailed
 from evac.core.registry import judge, step, value
-from evac.expr import Arg, Symbol
-from evac.ocpp.csms import CALL, CALLERROR
-from evac.steps.common import J, as_list, deep_eq, val
+from evac.expr import Arg
+from evac.ocpp.csms import CALLERROR
+from evac.steps.common import J, as_list, val
 from evac.steps.csms_steps import collected, server
 from evac.util import as_number, fmt
+
+log = logging.getLogger(__name__)
 
 
 def _flag(name: str, text: str) -> None:
@@ -125,7 +128,7 @@ def fw_unchanged_after_corrupt(ctx: Any) -> Any:
         try:
             now_v = ctx.drv("ble").read("fw_version")
         except Exception:
-            pass  # reviewed: the BLE version read is optional here: the OCPP value decides
+            log.debug("the BLE version read is optional here: the OCPP value decides", exc_info=True)  # reviewed
     # BootNotification carries 'B:<module>_M:<a.b.c.d>_EM1..' (D-33); BLE 0x52 just a.b.c.d
     same = str(now_v) == str(good_v) or (bool(now_v) and str(now_v) in str(good_v))
     return J(same, now_v, f"= {good_v}")

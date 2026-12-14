@@ -15,6 +15,7 @@ in flight at a time, and nothing here ever sends a SET.
 """
 from __future__ import annotations
 
+import logging
 import asyncio
 import dataclasses
 import json
@@ -24,6 +25,8 @@ import struct
 import sys
 import threading
 import time
+
+log = logging.getLogger(__name__)
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 BLE_ATE_DIR = os.environ.get("ROOTLINE_BLE_ATE_DIR") or os.path.normpath(os.path.join(HERE, "..", "Bluetooth"))
@@ -289,7 +292,7 @@ class BleLink:
             try:
                 self._call(self._disconnect()).result(ble_config.DISCONNECT_TIMEOUT_S + 2 if not IMPORT_ERROR else 5)
             except Exception:
-                pass  # reviewed: disconnect at close: the link may already be gone
+                log.debug("disconnect at close: the link may already be gone", exc_info=True)  # reviewed
             self._loop.call_soon_threadsafe(self._loop.stop)
             self._thread.join(5)
         if not self._thread.is_alive() and not self._loop.is_closed():
@@ -328,7 +331,7 @@ class BleLink:
             try:
                 await client.disconnect()
             except Exception:
-                pass  # reviewed: cleanup after a failed connect: that error is raised just below
+                log.debug("cleanup after a failed connect: that error is raised just below", exc_info=True)  # reviewed
             self._on_state("error", f"BLE connection to {address} failed: {error or type(error).__name__}")
             raise
         self._client, self._tx, self.address = client, tx, address
@@ -340,7 +343,7 @@ class BleLink:
             try:
                 await asyncio.wait_for(client.disconnect(), ble_config.DISCONNECT_TIMEOUT_S)
             except Exception:
-                pass  # reviewed: disconnect at close: the link may already be gone
+                log.debug("disconnect at close: the link may already be gone", exc_info=True)  # reviewed
             self._on_state("disconnected", "BLE disconnected.")
 
     def _on_disconnected(self, client):

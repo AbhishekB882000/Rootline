@@ -1072,7 +1072,7 @@ class TestScreenRoutes:
 
 
 class TestWhoCanConnect:
-    """P5 5.2 / 5.3: only the chargers under test, optionally with a password [B5-003]."""
+    """P5 5.2 / 5.3: only the chargers under test, maybe with a password [B5-003]."""
 
     @staticmethod
     async def refused_status(rig, station_id, **kwargs):
@@ -1110,14 +1110,24 @@ class TestWhoCanConnect:
             return {"Authorization": f"Basic {token}"}
 
         assert await self.refused_status(rig, "CP1") == 401
-        assert await self.refused_status(rig, "CP1", extra_headers=basic("CP1", "wrong")) == 401
-        assert await self.refused_status(rig, "CP1", extra_headers=basic("CP2", "s3cret-key")) == 401
+        assert (
+            await self.refused_status(rig, "CP1", extra_headers=basic("CP1", "wrong"))
+            == 401
+        )
+        assert (
+            await self.refused_status(
+                rig, "CP1", extra_headers=basic("CP2", "s3cret-key")
+            )
+            == 401
+        )
         async with rig.connect("CP1", extra_headers=basic("CP1", "s3cret-key")) as ws:
             assert (await ask(ws, "Heartbeat", {}))[0] == 3
         assert "s3cret-key" not in rig.log("CP1", "ocpp_messages.log")
 
     def test_the_startup_line_names_address_allow_list_and_auth(self, rig):
-        rig.store.update_settings({"accept_any_id": False, "allowed_ids": ["CP1", "CP2"]})
+        rig.store.update_settings(
+            {"accept_any_id": False, "allowed_ids": ["CP1", "CP2"]}
+        )
         line = rig.server.listen_line()
         assert line.startswith(f"CSMS listening on ws://127.0.0.1:{rig.server.port}")
         assert "allow-list=[CP1, CP2]" in line and line.endswith("auth=none")

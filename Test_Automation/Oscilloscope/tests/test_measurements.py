@@ -15,6 +15,7 @@ import helpers  # noqa: F401
 
 from oscilloscope.measurements import MeasurementConfig, levels, pwm, software_measurements, transition_times
 from oscilloscope.measurements.core import fft_frequency
+from oscilloscope.models.waveform import Waveform
 
 
 def trapezoid_pwm(freq: float, duty_pct: float, hi: float, lo: float, ramp: float, *, periods: float = 10.3,

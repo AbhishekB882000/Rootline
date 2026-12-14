@@ -7,7 +7,6 @@ import os
 import string
 import sys
 import threading
-from pathlib import Path
 
 import pytest
 

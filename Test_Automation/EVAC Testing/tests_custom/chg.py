@@ -4,14 +4,13 @@ from __future__ import annotations
 
 from typing import Any
 
-from evac.core.errors import MissingConfig, NotMeasured, StepFailed
-from evac.core.registry import judge, step
-from evac.expr import Arg, Symbol
-from evac.steps.common import J, flatten
+from evac.core.errors import MissingConfig, NotMeasured
+from evac.core.registry import step
+from evac.expr import Arg
 from evac.steps.session_steps import authorize, start_session, stop_session, tracker
 from evac.steps.signals import sample
 from evac.steps.values import Condition
-from evac.util import as_number, fmt
+from evac.util import as_number
 
 UART_CONDITIONS = {"wifi_connected": "_wifi_set_t", "eth_ip": "_eth_set_t", "lte_registered": None}
 

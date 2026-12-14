@@ -1,6 +1,7 @@
 """Network, RMS and FOTA tests (NET)."""
 from __future__ import annotations
 
+import logging
 from typing import Any
 
 from evac.core.errors import NotMeasured, StepFailed
@@ -8,7 +9,9 @@ from evac.core.registry import judge, step
 from evac.expr import Arg
 from evac.steps.common import J, as_list, val
 from evac.steps.values import version_of
-from evac.util import as_number, fmt
+from evac.util import as_number
+
+log = logging.getLogger(__name__)
 
 
 @step("expect_fail")
@@ -36,7 +39,7 @@ def wait_progress(ctx: Any, pct: Arg) -> None:
             if float(st.get("progress", 0)) >= want:
                 return True
         except Exception:
-            pass  # reviewed: status read failed: it is polled again until the timeout
+            log.debug("status read failed: it is polled again until the timeout", exc_info=True)  # reviewed
         if p is not None:
             v = p.state.get("fota_progress")
             return v is not None and float(v) >= want

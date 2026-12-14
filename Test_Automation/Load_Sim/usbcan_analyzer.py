@@ -22,6 +22,7 @@ serial loopback (see __main__).
 """
 from __future__ import annotations
 
+import logging
 import threading
 import time
 from collections import deque
@@ -31,6 +32,8 @@ import can
 import serial
 
 import logfile
+
+log = logging.getLogger(__name__)
 
 SERIAL_BAUD = 2_000_000
 SPEEDS = {1_000_000: 0x01, 800_000: 0x02, 500_000: 0x03, 400_000: 0x04, 250_000: 0x05,
@@ -157,7 +160,7 @@ class USBCANAnalyzerBus(can.BusABC):
         try:
             self._ser.close()
         except Exception:
-            pass  # reviewed: closing is best effort: the device or handle may already be gone
+            log.debug("closing is best effort: the device or handle may already be gone", exc_info=True)  # reviewed
 
 
 def open_bus(interface: str, channel, bitrate: int) -> can.BusABC:

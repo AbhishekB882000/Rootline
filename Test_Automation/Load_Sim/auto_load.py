@@ -38,6 +38,7 @@ over-current trips are). Only the operator ends the run.
 """
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass
 from decimal import Decimal, ROUND_DOWN
 import math
@@ -51,6 +52,8 @@ import recovery as R
 import smr_can as SMR
 from ble_link import (DEFAULT_RATED, PHASE_CURRENTS, PHASE_VOLTAGES, RATED_COMMANDS, REQUEST_RETRIES,
                       REQUEST_TIMEOUT_S, BleError)
+
+log = logging.getLogger(__name__)
 
 SINGLE_PHASE, THREE_PHASE = "single", "three"
 PHASE_NAMES = {SINGLE_PHASE: "Single-phase", THREE_PHASE: "Three-phase"}
@@ -517,7 +520,7 @@ class AutoLoad(R.HeldRun):
         try:
             self.sim.bus._note(self.log_prefix + text, "SYS")
         except Exception:
-            pass  # reviewed: the note is for the screen log only
+            log.debug("the note is for the screen log only", exc_info=True)  # reviewed
 
     # -- state --------------------------------------------------------------
     def where(self) -> str:

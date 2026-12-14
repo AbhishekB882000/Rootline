@@ -11,7 +11,7 @@ from typing import Any
 from ..core.errors import LinkError, MissingConfig, NotMeasured, StepFailed
 from ..core.registry import step
 from ..expr import Arg, Symbol
-from ..ocpp.csms import CALL, CALLERROR, CALLRESULT
+from ..ocpp.csms import CALL, CALLRESULT
 from ..util import as_number
 
 log = logging.getLogger(__name__)

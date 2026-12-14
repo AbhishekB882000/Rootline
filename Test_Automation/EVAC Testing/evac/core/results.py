@@ -27,8 +27,8 @@ from rootline_common.platform import pid_alive
 from rootline_common.session import close_stale
 
 from .. import paths
-from ..util import atomic_write_json, atomic_write_text, fmt, json_default, read_json
-from .model import TestResult, Verdict
+from ..util import atomic_write_json, atomic_write_text, json_default, read_json
+from .model import TestResult
 
 log = logging.getLogger(__name__)
 

@@ -5,8 +5,11 @@ meter (simulator/simulated_meter.py) plugs in the same way.
 """
 from __future__ import annotations
 
+import logging
 import time
 from dataclasses import dataclass
+
+log = logging.getLogger(__name__)
 
 try:
     import serial
@@ -76,5 +79,5 @@ class SerialTransport:
     def close(self) -> None:
         try:
             self._serial.close()
-        except Exception:                            # noqa: BLE001 - the port may already be gone
-            pass  # reviewed: closing is best effort: the device or handle may already be gone
+        except Exception:
+            log.debug("closing is best effort: the device or handle may already be gone", exc_info=True)  # reviewed

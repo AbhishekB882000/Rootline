@@ -140,7 +140,7 @@ class DriverSet:
                     try:
                         drv.close()
                     except Exception:
-                        pass  # reviewed: closing is best effort: the device or handle may already be gone
+                        log.debug("closing is best effort: the device or handle may already be gone", exc_info=True)  # reviewed
                     continue
                 if reasons:
                     self.run.alert(f"{name}: using the {impl} driver ({'; '.join(reasons)})")
@@ -213,5 +213,5 @@ def test_instrument(run: Any, name: str, settings: dict[str, Any]) -> tuple[bool
     try:
         drv.close()
     except Exception:
-        pass  # reviewed: closing is best effort: the device or handle may already be gone
+        log.debug("closing is best effort: the device or handle may already be gone", exc_info=True)  # reviewed
     return ok, msg

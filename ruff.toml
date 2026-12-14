@@ -1,0 +1,53 @@
+# One Ruff config for every Python tool (Phase 6, replaces OCPP/.flake8 and RMS/.flake8).
+#   Test_Automation\_common\.venv\Scripts\ruff.exe check Test_Automation
+# Every exception below has its reason on the line above it.
+
+line-length = 88                 # the old flake8 setting of OCPP and RMS
+target-version = "py312"
+extend-exclude = [
+    "**/.venv/**",
+    "**/node_modules/**",
+    "Test_Automation/OCPP/ocpp/**",          # the vendored OCPP library (generated from schemas)
+]
+
+[lint]
+# pycodestyle + pyflakes (what flake8 checked), plus Phase 6: no print (T20), no silent
+# try/except/pass (S110), no blind `except Exception` without a reason (BLE001).
+select = ["E", "W", "F", "T20", "S110", "BLE001"]
+ignore = [
+    "E203",                      # black's slice spacing (as the old flake8 configs)
+    "E731",                      # a lambda assigned to a name is used for short callbacks
+    "E741",                      # 'l' / 'I' names appear in protocol tables
+]
+
+[lint.per-file-ignores]
+# Style (E, W) was only enforced in OCPP and RMS before Phase 6; in the other tools only
+# pyflakes and the robustness rules apply until they are reformatted (not in this release).
+"Test_Automation/_common/**" = ["E", "W"]
+"Test_Automation/Bluetooth/**" = ["E", "W"]
+"Test_Automation/Calibration/**" = ["E", "W"]
+"Test_Automation/DLB/**" = ["E", "W"]
+"Test_Automation/EVAC Testing/**" = ["E", "W", "BLE001"]
+"Test_Automation/EV_Simulator/**" = ["E", "W"]
+"Test_Automation/Energy Meter/**" = ["E", "W"]
+"Test_Automation/Load_Sim/**" = ["E", "W", "BLE001"]
+"Test_Automation/Oscilloscope/**" = ["E", "W"]
+"Test_Automation/Serial/**" = ["E", "W"]
+"Test_Automation/Thermal_Logger/**" = ["E", "W", "T20"]
+# BLE001 in EVAC and Load_Sim: by design every instrument / step error is caught at the step,
+# driver or loop boundary and becomes that test's ERROR or a screen message, so a run never
+# crashes ("Never crashes", EVAC README; Load_Sim hardware loops). The handlers report the
+# exception text; Phase 6.3 logged the remaining silent ones.
+# T20 in Thermal_Logger: a console tool; its prompts and live table are its user interface.
+
+# Console programs whose printed output is the product (T20):
+"Test_Automation/EV_Simulator/main.py" = ["E", "W", "T20", "BLE001"]  # interactive relay console: prints any error and goes on
+"Test_Automation/DLB/dlb_monitor.py" = ["E", "W", "T20"]               # terminal monitor view
+"Test_Automation/Load_Sim/*_test.py" = ["E", "W", "BLE001", "T20"]    # console test scripts (py x_test.py)
+"Test_Automation/Load_Sim/simple_discharge.py" = ["E", "W", "BLE001", "T20"]   # console bench script
+"Test_Automation/Load_Sim/usbcan_analyzer.py" = ["E", "W", "BLE001", "T20"]    # console CAN dump
+"Test_Automation/EVAC Testing/tools/**" = ["E", "W", "BLE001", "T20"]  # command-line helpers
+"Test_Automation/OCPP/examples/**" = ["T20"]                            # demos print the frames on purpose
+"Test_Automation/OCPP/scripts/**" = ["T20"]                             # code generator CLI
+"Test_Automation/OCPP/tests/csms/oca_charger.py" = ["T20"]              # test charger CLI mode
+"Test_Automation/RMS/tests/fake_mqttx.py" = ["T20"]                     # stand-in CLI for MQTTX

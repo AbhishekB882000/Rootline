@@ -127,7 +127,7 @@ def create_app(store, server, on_exit: Callable[[], None] | None = None) -> Flas
             return (
                 jsonify(
                     ok=False,
-                    error="Each ID must be 1-48 visible characters, " "at most 20 IDs",
+                    error="Each ID must be 1-48 visible characters, at most 20 IDs",
                 ),
                 400,
             )
@@ -315,7 +315,10 @@ def create_app(store, server, on_exit: Callable[[], None] | None = None) -> Flas
             chosen = netsel.network_settings()
             problem = None
         except RootlineError as error:
-            chosen, problem = {"csmsAdapterIp": None, "allowAllInterfaces": False}, str(error)
+            chosen, problem = (
+                {"csmsAdapterIp": None, "allowAllInterfaces": False},
+                str(error),
+            )
         return {
             "adapter_ip": chosen["csmsAdapterIp"],
             "allow_all": chosen["allowAllInterfaces"],
@@ -367,7 +370,9 @@ def create_app(store, server, on_exit: Callable[[], None] | None = None) -> Flas
             return jsonify(ok=False, error=f"Invalid: {', '.join(bad)}"), 400
         if password:
             secretstore.put(PASSWORD_SECRET, password)
-        if {"allowed_ids", "accept_any_id", "require_password"} & set(values) or password:
+        if {"allowed_ids", "accept_any_id", "require_password"} & set(
+            values
+        ) or password:
             server.announce()
         return jsonify(ok=True)
 
@@ -380,10 +385,14 @@ def create_app(store, server, on_exit: Callable[[], None] | None = None) -> Flas
         if not isinstance(allow_all, bool) or not (
             adapter_ip is None or isinstance(adapter_ip, str)
         ):
-            return jsonify(ok=False, error="adapter_ip must be text, allow_all true or false"), 400
+            return jsonify(
+                ok=False, error="adapter_ip must be text, allow_all true or false"
+            ), 400
         known = {a["ip"] for a in netsel.list_adapters()}
         if adapter_ip and adapter_ip not in known:
-            return jsonify(ok=False, error=f"{adapter_ip} is not an adapter of this PC"), 400
+            return jsonify(
+                ok=False, error=f"{adapter_ip} is not an adapter of this PC"
+            ), 400
         netsel.save_network(adapter_ip, allow_all)
         server.rebind()
         return jsonify(ok=True, network=network_choice())

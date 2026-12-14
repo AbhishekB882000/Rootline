@@ -20,6 +20,7 @@ Protocol: "BEC/BEG Power Module CAN Communication Protocol V1.05" and the
 """
 from __future__ import annotations
 
+import logging
 import struct
 import threading
 import time
@@ -28,6 +29,8 @@ from typing import Any, Deque, Dict, List, Optional, Tuple
 
 import logfile
 from can_health import DRIVER_ERRORS, Reconnector, SendWatch, bus_state, wire_error_summary
+
+log = logging.getLogger(__name__)
 
 try:
     import can
@@ -332,11 +335,11 @@ class SMRBus:
         try:     # after the poll thread is gone, so two threads never send at once
             self._send_now(make_id(CMD_WRITE, self.addr), make_data((0x11, 0x10), OFF))
         except Exception:
-            pass  # reviewed: module OFF at close: the module also switches itself off after 10 s without frames
+            log.debug("module OFF at close: the module also switches itself off after 10 s without frames", exc_info=True)  # reviewed
         try:
             bus.shutdown()
         except Exception:
-            pass  # reviewed: closing is best effort: the device or handle may already be gone
+            log.debug("closing is best effort: the device or handle may already be gone", exc_info=True)  # reviewed
         self.bus = None
         self.commanded_on = False
         self._end_alarms("disconnected")
@@ -409,7 +412,7 @@ class SMRBus:
                 try:
                     self._note(f"Unexpected error in {loop.__name__} (it goes on): {type(exc).__name__}: {exc}", "ERR")
                 except Exception:
-                    pass  # reviewed: the error is already in last_error: the note is for the screen only
+                    log.debug("the error is already in last_error: the note is for the screen only", exc_info=True)  # reviewed
                 self._stop.wait(0.5)
 
     def _send_now(self, arb_id: int, data: bytes, poll: bool = False) -> None:
@@ -582,7 +585,7 @@ class SMRBus:
             try:
                 self.bus.shutdown()
             except Exception:
-                pass  # reviewed: closing a failed bus: it is reopened next
+                log.debug("closing a failed bus: it is reopened next", exc_info=True)  # reviewed
             try:
                 from usbcan_analyzer import open_bus
                 self.bus = open_bus(self.interface, self.channel, BITRATE)

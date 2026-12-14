@@ -8,7 +8,7 @@ from typing import Any
 
 from ..core.errors import InstrumentUnavailable, LinkError, NotMeasured, NotSupported, Rejected, StepFailed
 from ..core.registry import prop, step
-from ..expr import Arg, Symbol
+from ..expr import Arg
 from ..util import as_number
 
 log = logging.getLogger(__name__)

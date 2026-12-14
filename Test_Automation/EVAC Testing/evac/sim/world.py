@@ -1316,7 +1316,7 @@ class SimCharger:
                     if gen != self.boot_gen or not self.fota.get("active"):
                         return
                     self.fota["progress"] = p
-                    self._uart(tt, f"[BLE-DL] {p * 10} blocks" if via == "ble" else f"#exicom:[Read (248 bytes)... :o)")
+                    self._uart(tt, f"[BLE-DL] {p * 10} blocks" if via == "ble" else "#exicom:[Read (248 bytes)... :o)")
                     if drop_link_at is not None and p >= drop_link_at and not self.fota["dropped"]:
                         # the link drops: the charger aborts (EE AA) and stays on the old firmware;
                         # the fresh update the driver sends then completes

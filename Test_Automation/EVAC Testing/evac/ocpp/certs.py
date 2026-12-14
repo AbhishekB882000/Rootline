@@ -7,6 +7,7 @@ certificate for localhost, 127.0.0.1 and the configured host. Files live in
 reused until they expire. They are TEST credentials only."""
 from __future__ import annotations
 
+import logging
 import datetime as dt
 import ipaddress
 import socket
@@ -15,6 +16,8 @@ from pathlib import Path
 from rootline_common import timeutil
 
 from .. import paths
+
+log = logging.getLogger(__name__)
 
 
 def _names(host: str | None) -> list[str]:
@@ -43,7 +46,7 @@ def ensure(kind: str = "test_ca", host: str | None = None, folder: Path | None =
             if cert.not_valid_after_utc > timeutil.now().astimezone(dt.timezone.utc) + dt.timedelta(days=7):
                 return out
         except Exception:
-            pass  # reviewed: an unreadable or expiring test CA is made again below
+            log.debug("an unreadable or expiring test CA is made again below", exc_info=True)  # reviewed
 
     now = timeutil.now().astimezone(dt.timezone.utc)
     ca_key = ec.generate_private_key(ec.SECP256R1())

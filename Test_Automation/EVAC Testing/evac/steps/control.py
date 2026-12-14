@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 from typing import Any, Callable
 
-from ..core.errors import (InstrumentUnavailable, LinkError, MissingConfig, NotMeasured, Rejected,
+from ..core.errors import (LinkError, MissingConfig, NotMeasured, Rejected,
                            StepFailed)
 from ..core.model import Verdict
 from ..core.registry import step

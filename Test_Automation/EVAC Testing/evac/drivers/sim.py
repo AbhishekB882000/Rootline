@@ -425,7 +425,7 @@ class SimBle(SimDriver):
     def write_raw(self, item: str, payloads: list[bytes]) -> list[dict[str, Any]]:
         out = []
         for data in payloads:
-            w = self._ensure()
+            self._ensure()
             cmd = ble_items.command(item)
             k = ble_items.kind(cmd)
             rejected = False

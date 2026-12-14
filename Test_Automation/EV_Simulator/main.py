@@ -1,6 +1,8 @@
+import logging
 import asyncio
-import sys
 from pymodbus.client import ModbusSerialClient
+
+log = logging.getLogger(__name__)
 
 async def main():
     print("=== Custom I/O Card Relay Tool ===")
@@ -56,7 +58,7 @@ async def main():
                 async with modbus_lock:
                     await asyncio.to_thread(client.read_input_registers, 0x0001, count=1, device_id=slave_id)
             except Exception:
-                pass  # reviewed: keep-alive read: a failure is retried 2 s later; the control loop reports real errors
+                log.debug("keep-alive read: a failure is retried 2 s later; the control loop reports real errors", exc_info=True)  # reviewed
             await asyncio.sleep(2.0)
             
     keepalive_task = asyncio.create_task(keepalive())
