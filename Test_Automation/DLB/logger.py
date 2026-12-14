@@ -1,16 +1,21 @@
-"""TXT / CSV traffic logger with a background writer thread. See MD_Files/LOGGING.md."""
+"""TXT / CSV traffic logger with a background writer thread. See MD_Files/LOGGING.md.
+
+The file is ``{stem}.txt`` / ``{stem}.csv`` (plus ``_<label>``) in the logging run's Rootline
+session folder. Writes go through ``SessionFile``: a failed write is counted, shown as LOGGING
+FAILED, marks the session failed and is retried once a minute [B3-001]."""
 from __future__ import annotations
 
-import csv
 import json
-import os
 import queue
 import threading
-from datetime import datetime
 from pathlib import Path
-from typing import Optional
+from typing import Any, Optional
+
+from rootline_common import naming, timeutil
+from rootline_common.datafile import SessionFile
 
 _STOP = object()
+CSV_HEADER = ["Timestamp", "Direction", "HEX", "Packet Name", "Decoded"]
 
 
 def _hex(data) -> str:
@@ -21,36 +26,49 @@ class DataLogger:
     def __init__(self):
         self.is_logging = False
         self.entry_count = 0
-        self.error_count = 0
-        self.last_error = ""
+        self._start_error = ""
         self._queue: queue.Queue = queue.Queue()
         self._thread: Optional[threading.Thread] = None
-        self._file = None
-        self._csv = None
-        self._path: Optional[Path] = None
+        self._out: Optional[SessionFile] = None
+        self._csv = False
 
-    def start(self, folder, filename, fmt="TXT") -> bool:
+    @property
+    def error_count(self) -> int:
+        return self._out.write_errors if self._out else 0
+
+    @property
+    def last_error(self) -> str:
+        return (self._out.last_error if self._out else None) or self._start_error
+
+    def failure(self) -> str:
+        """'LOGGING FAILED: ...' while writes are failing or have failed in this run, else ''."""
+        out = self._out
+        if out is None or not out.write_errors:
+            return ""
+        state = "writes are failing" if out.failing else "some lines were lost"
+        return (f"LOGGING FAILED: {out.last_error} ({out.write_errors} write error(s) since {out.since or '-'}; "
+                f"{state}). The session is marked failed.")
+
+    def start(self, session: Any, fmt: str = "TXT", label: str = "") -> bool:
+        """Create the log in ``session`` (a rootline_common Session). False: see last_error."""
         if self.is_logging:
             return True
-        self.last_error = ""
+        self._start_error = ""
         extension = "csv" if fmt == "CSV" else "txt"
-        stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-        folder = Path(folder)
+        tag = naming.safe_part(label)
+        name = f"{session.stem}_{tag}.{extension}" if tag else f"{session.stem}.{extension}"
+        self._csv = fmt == "CSV"
+        header = CSV_HEADER if self._csv else (
+            # the session's start time: the same clock read as the folder and file name [A3-004]
+            f"# DLB Monitor Log — started {timeutil.iso(session.start_time)}\n"
+            "# Format: Timestamp  [DIR]  HEX_bytes  PacketName  field=value ...\n")
         try:
-            folder.mkdir(parents=True, exist_ok=True)
-            self._path = self._unique_path(folder, f"{filename}_{stamp}", extension)
-            self._file = open(self._path, "x", encoding="utf-8", newline="")
+            self._out = SessionFile(session, name, header=header)
         except OSError as exc:
-            self.last_error = str(exc)
-            self.error_count += 1
+            self._start_error = exc.strerror or str(exc)
             return False
-        self._csv = None
-        if fmt == "CSV":
-            self._csv = csv.writer(self._file)
-            self._csv.writerow(["Timestamp", "Direction", "HEX", "Packet Name", "Decoded"])
-        else:
-            self._file.write(f"# DLB Monitor Log — started {datetime.now().isoformat(timespec='seconds')}\n")
-            self._file.write("# Format: Timestamp  [DIR]  HEX_bytes  PacketName  field=value ...\n\n")
+        if not self._csv:
+            self._out.write("\n")
         self.entry_count = 0
         self._queue = queue.Queue()
         self.is_logging = True
@@ -73,52 +91,27 @@ class DataLogger:
         self._queue.put((timestamp, direction, bytes(raw_bytes), packet_name, decoded or {}))
 
     def log_filename(self) -> str:
-        return self._path.name if self._path else ""
+        return self._out.path.name if self._out else ""
 
     def log_path(self) -> Optional[Path]:
-        return self._path
+        return self._out.path if self._out else None
 
-    @staticmethod
-    def open_log_folder(folder) -> None:
-        Path(folder).mkdir(parents=True, exist_ok=True)
-        os.startfile(str(folder))
-
-    @staticmethod
-    def _unique_path(folder: Path, stem: str, extension: str) -> Path:
-        path = folder / f"{stem}.{extension}"
-        suffix = 1
-        while path.exists():
-            path = folder / f"{stem}_{suffix}.{extension}"
-            suffix += 1
-        return path
-
-    def _write(self, entry) -> None:
+    def _write(self, entry) -> bool:
         ts, direction, raw, name, decoded = entry
         if self._csv:
-            self._csv.writerow([ts, direction, _hex(raw), name, json.dumps(decoded)])
-            return
+            return self._out.write_row([ts, direction, _hex(raw), name, json.dumps(decoded)])
         line = f"{ts}  [{direction}]  {_hex(raw)}"
         if name:
             line += f"  |  {name}"
         if decoded:
             line += "  |  " + "  ".join(f"{k}={v}" for k, v in decoded.items())
-        self._file.write(line + "\n")
+        return self._out.write_line(line)
 
     def _writer_loop(self) -> None:
         while True:
             entry = self._queue.get()
             if entry is _STOP:
                 break
-            try:
-                self._write(entry)
+            if self._write(entry):          # a failed write is counted by SessionFile
                 self.entry_count += 1
-                if self._queue.empty():
-                    self._file.flush()
-            except (OSError, ValueError) as exc:
-                self.error_count += 1
-                self.last_error = str(exc)
-        try:
-            self._file.close()
-        except OSError as exc:
-            self.error_count += 1
-            self.last_error = str(exc)
+        self._out.close()

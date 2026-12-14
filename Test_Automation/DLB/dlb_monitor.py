@@ -1,6 +1,6 @@
 """Standalone terminal monitor for Docklight .txt logs. Imports nothing from this project.
 
-    python dlb_monitor.py                    parse all logs in Logs/, then live-tail the newest
+    python dlb_monitor.py                    parse all logs in the dashboard's Read log folder, then tail the newest
     python dlb_monitor.py path/to/file.txt   a specific file
     python dlb_monitor.py --no-live          parse only, no tail
 """
@@ -13,8 +13,6 @@ import sys
 import time
 from pathlib import Path
 
-APP_DIR = Path(__file__).resolve().parent
-LOG_DIR = APP_DIR / "Logs"
 PKT_LEN = 25
 WIDTH = 66
 REDRAW_SECONDS = 1.0
@@ -29,7 +27,8 @@ GUN_STATE = {
 }
 WLC_MODE = {0: "PARALLEL", 1: "PRIORITY", 2: "SEQUENTIAL"}
 _RX_LINE = re.compile(
-    r"^(\d{2}-\d{2}-\d{4} \d{2}:\d{2}:\d{2}\.\d{3})\s+\[RX\]\s*-?\s*"
+    r"^(\d{2}-\d{2}-\d{4} \d{2}:\d{2}:\d{2}\.\d{3}|\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}(?:[+-]\d{2}:\d{2}|Z)?)"
+    r"\s+\[RX\]\s*-?\s*"
     r"((?:[0-9A-Fa-f]{2}\s+)*[0-9A-Fa-f]{2})\s*(?:\|.*)?$"
 )
 
@@ -208,11 +207,26 @@ def _read_all(path: Path, state: MonitorState) -> int:
     return end
 
 
+def default_folder():
+    """The dashboard's Read log folder (config.json tools.DLB.watch_folder), or None."""
+    try:
+        from rootline_common import config
+        from rootline_common.errors import ConfigError
+    except ImportError:
+        return None
+    try:
+        saved = config.tool_settings("DLB").get("watch_folder")
+    except ConfigError as exc:
+        print(f"Settings not read: {exc}")
+        return None
+    return Path(saved) if saved else None
+
+
 def main(argv=None) -> int:
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     parser = argparse.ArgumentParser(description="DLB intercharger log monitor")
-    parser.add_argument("file", nargs="?", help="log file (default: every .txt in Logs/)")
+    parser.add_argument("file", nargs="?", help="log file (default: every .txt in the Read log folder)")
     parser.add_argument("--no-live", action="store_true", help="parse only, don't tail the file")
     args = parser.parse_args(argv)
 
@@ -222,9 +236,13 @@ def main(argv=None) -> int:
             print(f"File not found: {args.file}")
             return 1
     else:
-        files = sorted(LOG_DIR.glob("*.txt"), key=lambda p: p.stat().st_mtime) if LOG_DIR.is_dir() else []
+        folder = default_folder()
+        if folder is None:
+            print("No log folder: give a file, or set the Read log folder in the DLB dashboard's Settings.")
+            return 1
+        files = sorted(folder.glob("*.txt"), key=lambda p: p.stat().st_mtime) if folder.is_dir() else []
         if not files:
-            print(f"No .txt files in {LOG_DIR}")
+            print(f"No .txt files in {folder}")
             return 1
 
     state = MonitorState()

@@ -3,8 +3,9 @@ from __future__ import annotations
 
 import queue
 import threading
-from datetime import datetime
 from typing import Callable, List, Optional
+
+from rootline_common import timeutil
 
 try:
     import serial
@@ -18,8 +19,8 @@ _PARITY = {"None": "N", "Even": "E", "Odd": "O", "Mark": "M", "Space": "S"}
 
 
 def timestamp() -> str:
-    now = datetime.now()
-    return now.strftime("%d-%m-%Y %H:%M:%S.") + f"{now.microsecond // 1000:03d}"
+    """ISO 8601 with milliseconds and the UTC offset, e.g. 2026-12-14T09:30:05.123+05:30 [A3-005]."""
+    return timeutil.iso(timeutil.now())
 
 
 def list_ports() -> List[str]:

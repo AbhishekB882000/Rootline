@@ -61,7 +61,8 @@ class SettingsDialog(QDialog):
         comm_form.addRow("Stop bits", self.stopbits)
         comm_form.addRow("Parity", self.parity)
 
-        self.folder = QLineEdit(str(settings.log_folder()))
+        self.folder = QLineEdit(settings.get("watch_folder"))
+        self.folder.setPlaceholderText("Where Docklight writes its .txt logs (read only)")
         browse = QPushButton("Browse")
         browse.clicked.connect(self._browse)
         folder_row = QHBoxLayout()
@@ -76,8 +77,8 @@ class SettingsDialog(QDialog):
 
         logs = QGroupBox("Log settings")
         log_form = QFormLayout(logs)
-        log_form.addRow("Log folder", folder_row)
-        log_form.addRow("File name", self.filename)
+        log_form.addRow("Read log folder", folder_row)
+        log_form.addRow("File label (optional)", self.filename)
         log_form.addRow("Format", self.log_format)
         log_form.addRow("", self.auto_connect)
         log_form.addRow("", self.auto_log)
@@ -105,7 +106,7 @@ class SettingsDialog(QDialog):
         self.port.setCurrentText(selected)
 
     def _browse(self) -> None:
-        folder = QFileDialog.getExistingDirectory(self, "Log folder", self.folder.text())
+        folder = QFileDialog.getExistingDirectory(self, "Read log folder", self.folder.text())
         if folder:
             self.folder.setText(folder)
 
@@ -118,7 +119,7 @@ class SettingsDialog(QDialog):
             "databits": int(self.databits.currentText()),
             "stopbits": self.stopbits.currentText(),
             "parity": self.parity.currentText(),
-            "log_folder": self.folder.text().strip(),
+            "watch_folder": self.folder.text().strip(),
             "log_filename": self.filename.text().strip(),
             "log_format": self.log_format.currentText(),
             "auto_connect": self.auto_connect.isChecked(),

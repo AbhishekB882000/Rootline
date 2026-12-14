@@ -10,8 +10,13 @@ from tests.helpers import FakeSerial, docklight_line, frame
 from address_loader import AddressLoader
 from command_scheduler import Command, CommandScheduler
 from logger import DataLogger
-from monitor_session import TX_MONITORING, TX_NOT_CONNECTED, MonitorSession
-from settings_manager import DEFAULT_LOG_FOLDER, SettingsManager
+from monitor_session import DATA_ROOT_NOT_SET, TX_MONITORING, TX_NOT_CONNECTED, MonitorSession
+from rootline_common import config as rl_config
+from rootline_common.session import Session, read_index
+from rootline_common.testing import sessions, snapshot, temp_rootline
+from settings_manager import SettingsManager
+
+TOOL_DIR = Path(__file__).resolve().parents[1]
 
 TS = "26-08-2026 12:44:05.123"
 
@@ -30,10 +35,13 @@ class SessionCase(unittest.TestCase):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.folder = Path(temp.name)
-        self.logs = self.folder / "Logs"
+        rootline = temp_rootline(self.folder)            # config.json and data folder: never the real ones
+        _cfg, self.root = rootline.__enter__()
+        self.addCleanup(rootline.__exit__, None, None, None)
+        self.logs = self.folder / "Logs"                 # Docklight's logs, read by Read log folder
         self.logs.mkdir()
         settings = SettingsManager(self.folder / "settings.json").load()
-        settings.set("log_folder", str(self.logs))
+        settings.set("watch_folder", str(self.logs))
         self.serial = FakeSerial()
         self.session = MonitorSession(settings, self.serial, AddressLoader("missing.xlsx"))
         self.addCleanup(self.session.shutdown)
@@ -142,8 +150,11 @@ class RealSerialThreadTest(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
+        rootline = temp_rootline(Path(temp.name))
+        rootline.__enter__()
+        self.addCleanup(rootline.__exit__, None, None, None)
         settings = SettingsManager(Path(temp.name) / "settings.json").load()
-        settings.update({"log_folder": temp.name, "mode": "send_receive"})
+        settings.update({"watch_folder": temp.name, "mode": "send_receive"})
         self.session = MonitorSession(settings, loader=AddressLoader("missing.xlsx"))
         self.addCleanup(self.session.shutdown)
 
@@ -280,7 +291,10 @@ class LoggerTest(SessionCase):
         self.serial.rx_callback(b"\x01" + frame(addr=6), TS)
         self.session.stop_log()
         text = path.read_text(encoding="utf-8")
-        self.assertRegex(path.name, r"^dlb_log_\d{8}_\d{6}\.txt$")
+        self.assertEqual(path.name, f"{path.parent.name}.txt")
+        self.assertRegex(path.name, r"^DLB_COM9_\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}_UTC[+-]\d{4}\.txt$")
+        started = json.loads((path.parent / "session.json").read_text("utf-8"))["start"]
+        self.assertIn(f"started {started}", text)                              # one clock read [A3-004]
         self.assertIn("  |  DLB Status Packet  |  addr=6", text)
         self.assertIn("gun=CHARGING", text)
         self.assertEqual(self.session.logger.entry_count, 2)
@@ -288,6 +302,7 @@ class LoggerTest(SessionCase):
         self.session.disconnect()
         self.session.clear()
         self.packets.clear()
+        self.session.settings.set("watch_folder", str(path.parent))            # replay our own log
         self.session.watch_dir()
         self.assertTrue(wait_until(lambda: self.packets))
         self.assertEqual(self.packets[0]["addr"], 6)
@@ -312,15 +327,90 @@ class LoggerTest(SessionCase):
         logger = DataLogger()
         names = []
         for _ in range(2):
-            self.assertTrue(logger.start(self.logs, "x"))
-            names.append(logger.log_filename())
+            self.assertTrue(logger.start(Session.start("DLB", "COM9"), label="x"))
+            names.append(logger.log_path())
             logger.stop()
         self.assertNotEqual(*names)
+        self.assertTrue(all(p.name.endswith("_x.txt") for p in names))
 
     def test_nothing_is_written_when_not_logging(self):
         logger = DataLogger()
         logger.log_raw(TS, "RX", b"\x01")
         self.assertEqual(logger.entry_count, 0)
+
+
+class RootlineSessionTest(SessionCase):
+    """One logging run = one DLB session: {dataRoot}\\DLB\\<YYYY-MM>\\<stem>\\."""
+
+    def status_of(self, folder):
+        return json.loads((folder / "session.json").read_text("utf-8"))
+
+    def test_start_stop_completed_and_nothing_in_the_install_folder(self):
+        before = snapshot(TOOL_DIR)
+        self.session.connect(port="COM9")
+        ok, name = self.session.start_log()
+        self.assertTrue(ok, name)
+        [folder] = sessions(self.root, "DLB")
+        self.assertEqual(self.status_of(folder)["status"], "running")
+        self.assertEqual(self.status_of(folder)["meta"]["port"], "COM9")
+        self.serial.rx_callback(frame(addr=2), TS)
+        self.session.stop_log()
+        doc = self.status_of(folder)
+        self.assertEqual((doc["status"], doc["summary"]["entries"]), ("completed", 1))
+        self.assertEqual([e["status"] for e in read_index(self.root)], ["completed"])
+        self.assertEqual(snapshot(TOOL_DIR), before)
+
+    def test_disconnect_completes_and_a_lost_port_fails(self):
+        self.session.connect(port="COM9")
+        self.session.start_log()
+        self.session.disconnect()
+        self.session.connect(port="COM9")
+        self.session.start_log()
+        self.serial.error_callback("COM9: device removed")
+        first, second = sessions(self.root, "DLB")
+        self.assertEqual(self.status_of(first)["status"], "completed")
+        doc = self.status_of(second)
+        self.assertEqual((doc["status"], doc["summary"]["reason"]), ("failed", "COM9: device removed"))
+
+    def test_shutdown_aborts(self):
+        self.session.start_log()
+        self.session.shutdown()
+        [folder] = sessions(self.root, "DLB")
+        self.assertEqual(self.status_of(folder)["status"], "aborted")
+
+    def test_no_data_folder_no_log(self):
+        rl_config.save({**rl_config.load(), "dataRoot": None})
+        ok, message = self.session.start_log()
+        self.assertFalse(ok)
+        self.assertEqual(self.session.last_log_error, DATA_ROOT_NOT_SET)
+        self.assertFalse(self.session.logger.is_logging)
+        self.assertEqual(sessions(self.root, "DLB"), [])
+
+    def test_write_error_shows_logging_failed_and_fails_the_session(self):
+        class Broken:
+            def write(self, text):
+                raise OSError(28, "No space left on device")
+
+            def flush(self):
+                pass
+
+            def close(self):
+                pass
+
+        self.session.connect(port="COM9")
+        self.session.start_log()
+        self.session.logger._out._fh = Broken()
+        self.serial.rx_callback(frame(addr=2), TS)
+        self.assertTrue(wait_until(lambda: self.session.status()["log_error"]))
+        self.assertIn("LOGGING FAILED: No space left on device", self.session.status()["log_error"])
+        folder = self.session.run.dir
+        self.session.stop_log()
+        self.assertEqual(self.status_of(folder)["status"], "failed")
+
+    def test_label_is_added_to_the_file_name(self):
+        self.session.update_settings({"log_filename": "site A"})
+        self.session.start_log()
+        self.assertTrue(self.session.logger.log_filename().endswith("_site-A.txt"))
 
 
 class SchedulerTest(unittest.TestCase):
@@ -388,11 +478,28 @@ class SettingsTest(unittest.TestCase):
         self.assertEqual((settings.get("baud"), settings.get("parity")), (9600, "None"))
         self.assertIsNone(settings.get("new_key"))
 
-    def test_log_folder_from_another_pc_falls_back(self):
-        settings = SettingsManager(self.path)
-        self.path.write_text("x")
-        settings.set("log_folder", str(self.path / "child"))  # a path under a file can't be created
-        self.assertEqual(settings.log_folder(), DEFAULT_LOG_FOLDER)
+    def test_old_settings_log_folder_becomes_the_watch_folder(self):
+        self.path.write_text(json.dumps({"log_folder": "E:\\Docklight", "log_filename": "dlb_log"}))
+        settings = SettingsManager(self.path).load()
+        self.assertEqual(settings.watch_folder(), Path("E:\\Docklight"))
+        self.assertEqual(settings.get("log_filename"), "")
+        self.assertIsNone(settings.get("log_folder"))
+
+    def test_no_watch_folder_no_fallback(self):
+        self.assertIsNone(SettingsManager(self.path).load().watch_folder())
+
+    def test_config_json_and_one_time_migration(self):
+        import settings_manager
+        from unittest import mock
+        with temp_rootline(self.path.parent), \
+                mock.patch.object(settings_manager, "OLD_SETTINGS_FILE", self.path):
+            self.path.write_text(json.dumps({"baud": 9600, "log_folder": "E:\\Docklight"}))
+            settings = SettingsManager().load()
+            self.assertEqual((settings.get("baud"), settings.watch_folder()), (9600, Path("E:\\Docklight")))
+            self.assertFalse(self.path.exists())                               # renamed *.migrated
+            settings.set("baud", 19200)
+            self.assertTrue(settings.save())
+            self.assertEqual(rl_config.tool_settings("DLB")["baud"], 19200)
 
 
 if __name__ == "__main__":

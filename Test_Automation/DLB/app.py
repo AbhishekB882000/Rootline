@@ -2,26 +2,30 @@
 from __future__ import annotations
 
 import argparse
-import atexit
 import json
+import logging
+import os
 import socket
 import sys
 import threading
 import urllib.request
 import webbrowser
 from pathlib import Path
-from urllib.parse import urlsplit
 
 from flask import Flask, jsonify, render_template, request
 from flask_socketio import SocketIO, emit
+from rootline_common import paths as rl_paths
+from rootline_common import ui as rl_ui
+from rootline_common import web as rl_web
+from rootline_common.errors import DataRootNotSet, DataRootUnavailable
 
-from monitor_session import MonitorSession
-from settings_manager import BAUDS, PARITIES, STOPBITS
+from monitor_session import DATA_ROOT_FIX, DATA_ROOT_NOT_SET, MonitorSession
+from settings_manager import BAUDS, CODE, PARITIES, STOPBITS
 
 HOST = "127.0.0.1"
 DEFAULT_PORT = 5000
 STATUS_SECONDS = 0.25
-LOCAL_HOSTS = {"127.0.0.1", "localhost"}
+log = logging.getLogger("dlb")
 
 APP_DIR = Path(__file__).resolve().parent
 app = Flask(__name__, template_folder=str(APP_DIR / "templates"), static_folder=str(APP_DIR / "static"))
@@ -47,15 +51,17 @@ def _body() -> dict:
     return data if isinstance(data, dict) else {}
 
 
-@app.before_request
-def _local_only():
-    """The API opens a port on real hardware, so it answers only pages served from this app."""
-    if urlsplit(f"//{request.host}").hostname not in LOCAL_HOSTS:
-        return jsonify(ok=False, error="Forbidden"), 403
-    origin = request.headers.get("Origin")
-    if origin and urlsplit(origin).netloc != request.host:
-        return jsonify(ok=False, error="Forbidden"), 403
-    return None
+# The API opens a port on real hardware, so it answers only pages served from this app
+# (Host, Origin, and JSON-only POSTs).
+rl_web.local_only(app)
+
+
+@app.errorhandler(Exception)
+def _unexpected(exc):
+    from werkzeug.exceptions import HTTPException
+    if isinstance(exc, HTTPException):
+        return exc
+    return rl_web.error_response(exc, log)
 
 
 @app.get("/")
@@ -85,7 +91,10 @@ def api_disconnect():
 def api_settings_get():
     values = session.settings.all()
     values.pop("commands", None)
-    values["log_folder"] = str(session.settings.log_folder())
+    try:
+        values["data_root"] = str(rl_paths.data_root())       # read only: set in the portal
+    except DataRootNotSet:
+        values["data_root"] = ""
     return jsonify(values)
 
 
@@ -105,7 +114,31 @@ def api_ports():
 @app.post("/api/log/start")
 def api_log_start():
     ok, detail = session.start_log()
-    return jsonify(ok=True, filename=detail) if ok else jsonify(ok=False, error=detail)
+    if ok:
+        return jsonify(ok=True, filename=detail, session_dir=str(session.run.dir) if session.run else "")
+    if session.last_log_error == DATA_ROOT_NOT_SET:
+        return jsonify(ok=False, error=DATA_ROOT_NOT_SET, message=detail, fix=DATA_ROOT_FIX), 412
+    return jsonify(ok=False, error=detail)
+
+
+@app.post("/api/data-root/pick")
+def api_data_root_pick():
+    """The page's "Choose data folder" button: a folder dialog on this PC (same checks as the portal)."""
+    try:
+        root = rl_ui.require_data_root()
+    except DataRootNotSet:
+        return jsonify(ok=False, error="No data folder chosen")
+    except DataRootUnavailable as exc:
+        return jsonify(ok=False, error=str(exc))
+    return jsonify(ok=True, data_root=str(root))
+
+
+@app.post("/api/shutdown")
+def api_shutdown():
+    """Stop from the Rootline agent: end a logging run as 'aborted', then stop the server."""
+    _on_exit("stopped from Rootline")
+    threading.Timer(0.3, os._exit, args=(0,)).start()
+    return jsonify(ok=True)
 
 
 @app.post("/api/log/stop")
@@ -212,6 +245,24 @@ def _already_running(port: int) -> bool:
         return False
 
 
+_exit_lock = threading.Lock()
+_exited = False
+
+
+def _on_exit(reason: str = "closed (console window, logoff or shutdown)") -> None:
+    """Once: stop the port and the scheduler, end a logging run as 'aborted', unregister."""
+    global _exited
+    with _exit_lock:
+        if _exited:
+            return
+        _exited = True
+    from rootline_common import runinfo
+    try:
+        session.shutdown(reason)
+    finally:
+        runinfo.unregister(CODE)
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description="DLB Intercharger Monitor web dashboard")
     parser.add_argument("--port", type=int, default=DEFAULT_PORT)
@@ -228,7 +279,14 @@ def main(argv=None) -> int:
         print(f"Port {args.port} is used by another program. Run with --port to choose another.")
         return 1
 
-    atexit.register(session.shutdown)
+    from rootline_common import applog, lifecycle, runinfo
+    try:
+        applog.setup(CODE)                   # %LOCALAPPDATA%\\Rootline\\Logs\\DLB.log
+    except OSError as exc:
+        logging.basicConfig(level=logging.INFO)
+        log.error("File logging disabled: %s", exc)
+    lifecycle.install_shutdown(_on_exit)
+    runinfo.register(CODE, url=url, shutdown_url=f"{url}/api/shutdown")
     session.startup()
     socketio.start_background_task(_status_pump)
     if not args.no_browser:

@@ -18,11 +18,13 @@
   }
 
   async function api(path, method = 'POST', body) {
+    // every POST/PUT/DELETE is JSON: the server refuses anything else (rootline_common.web.local_only)
+    const send = method !== 'GET' ? (body || {}) : undefined;
     try {
       const response = await fetch(path, {
         method,
-        headers: body ? { 'Content-Type': 'application/json' } : undefined,
-        body: body ? JSON.stringify(body) : undefined,
+        headers: send ? { 'Content-Type': 'application/json' } : undefined,
+        body: send ? JSON.stringify(send) : undefined,
       });
       return await response.json();
     } catch {
@@ -134,7 +136,9 @@
     if (errs) errs.parentElement.classList.toggle('alert', s.total_errs > 0);
     setText('connect', s.connected ? 'Disconnect' : 'Connect');
     setText('log-toggle', s.logging ? 'Stop logging' : 'Start logging');
-    setText('log-file', s.logging ? `Logging to ${s.log_file}` : '');
+    setText('log-file', s.logging ? `Logging to ${s.session_dir}\\${s.log_file}` : '');
+    const failed = $('log-failed');
+    if (failed) { failed.hidden = !s.log_error; failed.textContent = s.log_error || ''; }
     setText('loader-status', `Packet definitions: ${s.addr_loader}`);
     const note = $('tx-note');
     if (note) {
@@ -163,12 +167,20 @@
     }));
   });
   on('watch', 'click', async () => report(await api('/api/watch_dir')));
+  async function startLog() {
+    const result = await api('/api/log/start');
+    const pick = $('pick-root');
+    if (pick) pick.hidden = result.error !== 'data_root_not_set';
+    if (result.error === 'data_root_not_set') { toast(result.message, true); return; }
+    if (report(result).ok) toast(`Logging to ${result.session_dir}`);
+  }
   on('log-toggle', 'click', async () => {
     if (status.logging) report(await api('/api/log/stop'));
-    else {
-      const result = report(await api('/api/log/start'));
-      if (result.ok) toast(`Logging to ${result.filename}`);
-    }
+    else await startLog();
+  });
+  on('pick-root', 'click', async () => {
+    const result = report(await api('/api/data-root/pick'));
+    if (result.ok) { $('pick-root').hidden = true; await startLog(); }
   });
   on('log-open', 'click', async () => report(await api('/api/log/open')));
   on('clear', 'click', async () => report(await api('/api/clear')));

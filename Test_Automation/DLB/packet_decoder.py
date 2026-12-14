@@ -21,8 +21,10 @@ GUN_STATE = {
 WLC_MODE = {0: "PARALLEL", 1: "PRIORITY", 2: "SEQUENTIAL"}
 
 # Docklight writes "ts [RX] - AA BB"; our own TXT log writes "ts  [RX]  AA BB  |  name  |  fields".
+# ts: Docklight's "26-08-2026 12:43:26.123", or ours, ISO 8601 "2026-08-26T12:43:26.123+05:30".
 _RX_LINE = re.compile(
-    r"^(\d{2}-\d{2}-\d{4} \d{2}:\d{2}:\d{2}\.\d{3})\s+\[RX\]\s*-?\s*"
+    r"^(\d{2}-\d{2}-\d{4} \d{2}:\d{2}:\d{2}\.\d{3}|\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}(?:[+-]\d{2}:\d{2}|Z)?)"
+    r"\s+\[RX\]\s*-?\s*"
     r"((?:[0-9A-Fa-f]{2}\s+)*[0-9A-Fa-f]{2})\s*(?:\|.*)?$"
 )
 

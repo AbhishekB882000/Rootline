@@ -20,6 +20,9 @@ from PyQt5.QtWidgets import (
     QWidget,
 )
 
+from rootline_common import ui as rl_ui
+from rootline_common.errors import DataRootNotSet, DataRootUnavailable
+
 from log_viewer import LogViewer
 from monitor_session import MonitorSession
 from send_command_dialog import CommandPanel
@@ -298,7 +301,9 @@ class MainWindow(QMainWindow):
         self.log_button.setText("Stop logging" if status["logging"] else "Start logging")
         text = status["mode"]
         if status["logging"]:
-            text += f"    Logging to {status['log_file']}"
+            text += f"    Logging to {status['session_dir']}\\{status['log_file']}"
+        if status["log_error"]:
+            text += f"    {status['log_error']}"
         self.state_label.setText(text)
         self.kpis["chargers"].setText(str(len(status["chargers"]) - status["noise"]))
         for key in ("total_pkts", "total_errs", "noise", "tx_count", "rx_bytes"):
@@ -350,6 +355,13 @@ class MainWindow(QMainWindow):
         if self.session.logger.is_logging:
             self.session.stop_log()
         else:
+            try:
+                rl_ui.require_data_root(parent=self)    # asks for the data folder the first time
+            except DataRootNotSet:
+                return
+            except DataRootUnavailable as exc:
+                QMessageBox.warning(self, "Logging", str(exc))
+                return
             ok, detail = self.session.start_log()
             if not ok:
                 QMessageBox.warning(self, "Logging", detail)
@@ -386,19 +398,29 @@ class MainWindow(QMainWindow):
                 "cmd_panel_visible": not self.cmd_panel.isHidden(),
             }
         )
-        self.session.shutdown()
+        self.session.shutdown("window closed")
         super().closeEvent(event)
 
 
 def main() -> int:
+    from rootline_common import applog, lifecycle, runinfo
+    try:
+        applog.setup("DLB")
+    except OSError as exc:
+        print(f"File logging disabled: {exc}", file=sys.stderr)
     app = QApplication(sys.argv)
     app.setStyleSheet(STYLE)
     session = MonitorSession()
     window = MainWindow(session)
+    lifecycle.install_shutdown(session.shutdown)
+    runinfo.register("DLB")
     window.show()
     if session.settings.get("auto_connect"):
         session.startup()
-    return app.exec_()
+    try:
+        return app.exec_()
+    finally:
+        runinfo.unregister("DLB")
 
 
 if __name__ == "__main__":

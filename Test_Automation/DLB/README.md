@@ -14,7 +14,31 @@ From `.venv\Scripts\python.exe`:
 | `dlb_monitor_gui.py` | Desktop GUI |
 | `dlb_monitor.py [file] [--no-live]` | Terminal monitor for log files |
 
-No hardware to hand? Set the COM port to `loop://` in `settings.json` and the mode to Send/Receive. Anything you send comes straight back as received data, so sending a valid frame shows a charger card.
+No hardware to hand? Set the COM port to `loop://` in Settings and the mode to Send/Receive. Anything you send comes straight back as received data, so sending a valid frame shows a charger card.
+
+## Where are my files?
+
+In your Rootline data folder: `{dataRoot}\DLB\<YYYY-MM>\<session>\`. Set or change it in the
+portal under Settings. **Start logging** (or *Start logging when a port connects*) starts a session;
+without a data folder nothing is logged and the page offers **Choose data folder**:
+
+```
+DLB\2026-12\DLB_COM5_2026-12-14_09-30-05_UTC+0530\
+    DLB_COM5_2026-12-14_09-30-05_UTC+0530.txt   (or .csv; "_<label>" added when a label is set)
+    session.json                                start, end, status, port, baud, mode, entries
+```
+
+Lines carry ISO 8601 times with the UTC offset (`2026-12-14T09:30:05.123+05:30`); the header's
+start time is the same clock read as the folder name. **Stop logging** or **Disconnect** = completed,
+the port lost = failed (with the reason), the console window closed or Stop from Rootline = aborted.
+A write error shows **LOGGING FAILED** and marks the session failed; writing is retried once a
+minute. **Open session folder** opens the current or last one.
+
+**Read log folder** reads Docklight's `.txt` logs from the folder set as *Read log folder* in
+Settings (only read, never written). There is no default: an old `log_folder` setting becomes it,
+unless it pointed inside the program folder. Our own `.txt` logs can be replayed too: point it at a
+session folder. Settings live in `config.json` (an old `settings.json` here is moved there once and
+renamed `*.migrated`).
 
 ## Test
 
@@ -26,10 +50,11 @@ No hardware to hand? Set the COM port to `loop://` in `settings.json` and the mo
 
 | Topic | Specification | This build | Why |
 |---|---|---|---|
-| Folders | `D:\Automation\DLB\...` | Next to the code; `log_folder` empty means `Logs/` | Must work on any PC |
+| Folders | `D:\Automation\DLB\...` | Logs in the Rootline data folder; Docklight logs read from *Read log folder* | Nothing is written in the program folder |
 | Transmit | `mode` is only described as the "operating mode" | **Monitoring mode refuses all TX**; use Send/Receive | So a monitor can't disturb a live network by accident |
 | Shared state | Globals in `app.py` | `monitor_session.py`, used by web and GUI | The GUI gets the same behaviour without a second copy |
 | Log file input | Inside `app.py` | `file_reader.py` | Same reason |
+| Timestamps | Docklight's `dd-mm-yyyy hh:mm:ss.mmm` | ISO 8601 with the UTC offset in our logs; both formats are read | Files from different PCs and timezones sort correctly |
 | `raw_entry` | One per received chunk | One per frame, plus one per run of non-frame bytes | A frame split across two chunks stays on one line |
 | `status_update` | After every packet | At most 4 per second | Packets can arrive hundreds of times a second |
 | Bad checksum | Skip 25 bytes | Resume at a header found inside the bad frame | A cut frame doesn't lose the good frame after it |

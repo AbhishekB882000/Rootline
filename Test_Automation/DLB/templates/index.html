@@ -28,9 +28,11 @@
       <button id="connect" class="btn btn-primary" type="button">Connect</button>
       <button id="watch" class="btn btn-secondary" type="button">Read log folder</button>
       <button id="log-toggle" class="btn btn-secondary" type="button">Start logging</button>
-      <button id="log-open" class="btn btn-secondary" type="button">Open folder</button>
+      <button id="pick-root" class="btn btn-primary" type="button" hidden>Choose data folder</button>
+      <button id="log-open" class="btn btn-secondary" type="button">Open session folder</button>
       <button id="clear" class="btn btn-secondary" type="button">Clear</button>
       <span id="log-file" class="meta"></span>
+      <span id="log-failed" class="meta" style="color:var(--color-critical,#DC2626);font-weight:600" hidden></span>
     </section>
 
     <section class="kpis" aria-label="Session">
@@ -105,11 +107,12 @@
         </label>
       </div>
       <p class="overline">Logging</p>
-      <label>Log folder <input name="log_folder" type="text"></label>
-      <label>File name <input name="log_filename" type="text"></label>
+      <label>Data folder (set in the Rootline portal) <input name="data_root" type="text" readonly></label>
+      <label>Label added to the file name (optional) <input name="log_filename" type="text"></label>
       <label>Format
         <select name="log_format"><option>TXT</option><option>CSV</option></select>
       </label>
+      <label>Read log folder (Docklight's .txt logs, read only) <input name="watch_folder" type="text"></label>
       <label class="check"><input name="auto_connect" type="checkbox"> Connect to this port on startup</label>
       <label class="check"><input name="auto_log" type="checkbox"> Start logging when a port connects</label>
       <p id="loader-status" class="meta"></p>

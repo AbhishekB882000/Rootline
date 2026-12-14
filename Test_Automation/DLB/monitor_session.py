@@ -5,9 +5,15 @@ callbacks, which run on background threads, and poll take_status_dirty() to refr
 """
 from __future__ import annotations
 
+import logging
 import threading
 from pathlib import Path
 from typing import Callable, Dict, Optional, Tuple
+
+from rootline_common import paths as rl_paths
+from rootline_common import platform as rl_platform
+from rootline_common.errors import DataRootNotSet, DataRootUnavailable
+from rootline_common.session import Session
 
 from address_loader import AddressLoader
 from command_scheduler import Command, CommandScheduler
@@ -23,8 +29,12 @@ from packet_decoder import (
     summary_text,
 )
 from serial_manager import SerialManager, list_ports, timestamp
-from settings_manager import SettingsManager, validate
+from settings_manager import CODE, SettingsManager, validate
 
+log = logging.getLogger(__name__)
+
+DATA_ROOT_NOT_SET = "data_root_not_set"
+DATA_ROOT_FIX = "Choose the Rootline data folder (Choose data folder, or the portal's Settings), then start logging again."
 TX_MONITORING = "Monitoring mode is listen-only. Switch the mode to Send/Receive to transmit."
 TX_NOT_CONNECTED = "Not connected"
 
@@ -50,6 +60,9 @@ class MonitorSession:
         self._reader: Optional[LogFileReader] = None
         self._file_name = ""
         self._status_dirty = threading.Event()
+        self.run: Optional[Session] = None          # the logging run's Rootline session
+        self.last_run_dir: Optional[Path] = None
+        self.last_log_error = ""                    # DATA_ROOT_NOT_SET when Start logging had no data folder
         self._reset_state()
 
     def _reset_state(self) -> None:
@@ -180,6 +193,8 @@ class MonitorSession:
                 "baud": stats["baud"],
                 "logging": self.logger.is_logging,
                 "log_file": self.logger.log_filename() if self.logger.is_logging else "",
+                "log_error": self.logger.failure(),
+                "session_dir": str(self.run.dir) if self.run else "",
                 "addr_loader": self.loader.status,
                 "chargers": seen,
                 "first_ts": self._first_ts,
@@ -220,20 +235,26 @@ class MonitorSession:
             reason = self.serial.last_error
             self._status_dirty.set()
             return False, f"Failed to open {port}" + (f": {reason}" if reason else "")
-        if self.settings.get("auto_log"):
-            self.start_log()
+        if self.settings.get("auto_log") and not self.logger.is_logging:
+            ok, detail = self.start_log()
+            if not ok:
+                self.on_error(f"Logging not started: {detail}")
         self._status_dirty.set()
         return True, ""
 
     def disconnect(self) -> None:
+        """Closing the port also ends a logging run (session completed)."""
         self.scheduler.stop_all()
         self.serial.disconnect()
         self._flush_partial(log=True)
+        self.stop_log()
         self._status_dirty.set()
 
     def _on_serial_error(self, message: str) -> None:
+        """The port was lost: a logging run ends as failed, with the reason."""
         self.scheduler.stop_all()
         self._flush_partial(log=True)
+        self._end_log("failed", message)
         self._status_dirty.set()
         self.on_error(message)
 
@@ -244,10 +265,12 @@ class MonitorSession:
     # ---- Log file input ---------------------------------------------------------------------
 
     def watch_dir(self) -> Tuple[bool, str]:
-        """Replay the logs in the log folder, then tail the newest. Not while the port is open."""
+        """Replay the .txt logs in the Read log folder, then tail the newest. Not while the port is open."""
         if self.serial.connected:
             return False, "Disconnect the serial port first"
-        folder = self.settings.log_folder()
+        folder = self.settings.watch_folder()
+        if folder is None:
+            return False, "Set the Read log folder (where Docklight writes its .txt logs) in Settings first"
         exclude = self._own_log()
         files = text_logs(folder, exclude)
         if not files:
@@ -292,20 +315,77 @@ class MonitorSession:
     # ---- Logging ----------------------------------------------------------------------------
 
     def start_log(self) -> Tuple[bool, str]:
-        ok = self.logger.start(
-            self.settings.log_folder(),
-            self.settings.get("log_filename"),
-            self.settings.get("log_format"),
-        )
+        """Start a logging run: a DLB session (device = the COM port) and its log file.
+        No data folder: (False, reason) and last_log_error = DATA_ROOT_NOT_SET; nothing is written."""
+        if self.logger.is_logging:
+            return True, self.logger.log_filename()
+        self.last_log_error = ""
+        port = self.serial.port if self.serial.connected else self.settings.get("port")
+        meta = {"port": port, "baud": self.settings.get("baud"), "mode": self.settings.get("mode"),
+                "format": self.settings.get("log_format"), "connected": bool(self.serial.connected)}
+        try:
+            run = Session.start(CODE, port, meta=meta)
+        except DataRootNotSet:
+            self.last_log_error = DATA_ROOT_NOT_SET
+            return False, "No Rootline data folder is set: every log goes there. " + DATA_ROOT_FIX
+        except DataRootUnavailable as exc:
+            return False, str(exc)
+        except OSError as exc:
+            return False, f"Could not create the session: {exc}"
+        if not self.logger.start(run, self.settings.get("log_format"), self.settings.get("log_filename")):
+            reason = self.logger.last_error
+            try:
+                run.finish("failed", {"reason": f"log file not created: {reason}"})
+            except OSError as exc:
+                log.error("Could not record the end of the session: %s", exc)
+            self._status_dirty.set()
+            return False, f"Could not create the log file: {reason}"
+        with self._lock:
+            self.run = run
         self._status_dirty.set()
-        return ok, self.logger.log_filename() if ok else self.logger.last_error
+        return True, self.logger.log_filename()
 
     def stop_log(self) -> None:
+        self._end_log("completed")
+
+    def _end_log(self, status: str, reason: str = "") -> None:
+        """Stop the writer, then end the session (a write error already made it 'failed')."""
         self.logger.stop()
+        with self._lock:
+            run, self.run = self.run, None
+        if run is None:
+            return
+        self.last_run_dir = run.dir
+        summary = {"entries": self.logger.entry_count, "write_errors": self.logger.error_count}
+        if reason:
+            summary["reason"] = reason
+        try:
+            if status == "aborted":
+                run.abort(reason)
+            else:
+                run.finish(status, summary)
+        except OSError as exc:
+            log.error("Could not record the end of the session: %s", exc)
         self._status_dirty.set()
 
+    def session_folder(self) -> Optional[Path]:
+        """The running session's folder, else the last one, else {dataRoot}\\DLB (None: no data folder)."""
+        if self.run is not None:
+            return self.run.dir
+        if self.last_run_dir is not None and self.last_run_dir.is_dir():
+            return self.last_run_dir
+        try:
+            folder = rl_paths.data_root() / CODE
+        except DataRootNotSet:
+            return None
+        return folder if folder.is_dir() else None
+
     def open_log_folder(self) -> None:
-        self.logger.open_log_folder(self.settings.log_folder())
+        """Open the session folder. OSError when there is none yet or it can't be opened."""
+        folder = self.session_folder()
+        if folder is None:
+            raise FileNotFoundError("No session yet: start logging first")
+        rl_platform.open_folder(folder)
 
     def clear(self) -> None:
         with self._lock:
@@ -409,8 +489,9 @@ class MonitorSession:
             return
         self.watch_dir()
 
-    def shutdown(self) -> None:
+    def shutdown(self, reason: str = "closed (console window, logoff or shutdown)") -> None:
+        """The app is closing: a logging run still open ends as 'aborted' (its file is kept)."""
         self.stop_watching()
         self.scheduler.stop_all()
         self.serial.disconnect()
-        self.logger.stop()
+        self._end_log("aborted", reason)

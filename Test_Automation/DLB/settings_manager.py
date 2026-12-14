@@ -2,12 +2,20 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 from copy import deepcopy
 from pathlib import Path
+from typing import Optional
 
+from rootline_common import config as rl_config
+from rootline_common import migrate
+from rootline_common.errors import ConfigError
+
+CODE = "DLB"                                   # {dataRoot}\\DLB\\<YYYY-MM>\\<session>\\
 APP_DIR = Path(__file__).resolve().parent
-DEFAULT_LOG_FOLDER = APP_DIR / "Logs"
+OLD_SETTINGS_FILE = APP_DIR / "settings.json"  # before Rootline 1.0; moved to config.json once
+log = logging.getLogger(__name__)
 
 DEFAULTS = {
     "mode": "monitoring",
@@ -18,8 +26,8 @@ DEFAULTS = {
     "parity": "None",
     "parity_char": "?",
     "flow_control": "None",
-    "log_folder": "",  # empty means the Logs folder next to this file
-    "log_filename": "dlb_log",
+    "watch_folder": "",  # Read log folder: where Docklight writes its .txt logs (read only)
+    "log_filename": "",  # optional label added to the session's log file name
     "log_format": "TXT",
     "auto_connect": False,
     "auto_log": False,
@@ -54,7 +62,7 @@ def _valid(key: str, value) -> bool:
     if key == "baud":
         return isinstance(value, int) and not isinstance(value, bool) and value > 0
     if key == "log_filename":
-        return isinstance(value, str) and bool(value.strip()) and not set(value) & set('\\/:*?"<>|')
+        return isinstance(value, str) and not set(value) & set('\\/:*?"<>|')
     if key == "parity_char":
         return isinstance(value, str) and len(value) == 1
     return isinstance(value, type(DEFAULTS[key]))
@@ -73,24 +81,58 @@ def validate(values: dict) -> tuple:
     return clean, bad
 
 
+def _upgrade(stored: dict) -> dict:
+    """Settings from before Rootline 1.0: the old log folder was also the folder Read log folder
+    watched, so it becomes the watch folder (an install-folder path was already dropped by the
+    migration); the old default file name is no longer added to every file."""
+    values = dict(stored)
+    old_folder = values.pop("log_folder", None)
+    if old_folder and not values.get("watch_folder"):
+        values["watch_folder"] = old_folder
+    if values.get("log_filename") == "dlb_log":
+        values["log_filename"] = ""
+    return values
+
+
 class SettingsManager:
     def __init__(self, path=None):
-        self.path = Path(path) if path else APP_DIR / "settings.json"
+        """``path`` None: config.json tools.DLB (an old settings.json is moved there once).
+        A path: that JSON file (tests)."""
+        self.path = Path(path) if path else None
         self._values = deepcopy(DEFAULTS)
 
     def load(self) -> "SettingsManager":
-        try:
-            stored = json.loads(self.path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            return self  # missing or corrupted: start from the defaults
+        if self.path is None:
+            try:
+                stored = migrate.migrate_settings(CODE, OLD_SETTINGS_FILE, keys=set(DEFAULTS) | {"log_folder"})
+            except (OSError, ConfigError) as exc:
+                log.warning("Settings not loaded, defaults used: %s", exc)
+                return self
+        else:
+            try:
+                stored = json.loads(self.path.read_text(encoding="utf-8"))
+            except FileNotFoundError:
+                return self
+            except (OSError, ValueError) as exc:
+                log.warning("Ignoring %s (defaults used): %s", self.path, exc)
+                return self
         if isinstance(stored, dict):
-            self._values.update(validate(stored)[0])
+            self._values.update(validate(_upgrade(stored))[0])
         return self
 
-    def save(self) -> None:
-        temp = self.path.with_suffix(".tmp")
-        temp.write_text(json.dumps(self._values, indent=2), encoding="utf-8")
-        os.replace(temp, self.path)
+    def save(self) -> bool:
+        """Preferences only: a failure is logged and never stops the monitor."""
+        try:
+            if self.path is None:
+                rl_config.save_tool_settings(CODE, self._values)
+            else:
+                temp = self.path.with_suffix(".tmp")
+                temp.write_text(json.dumps(self._values, indent=2), encoding="utf-8")
+                os.replace(temp, self.path)
+            return True
+        except (OSError, ConfigError) as exc:
+            log.warning("Settings not saved: %s", exc)
+            return False
 
     def get(self, key, fallback=None):
         return deepcopy(self._values.get(key, fallback))
@@ -104,14 +146,8 @@ class SettingsManager:
     def all(self) -> dict:
         return deepcopy(self._values)
 
-    def log_folder(self) -> Path:
-        """The saved folder if it can be used here, otherwise Logs next to this file."""
-        saved = self._values.get("log_folder")
-        if saved:
-            try:
-                Path(saved).mkdir(parents=True, exist_ok=True)
-                return Path(saved)
-            except OSError:
-                pass
-        DEFAULT_LOG_FOLDER.mkdir(parents=True, exist_ok=True)
-        return DEFAULT_LOG_FOLDER
+    def watch_folder(self) -> Optional[Path]:
+        """The folder Read log folder replays (Docklight's .txt logs), or None if none is set.
+        Only read, never written; this app's own logs go into its session folders."""
+        saved = self._values.get("watch_folder")
+        return Path(saved) if saved else None
