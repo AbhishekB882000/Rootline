@@ -91,8 +91,14 @@ EV_SHEET_FIELDS = {"rampup_time_s": "Rampup_Time_s", "rampup_end_soc": "Rampup_E
 
 def load_settings() -> Dict[str, Dict[str, Any]]:
     data = json.loads(json.dumps(DEFAULTS))
+    # Bridge until Phase 2 moves settings to %APPDATA%: a fresh clone has no per-PC file,
+    # so start from the committed load_sim_settings.defaults.json [A1-001].
+    source = SETTINGS_FILE
+    defaults = SETTINGS_FILE.with_name(SETTINGS_FILE.stem + ".defaults.json")
+    if not source.exists() and defaults.exists():
+        source = defaults
     try:
-        saved = json.loads(SETTINGS_FILE.read_text(encoding="utf-8-sig"))
+        saved = json.loads(source.read_text(encoding="utf-8-sig"))
         for sect, dflt in DEFAULTS.items():
             if isinstance(saved.get(sect), dict):
                 data[sect].update({k: saved[sect][k] for k in dflt if k in saved[sect]})

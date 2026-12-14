@@ -17,7 +17,8 @@
     "random_points": 5,
     "dwell_s": 30.0,
     "loops": 1,
-    "sample_s": 1.0
+    "sample_s": 1.0,
+    "repeat": false
   },
   "paths": {
     "log_dir": ""
@@ -30,15 +31,15 @@
     "power_factor": 0.99,
     "efficiency_pct": 95.0,
     "aux_power_w": 0.0,
-    "current_limit_a": 32.0,
+    "current_limit_a": 90.0,
     "cutoff_v": 100.0,
     "trip_pct": 50.0,
     "rated_cmd": "10AC86",
-    "ble_address": "AC:D9:29:8E:5E:0B"
+    "ble_address": ""
   },
   "ev": {
     "xlsx_path": "",
-    "vehicle_id": "MG_WINDSOR_EV_PRO_7P4KW",
+    "vehicle_id": "PORSCHE_TAYCAN_4S_22KW",
     "start_soc": 0.0,
     "time_factor": 1.0,
     "rampup_mode": "soc",
@@ -48,6 +49,18 @@
     "follow_state": true,
     "accuracy_pct": 5.0,
     "accuracy_min_a": 0.5,
-    "rampup_margin_s": 5.0
+    "rampup_margin_s": 5.0,
+    "repeat": true
+  },
+  "recovery": {
+    "retry_min_s": 5.0,
+    "retry_max_s": 60.0,
+    "hw_stable_s": 60.0,
+    "hw_max_per_hour": 3,
+    "can_reopen_s": 30.0,
+    "checkpoint_s": 5.0,
+    "resume_delay_s": 15.0,
+    "resume_max_age_h": 72.0,
+    "auto_resume_start": true
   }
 }

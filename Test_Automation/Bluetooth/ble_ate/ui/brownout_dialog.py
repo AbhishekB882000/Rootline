@@ -423,8 +423,14 @@ class BrownoutDialog(QDialog):
 
     def _load_settings(self) -> None:
         rows: list[dict[str, str]] = []
+        # Bridge until Phase 2 moves settings to %APPDATA%: a fresh clone has no per-PC file,
+        # so start from the committed *.defaults.json next to it [A1-001].
+        source = self.SETTINGS_FILE
+        defaults = source.with_name(source.stem + ".defaults.json")
+        if not source.exists() and defaults.exists():
+            source = defaults
         try:
-            data = json.loads(self.SETTINGS_FILE.read_text(encoding="utf-8"))
+            data = json.loads(source.read_text(encoding="utf-8"))
             rows = [r for r in data.get("firmware", []) if isinstance(r, dict)]
             self._cycles.setValue(int(data.get("cycles", 1)))
             self._gap.setValue(int(data.get("gap_ms", config.OTA_PACKET_GAP_MS)))
