@@ -629,7 +629,7 @@ class EvSimLoad(AL.AutoLoad):
             f"Charge efficiency     {ev.efficiency:g}",
             f"Start SOC             {p.start_soc:g} %",
             f"Ramp-up               {p.rampup_mode}: {p.rampup_time_s:g} s / to {p.rampup_end_soc:g} % SOC",
-            f"End of charge         " + (f"taper from {p.taper_start_soc:g} % to {p.taper_end_fraction:g} x I_target"
+            "End of charge         " + (f"taper from {p.taper_start_soc:g} % to {p.taper_end_fraction:g} x I_target"
                                          if p.taper else f"ramp-down from {p.rampdown_start_soc:g} % to 0 A"),
             f"Charger state 10AC67  {'read and followed' if ev.follow_state else 'read and logged' if ev.read_state else 'not read'}",
             f"Load settings         interval {s.interval_s * 1000:g} ms, PF {s.power_factor:g}, efficiency "
@@ -732,7 +732,7 @@ def dry_run(vehicle_id: str, charger: str, rated_a: float, factor: float = 600, 
     rl_config.set_data_root(folder, actor="EV simulator dry run")
     L.STATE_DIR = tmp / "state"
     if verbose:
-        print(f"Session folder under {folder / L.CODE}")
+        print(f"Session folder under {folder / L.CODE}")  # noqa: T201 - dry run (--dry-run): the console report is the output
     channel = f"ev_dry_{os.getpid()}_{time.time_ns()}"
     module = F.FakeModule(channel)
     module.start()
@@ -760,7 +760,7 @@ def dry_run(vehicle_id: str, charger: str, rated_a: float, factor: float = 600, 
                "rampup_mode": rampup_mode}
         ok, msg = sim.ev_start(raw)
         if verbose:
-            print(msg)
+            print(msg)  # noqa: T201 - dry run (--dry-run): the console report is the output
         if not ok:
             raise SystemExit(msg)
         last_print = 0.0
@@ -769,12 +769,12 @@ def dry_run(vehicle_id: str, charger: str, rated_a: float, factor: float = 600, 
             if verbose and time.monotonic() - last_print > 5:
                 last_print = time.monotonic()
                 e = sim.ev.snapshot()["ev"]
-                print(f"  {e['elapsed_real_s']:6.1f} s  SOC {e['soc']:6.2f} %  {e['phase']:<10} "
+                print(f"  {e['elapsed_real_s']:6.1f} s  SOC {e['soc']:6.2f} %  {e['phase']:<10} "  # noqa: T201 - dry run (--dry-run): the console report is the output
                       f"cmd {e['cmd_a']:6.2f} A  meas {'/'.join(f'{m:.2f}' for m in e['meas_a']) or '-'} A  "
                       f"{e['kw']:.2f} kW  {e['limiting']}")
         snap = sim.ev.snapshot()
         if verbose:
-            print("\n".join(sim.ev.summary_lines()))
+            print("\n".join(sim.ev.summary_lines()))  # noqa: T201 - dry run (--dry-run): the console report is the output
         return snap
     finally:
         if sim is not None:

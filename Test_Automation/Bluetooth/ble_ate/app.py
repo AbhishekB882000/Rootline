@@ -26,6 +26,8 @@ def configure_logging() -> None:
         logging.basicConfig(level=logging.INFO)
         logger.error("File logging disabled: %s", exc)
     from rootline_common import ui as rl_ui
+    from rootline_common import platform as rl_platform
+    rl_platform.require_windows("Bluetooth ATE Dashboard")  # Windows 10/11 only: a clear message elsewhere [B1-003]
     rl_ui.check_config(gui=True)  # invalid config.json: message, exit 4 [B6-001]
     # Per-packet firmware update trace (TX/RX bytes) in the log file.
     if config.OTA_TRACE_LOG:

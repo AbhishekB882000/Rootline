@@ -13,8 +13,9 @@ from ev_simulator import __version__, paths
 def main() -> int:
     missing = paths.add_sibling_tools()
     if missing:
-        print("EV Simulator uses the Bluetooth tool's look; its folder must be next to this one. Missing:\n  "
-              + "\n  ".join(missing))
+        logging.getLogger(__name__).error(
+            "EV Simulator uses the Bluetooth tool's look; its folder must be next to this one. Missing:\n  %s",
+            "\n  ".join(missing))
         return 1
     from rootline_common import applog, lifecycle, runinfo
     try:
@@ -23,6 +24,8 @@ def main() -> int:
         logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)-7s %(name)s: %(message)s")
         logging.getLogger(__name__).error("File logging disabled: %s", exc)
     from rootline_common import ui as rl_ui
+    from rootline_common import platform as rl_platform
+    rl_platform.require_windows("EV Simulator")  # Windows 10/11 only: a clear message elsewhere [B1-003]
     rl_ui.check_config(gui=True)  # invalid config.json: message, exit 4 [B6-001]
 
     from PySide6.QtWidgets import QApplication, QMessageBox

@@ -279,11 +279,11 @@ def main(argv=None) -> int:
 
     if not _port_free(args.port):
         if _already_running(args.port):
-            print(f"Already running at {url}")
+            log.warning("Already running at %s", url)
             if not args.no_browser:
                 webbrowser.open(url)
             return 0
-        print(f"Port {args.port} is used by another program. Run with --port to choose another.")
+        log.error("Port %s is used by another program. Run with --port to choose another.", args.port)
         return 1
 
     from rootline_common import applog, lifecycle, runinfo
@@ -293,6 +293,8 @@ def main(argv=None) -> int:
         logging.basicConfig(level=logging.INFO)
         log.error("File logging disabled: %s", exc)
     from rootline_common import ui as rl_ui
+    from rootline_common import platform as rl_platform
+    rl_platform.require_windows("DLB Intercharger Monitor")  # Windows 10/11 only: a clear message elsewhere [B1-003]
     rl_ui.check_config()  # invalid config.json: message, exit 4 [B6-001]
     lifecycle.install_shutdown(_on_exit)
     runinfo.register(CODE, url=url, shutdown_url=f"{url}/api/shutdown")
@@ -300,7 +302,7 @@ def main(argv=None) -> int:
     socketio.start_background_task(_status_pump)
     if not args.no_browser:
         threading.Timer(1.4, webbrowser.open, args=(url,)).start()
-    print(f"DLB Intercharger Monitor: {url}")
+    log.info("DLB Intercharger Monitor: %s", url)
     # Development server accepted [B6-002]: localhost-only, single user, guarded by
     # rl_web.local_only. The page needs Socket.IO, so waitress would mean rewriting the UI.
     serve_local(args.port)

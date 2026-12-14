@@ -18,6 +18,8 @@ from csms.state import DEFAULT_SETTINGS, Store
 from csms.tunnel import PublicTunnel
 from csms.web import create_app
 
+LOGGER = logging.getLogger("csms")
+
 UI_HOST = "127.0.0.1"
 DEFAULT_UI_PORT = 5100
 
@@ -49,6 +51,9 @@ def _log_to_file() -> None:
         logging.basicConfig(level=logging.WARNING)
         logging.getLogger("csms").error("File logging disabled: %s", error)
     from rootline_common import ui as rl_ui
+
+    from rootline_common import platform as rl_platform
+    rl_platform.require_windows("OCPP Test CSMS")  # [B1-003]
     rl_ui.check_config()  # invalid config.json: message, exit 4 [B6-001]
     logging.getLogger("werkzeug").setLevel(logging.ERROR)
     logging.getLogger("websockets").setLevel(logging.WARNING)
@@ -69,11 +74,11 @@ def main(argv=None) -> int:
 
     if not _port_free(args.ui_port):
         if _already_running(args.ui_port):
-            print(f"Already running at {url}")
+            LOGGER.warning("Already running at %s", url)
             if not args.no_browser:
                 webbrowser.open(url)
             return 0
-        print(f"Port {args.ui_port} is used by another program. Use --ui-port.")
+        LOGGER.error("Port %s is used by another program. Use --ui-port.", args.ui_port)
         return 1
 
     _log_to_file()
@@ -83,8 +88,12 @@ def main(argv=None) -> int:
     try:
         server.start()
     except OSError as error:
-        print(f"Can't listen for charge points on port {server.port}: {error}")
-        print("Another CSMS may be running. Use --ws-port to choose another port.")
+        LOGGER.error(
+            "Can't listen for charge points on port %s: %s. Another CSMS may be "
+            "running. Use --ws-port to choose another port.",
+            server.port,
+            error,
+        )
         return 1
 
     # Public address for chargers that can't reach this PC (on a SIM). Started from the
@@ -116,9 +125,11 @@ def main(argv=None) -> int:
     runinfo.register(files.CODE, url=url, shutdown_url=f"{url}/api/shutdown")
     if not args.no_browser:
         threading.Timer(1.0, webbrowser.open, args=(url,)).start()
-    print(f"Screen: {url}")
-    print(f"Charge points connect to: ws://<this PC>:{server.port}/<ChargePointId>")
-    print("Close this window to stop the CSMS.")
+    LOGGER.info("Screen: %s", url)
+    LOGGER.info(
+        "Charge points connect to: ws://<bench adapter>:%s/<ChargePointId>", server.port
+    )
+    LOGGER.info("Close this window to stop the CSMS.")
     try:
         create_app(store, server, on_exit=exit_once).run(
             host=UI_HOST, port=args.ui_port
@@ -136,12 +147,15 @@ def _print_public(tunnel: PublicTunnel) -> None:
             break
         time.sleep(0.2)
     if status["state"] == "on":
-        print(
-            f"Public address (charger on a SIM): ws://{status['host']}:{status['port']}"
-            "/<ChargePointId>"
+        LOGGER.info(
+            "Public address (charger on a SIM): ws://%s:%s/<ChargePointId>",
+            status["host"],
+            status["port"],
         )
     else:
-        print(f"Public address not open yet: {status['error'] or 'still trying'}")
+        LOGGER.warning(
+            "Public address not open yet: %s", status["error"] or "still trying"
+        )
 
 
 if __name__ == "__main__":

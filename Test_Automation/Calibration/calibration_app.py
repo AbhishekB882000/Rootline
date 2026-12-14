@@ -10,7 +10,8 @@ from calibration import __version__, paths
 def main() -> int:
     missing = paths.add_sibling_tools()
     if missing:
-        print("Calibration needs the Bluetooth and Energy Meter tools next to it. Missing:\n  " + "\n  ".join(missing))
+        logging.getLogger("calibration").error(
+            "Calibration needs the Bluetooth and Energy Meter tools next to it. Missing:\n  %s", "\n  ".join(missing))
         return 1
     from rootline_common import applog, lifecycle, runinfo
     try:
@@ -19,6 +20,8 @@ def main() -> int:
         logging.basicConfig(level=logging.INFO)
         logging.getLogger("calibration").error("File logging disabled: %s", exc)
     from rootline_common import ui as rl_ui
+    from rootline_common import platform as rl_platform
+    rl_platform.require_windows("Calibration")  # Windows 10/11 only: a clear message elsewhere [B1-003]
     rl_ui.check_config(gui=True)  # invalid config.json: message, exit 4 [B6-001]
 
     from PySide6.QtWidgets import QApplication, QMessageBox

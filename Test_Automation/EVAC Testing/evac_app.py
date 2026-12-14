@@ -28,6 +28,8 @@ def setup_logging() -> None:
         logging.basicConfig(level=logging.INFO)
         logging.getLogger("evac").error("file logging disabled: %s", exc)
     from rootline_common import ui as rl_ui
+    from rootline_common import platform as rl_platform
+    rl_platform.require_windows("EVAC Testing")  # Windows 10/11 only: a clear message elsewhere [B1-003]
     rl_ui.check_config()  # invalid config.json: message, exit 4 [B6-001]
     logging.getLogger("werkzeug").setLevel(logging.WARNING)
     logging.getLogger("websockets").setLevel(logging.WARNING)
@@ -50,7 +52,7 @@ def headless(profile_name: str, tests: list[str] | None) -> int:
     counts: dict[str, int] = {}
     for r in latest.values():
         counts[r.verdict.value] = counts.get(r.verdict.value, 0) + 1
-    print(f"{runner.run_dir}: {counts}")
+    print(f"{runner.run_dir}: {counts}")  # noqa: T201 - headless run: the result on the console is the output
     return 0
 
 
@@ -77,13 +79,13 @@ def main() -> int:
         from evac import catalogue
         cat = catalogue.load()
         for i in cat.issues:
-            print(i)
-        print(f"{len(cat.entries)} entries, {len(cat.tests)} runnable rows, {cat.error_count} errors")
+            print(i)  # noqa: T201 - --validate: the issue list is the output
+        print(f"{len(cat.entries)} entries, {len(cat.tests)} runnable rows, {cat.error_count} errors")  # noqa: T201 - --validate output
         return 1 if cat.error_count else 0
     if args.run:
         return headless(args.run, args.tests)
     if port_taken(args.port):
-        print(f"EVAC Testing is already running on http://127.0.0.1:{args.port}/ (another window, or an older copy).\n"
+        logging.getLogger("evac").error(f"EVAC Testing is already running on http://127.0.0.1:{args.port}/ (another window, or an older copy).\n"
               "Close that EVAC Testing window first, then start this one again, so the page runs the current code.\n"
               f"(Or start this copy on another port: EVAC_Testing.bat --port {args.port + 1})")
         return 1

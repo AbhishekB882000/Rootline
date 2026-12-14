@@ -769,7 +769,7 @@ class LoadSim:
         try:
             self.ble.disconnect().result(15)
         except Exception:
-            pass  # reviewed: dropping a link that does not answer: the reconnect follows
+            log.debug("dropping a link that does not answer: the reconnect follows", exc_info=True)  # reviewed
 
     def _reset_ble(self) -> None:
         self.events.write("app", "", f"BLE: {self._ble_fails} failed connections in a row, rebuilding the BLE link.")
@@ -1425,6 +1425,8 @@ def main() -> None:
     import webview
     applog.setup(CODE)
     from rootline_common import ui as rl_ui
+    from rootline_common import platform as rl_platform
+    rl_platform.require_windows("Load_Sim (load-test jig)")  # Windows 10/11 only: a clear message elsewhere [B1-003]
     rl_ui.check_config(gui=True)  # invalid config.json: message, exit 4 [B6-001]
     try:
         move_out_of_install_folder()

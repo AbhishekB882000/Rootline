@@ -28,7 +28,7 @@ def check_config(*, gui: bool = False) -> dict[str, Any]:
     except ConfigError as exc:
         text = f"Rootline can't start this tool: config.json has a problem.\n\n{exc}"
         log.error("config.json: %s", exc)
-        print(text, file=sys.stderr)
+        print(text, file=sys.stderr)  # noqa: T201 - the readable message for a console user; log.error has it too
         if gui and sys.platform == "win32":
             import ctypes
             ctypes.windll.user32.MessageBoxW(None, text, "Rootline", 0x10)  # MB_ICONERROR

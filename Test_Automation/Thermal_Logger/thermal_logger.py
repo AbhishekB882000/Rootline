@@ -297,6 +297,8 @@ def main(argv=None):
     args = ap.parse_args(argv)
     log = applog.setup(CODE)
     from rootline_common import ui as rl_ui
+    from rootline_common import platform as rl_platform
+    rl_platform.require_windows("MW100 Thermal Logger")  # Windows 10/11 only: a clear message elsewhere [B1-003]
     rl_ui.check_config()  # invalid config.json: message, exit 4 [B6-001]
 
     try:

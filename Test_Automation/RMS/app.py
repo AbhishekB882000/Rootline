@@ -466,6 +466,8 @@ def _log_to_file() -> None:
         logging.basicConfig(level=logging.WARNING)
         LOGGER.error("File logging disabled: %s", error)
     from rootline_common import ui as rl_ui
+    from rootline_common import platform as rl_platform
+    rl_platform.require_windows("Exicom RMS Logger")  # [B1-003]
     rl_ui.check_config()  # invalid config.json: message, exit 4 [B6-001]
 
 
@@ -485,10 +487,11 @@ def move_out_of_install_folder() -> None:
             if dest is not None:
                 remap[env] = dest
         if remap:
-            print(
-                f"RMS certificates were copied to {rl_paths.certs_dir()}. "
-                "Delete the originals in "
-                f"{OLD_CERTS_DIR}: certificates must not stay in the program folder."
+            LOGGER.warning(
+                "RMS certificates were copied to %s. Delete the originals in %s: "
+                "certificates must not stay in the program folder.",
+                rl_paths.certs_dir(),
+                OLD_CERTS_DIR,
             )
     migrate_old(APP_DIR, remap)
 
@@ -509,7 +512,6 @@ def restore_power_plan() -> str:
             restored = True
     if restored:
         LOGGER.warning(POWER_RESTORED)
-        print(POWER_RESTORED)
         return POWER_RESTORED
     return ""
 
@@ -528,11 +530,11 @@ def main(argv=None) -> int:
 
     if not _port_free(args.port):
         if _already_running(args.port):
-            print(f"Already running at {url}")
+            LOGGER.warning("Already running at %s", url)
             if not args.no_browser:
                 webbrowser.open(url)
             return 0
-        print(f"Port {args.port} is used by another program. Use --port.")
+        LOGGER.error("Port %s is used by another program. Use --port.", args.port)
         return 1
 
     _log_to_file()
@@ -556,8 +558,8 @@ def main(argv=None) -> int:
     runinfo.register(CODE, url=url, shutdown_url=f"{url}/api/shutdown")
     if not args.no_browser:
         threading.Timer(1.0, webbrowser.open, args=(url,)).start()
-    print(f"Exicom RMS Logger: {url}")
-    print("Close this window to stop.")
+    LOGGER.info("Exicom RMS Logger: %s", url)
+    LOGGER.info("Close this window to stop.")
     app.run(host=HOST, port=args.port, debug=False, threaded=True)
     return 0
 

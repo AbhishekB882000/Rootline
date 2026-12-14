@@ -1,6 +1,7 @@
 """PyQt5 desktop GUI for the DLB monitor."""
 from __future__ import annotations
 
+import logging
 import sys
 
 from PyQt5.QtCore import QObject, Qt, QTimer, pyqtSignal
@@ -407,8 +408,11 @@ def main() -> int:
     try:
         applog.setup("DLB")
     except OSError as exc:
-        print(f"File logging disabled: {exc}", file=sys.stderr)
+        logging.basicConfig(level=logging.INFO)
+        logging.getLogger("dlb").error("File logging disabled: %s", exc)
     from rootline_common import ui as rl_ui
+    from rootline_common import platform as rl_platform
+    rl_platform.require_windows("DLB Intercharger Monitor")  # Windows 10/11 only: a clear message elsewhere [B1-003]
     rl_ui.check_config(gui=True)  # invalid config.json: message, exit 4 [B6-001]
     app = QApplication(sys.argv)
     app.setStyleSheet(STYLE)
