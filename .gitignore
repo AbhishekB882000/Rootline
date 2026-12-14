@@ -88,6 +88,8 @@ Test_Automation/EVAC Testing/certs/
 # --- per-PC state (A1-001) ---
 Test_Automation/**/*_settings.json
 !Test_Automation/**/*_settings.defaults.json
+# old per-PC files after their one-time move to %APPDATA%\Rootline (Phase 2)
+Test_Automation/**/*.migrated
 Test_Automation/**/profiles.json
 Test_Automation/**/config/*_installed.json
 Test_Automation/**/config/sync_map.json
