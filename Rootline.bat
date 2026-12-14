@@ -29,7 +29,29 @@ if errorlevel 1 (
   )
 )
 
+rem The Rootline agent (127.0.0.1:47800) launches the tools, for this page and for the hosted
+rem portal. One that is already running is reused; otherwise it starts in its own window.
+call :agent_up
+if not errorlevel 1 goto agent_ok
+echo Starting the Rootline agent...
+start "Rootline Agent" /min "%~dp0agent\Rootline-Agent.bat"
+set /a AGENT_WAIT=0
+:agent_wait
+timeout /t 1 /nobreak >nul
+call :agent_up
+if not errorlevel 1 goto agent_ok
+set /a AGENT_WAIT+=1
+if %AGENT_WAIT% lss 10 goto agent_wait
+echo The Rootline agent did not start, so tools can't be launched from the portal.
+echo See the "Rootline Agent" window for the reason.
+:agent_ok
+
 echo Starting Rootline. The dashboard will open in your browser.
 echo Close this window or press Ctrl+C to stop the server.
 node "node_modules\vite\bin\vite.js" --open
 pause
+exit /b
+
+:agent_up
+powershell -NoProfile -NonInteractive -Command "try { $null = Invoke-WebRequest -UseBasicParsing -TimeoutSec 2 http://127.0.0.1:47800/v1/health; exit 0 } catch { exit 1 }" >nul 2>nul
+exit /b %errorlevel%

@@ -1,5 +1,10 @@
 /**
- * Local tool launcher: `POST /api/tools/launch` on the Vite dev/preview server.
+ * Dev only: `npm run dev` runs the Rootline agent (agent/agent.mjs, decision D1) inside the Vite
+ * process on 127.0.0.1:47800 with the same code the installed agent uses, or reuses an agent that
+ * is already running (Rootline.bat starts one first).
+ *
+ * Legacy, removed in Phase 4 when the portal calls the agent through agentClient:
+ * local tool launcher: `POST /api/tools/launch` on the Vite dev/preview server.
  *
  * A browser page can't start programs, but the portal always runs from a local
  * Vite server (Rootline.bat), which can. Each request starts a tool's launcher
@@ -15,6 +20,7 @@ import { readdir, stat } from 'node:fs/promises'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import path from 'node:path'
 import type { Connect, Plugin } from 'vite'
+import { startInProcess } from '../agent/agent.mjs'
 
 export const LAUNCH_ENDPOINT = '/api/tools/launch'
 
@@ -51,6 +57,12 @@ export function toolLauncher(): Plugin {
     },
     configureServer(server) {
       server.middlewares.use(LAUNCH_ENDPOINT, handler(() => roots))
+      startInProcess()
+        .then((agent) => {
+          console.log(`[rootline] agent ${agent.state === 'reused' ? 'already running' : 'started'} on http://127.0.0.1:${agent.port}`)
+          server.httpServer?.once('close', () => void agent.close())
+        })
+        .catch((err: unknown) => console.warn(`[rootline] agent not started: ${err instanceof Error ? err.message : String(err)}`))
     },
     configurePreviewServer(server) {
       server.middlewares.use(LAUNCH_ENDPOINT, handler(() => roots))
