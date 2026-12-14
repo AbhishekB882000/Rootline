@@ -11,6 +11,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from rootline_common.errors import RootlineError
+
 from .. import paths
 from ..core.model import TestResult, Verdict
 from ..util import read_json
@@ -89,9 +91,9 @@ class RunReport:
     @property
     def folder(self) -> str:
         try:
-            rel = self.run_dir.resolve().relative_to(paths.RESULTS_DIR.resolve())
-            return "Results/" + str(rel).replace("\\", "/")
-        except ValueError:
+            rel = self.run_dir.resolve().relative_to(paths.results_root().resolve())
+            return "EVAC/" + str(rel).replace("\\", "/")
+        except (ValueError, RootlineError):
             return self.run_dir.name
 
     @property

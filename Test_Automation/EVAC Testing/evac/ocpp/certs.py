@@ -2,8 +2,9 @@
 
 Two independent CAs are made: ``test_ca`` (install it on the charger) and ``untrusted`` (never
 installed, used to check the charger refuses a server it can't verify). Each signs a server
-certificate for localhost, 127.0.0.1 and the configured host. Files live in ``certs/`` next to
-the tool and are reused until they expire. They are TEST credentials only."""
+certificate for localhost, 127.0.0.1 and the configured host. Files live in
+``certs_dir()\\EVAC-test-ca`` (``%APPDATA%\\Rootline\\certs``, never the program folder) and are
+reused until they expire. They are TEST credentials only."""
 from __future__ import annotations
 
 import datetime as dt
@@ -11,9 +12,9 @@ import ipaddress
 import socket
 from pathlib import Path
 
-from .. import paths
+from rootline_common import timeutil
 
-CERT_DIR = paths.APP_DIR / "certs"
+from .. import paths
 
 
 def _names(host: str | None) -> list[str]:
@@ -31,7 +32,7 @@ def ensure(kind: str = "test_ca", host: str | None = None, folder: Path | None =
     from cryptography.hazmat.primitives.asymmetric import ec
     from cryptography.x509.oid import NameOID
 
-    folder = Path(folder or CERT_DIR) / kind
+    folder = Path(folder or paths.test_ca_dir()) / kind
     folder.mkdir(parents=True, exist_ok=True)
     out = {"ca": folder / "ca.pem", "cert": folder / "server.pem", "key": folder / "server.key"}
     names = _names(host)
@@ -39,12 +40,12 @@ def ensure(kind: str = "test_ca", host: str | None = None, folder: Path | None =
     if all(p.exists() for p in out.values()) and marker.exists() and marker.read_text() == ",".join(names):
         try:
             cert = x509.load_pem_x509_certificate(out["cert"].read_bytes())
-            if cert.not_valid_after_utc > dt.datetime.now(dt.timezone.utc) + dt.timedelta(days=7):
+            if cert.not_valid_after_utc > timeutil.now().astimezone(dt.timezone.utc) + dt.timedelta(days=7):
                 return out
         except Exception:
             pass
 
-    now = dt.datetime.now(dt.timezone.utc)
+    now = timeutil.now().astimezone(dt.timezone.utc)
     ca_key = ec.generate_private_key(ec.SECP256R1())
     ca_name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, f"EVAC Testing {kind} (TEST ONLY)"),
                          x509.NameAttribute(NameOID.ORGANIZATION_NAME, "EVAC Testing")])

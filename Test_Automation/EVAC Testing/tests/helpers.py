@@ -10,6 +10,19 @@ from typing import Any
 APP = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(APP))
 
+# Every EVAC test runs against its own Rootline config folder and data folder, never the PC's real
+# %APPDATA%\\Rootline [isolate-rootline-config]: runs are sessions in the data folder, and saved
+# profiles, certificates and the RMS certificate record live under the config folder.
+import atexit  # noqa: E402
+import shutil  # noqa: E402
+
+from rootline_common.testing import temp_rootline  # noqa: E402
+
+ROOTLINE_TMP = Path(tempfile.mkdtemp(prefix="evac rootline é & "))
+_rootline = temp_rootline(ROOTLINE_TMP)
+CFG_DIR, DATA_ROOT = _rootline.__enter__()
+atexit.register(shutil.rmtree, ROOTLINE_TMP, True)
+
 from evac import catalogue  # noqa: E402
 from evac import paths  # noqa: E402
 

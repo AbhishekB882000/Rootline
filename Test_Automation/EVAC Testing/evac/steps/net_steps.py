@@ -28,6 +28,7 @@ The collected data lives in ``ctx.vars['_sync']``; the comparison is pure (evac.
 from __future__ import annotations
 
 import json
+import logging
 import threading
 import time
 from typing import Any
@@ -37,6 +38,8 @@ from ..core.errors import EvacError, LinkError, MissingConfig
 from ..core.registry import step
 from ..expr import Arg
 from ..util import as_number, atomic_write_text
+
+log = logging.getLogger(__name__)
 
 SNAP_ITEMS = ("charger_state", "cp_state", "duty", "live_voltage", "live_current", "total_energy",
               "session_energy", "alarms")
@@ -202,7 +205,7 @@ def _rms_listen(ctx: Any) -> bool:
 
 
 # ---- RMS certificates: sent to a charger the first time only
-CERT_STATE = "rms_certs_installed.json"
+CERT_STATE_KEY = "rms_certs_installed"
 
 
 def _cert_fingerprint(files: dict[str, Any]) -> str:
@@ -215,16 +218,25 @@ def _cert_fingerprint(files: dict[str, Any]) -> str:
 
 
 def _cert_state() -> dict[str, Any]:
+    """{client ID: {sha256, installed, files}}: config.json tools.EVAC.rms_certs_installed."""
+    from rootline_common import config
+
     from .. import paths
     try:
-        return json.loads((paths.CONFIG_DIR / CERT_STATE).read_text(encoding="utf-8"))
-    except Exception:
+        state = config.tool_settings(paths.CODE).get(CERT_STATE_KEY)
+    except Exception:  # a damaged config.json: send the certificates again (logged)
+        log.exception("could not read %s from config.json", CERT_STATE_KEY)
         return {}
+    return state if isinstance(state, dict) else {}
 
 
 def _cert_state_save(state: dict[str, Any]) -> None:
+    from rootline_common import config
+
     from .. import paths
-    atomic_write_text(paths.CONFIG_DIR / CERT_STATE, json.dumps(state, indent=2))
+    settings = config.tool_settings(paths.CODE)
+    settings[CERT_STATE_KEY] = state
+    config.save_tool_settings(paths.CODE, settings)
 
 
 # ----------------------------------------------------------------------------- configuration
@@ -422,9 +434,9 @@ def rms_install_certs(ctx: Any, wait_s: Arg | None = None) -> None:
     s["certs_t"] = ctx.now()
     ctx.log("RMS certificates installed; the charger rebooted and BLE is back")
     if real and cid:
-        import datetime as _dt
+        from ..core.results import now_iso
         state = _cert_state()
-        state[cid] = {"sha256": fp, "installed": _dt.datetime.now().isoformat(timespec="seconds"),
+        state[cid] = {"sha256": fp, "installed": now_iso(),
                       "files": {k: str(v) for k, v in files.items()}}
         _cert_state_save(state)
 

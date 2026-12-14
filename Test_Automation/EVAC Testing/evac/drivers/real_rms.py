@@ -130,10 +130,10 @@ class RmsDriver(RmsBase):
 
     def cert_files(self) -> dict[str, Path]:
         """The three certificate files of the profile, resolved (relative paths are relative to the
-        EVAC Testing folder). Raises MissingConfig naming what is missing."""
+        Rootline certificate folder, certs_dir()). Raises MissingConfig naming what is missing."""
         out: dict[str, Path] = {}
         for key, label in (("ca_path", "root CA"), ("cert_path", "client certificate"), ("key_path", "client key")):
-            p = paths.resolve(self.settings.get(key))
+            p = paths.resolve_cert(self.settings.get(key))
             if p is None:
                 raise MissingConfig(f"rms: the {label} file is not set (instruments.rms.{key})")
             if not p.is_file():
@@ -170,12 +170,15 @@ class RmsDriver(RmsBase):
             return client_id
         self.close()
         files = self.cert_files()
-        run_dir = self.run.run_dir or paths.RESULTS_DIR
+        if self.run.run_dir is None:
+            raise InstrumentUnavailable("rms: no run folder (the RMS log is kept only in a run)")
+        run_dir = self.run.run_dir
         self._log_path = Path(run_dir) / "rms.jsonl"
+        # The RMS module records its own session (mqtt.log) in {dataRoot}\\RMS; its folder is noted
+        # in this run's log below.
         body = {"rms_url": self.settings.get("rms_url"), "rms_port": self.settings.get("rms_port") or 8883,
                 "ca_path": str(files["ca_path"]), "cert_path": str(files["cert_path"]), "key_path": str(files["key_path"]),
-                "mac_address": mac_hex, "serial_number": serial,
-                "log_file_path": str((Path(run_dir) / "rms_mqtt.log").resolve())}
+                "mac_address": mac_hex, "serial_number": serial}
         hub = self._module.Hub()
         feed = hub.add()
 
@@ -203,6 +206,9 @@ class RmsDriver(RmsBase):
             raise InstrumentUnavailable(f"RMS session: {exc}") from None
         self.client_id = client_id
         log.info("RMS: subscribed to rms/+/ac/%s/# on %s:%s", client_id, body["rms_url"], body["rms_port"])
+        folder = getattr(self.session, "session_folder", lambda: None)()
+        if folder is not None:
+            self.run.publish("log", {"level": "info", "text": f"RMS: MQTTX log (mqtt.log) in the RMS session {folder}"})
         return client_id
 
     def _on_packet(self, topic: str, payload: str) -> None:

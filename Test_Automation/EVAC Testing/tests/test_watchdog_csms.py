@@ -18,7 +18,7 @@ from evac.profile import load_profile
 def sim_runner(root: Path, variant: str = "SPIN_AIR_LC") -> Runner:
     prof = load_profile("sim_dryrun")
     prof["variant"] = variant
-    return Runner(catalogue.load(), prof, results_root=root)
+    return Runner(catalogue.load(), prof)
 
 
 class Watchdog(unittest.TestCase):

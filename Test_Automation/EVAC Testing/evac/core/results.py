@@ -1,6 +1,8 @@
 """Run folder, results files and raw logs.
 
-``Results/<Variant>/<Serial>/<YYYYMMDD_HHMMSS>/``
+A run is one Rootline session [A3-001]: ``{dataRoot}\\EVAC\\<YYYY-MM>\\EVAC_<serial>_<start>_UTC+HHMM\\``
+(Session.start makes the folder; its name never collides: naming.unique)
+  session.json     the Rootline session record (status: running/completed/failed/aborted)
   run_state.json   plan, progress and status (resume after a crash reads this)
   profile.json     the profile the run used
   results.json     every result, every attempt (retests are appended, never overwrite)
@@ -19,8 +21,13 @@ import threading
 from pathlib import Path
 from typing import Any
 
+from rootline_common import timeutil
+from rootline_common.errors import RootlineError
+from rootline_common.platform import pid_alive
+from rootline_common.session import close_stale
+
 from .. import paths
-from ..util import atomic_write_json, atomic_write_text, fmt, json_default, read_json, safe_name
+from ..util import atomic_write_json, atomic_write_text, fmt, json_default, read_json
 from .model import TestResult, Verdict
 
 log = logging.getLogger(__name__)
@@ -30,16 +37,22 @@ CSV_COLUMNS = ["id", "name", "level", "limits", "measured", "verdict", "timestam
                "rectification"]
 
 
-def new_run_dir(variant: str, serial: str, root: Path | None = None, when: dt.datetime | None = None) -> Path:
-    stamp = (when or dt.datetime.now()).strftime("%Y%m%d_%H%M%S")
-    base = Path(root or paths.RESULTS_DIR) / safe_name(variant or "UNKNOWN") / safe_name(serial or "UNKNOWN")
-    d = base / stamp
-    n = 1
-    while d.exists():
-        n += 1
-        d = base / f"{stamp}_{n}"
-    d.mkdir(parents=True, exist_ok=True)
-    return d
+def now_iso() -> str:
+    """The time stored in run_state.json: ISO 8601 with the UTC offset."""
+    return timeutil.iso(timeutil.now())
+
+
+def close_if_crashed(run_dir: Path, reason: str = "EVAC closed during the run") -> bool:
+    """A run whose session.json still says 'running' but whose process has gone (crash, kill, power
+    cut) is ended as failed. Returns True when it was."""
+    doc = read_json(Path(run_dir) / "session.json", {}) or {}
+    if doc.get("status") != "running" or pid_alive(doc.get("pid")):
+        return False
+    try:
+        return close_stale(run_dir, "failed", reason)
+    except OSError:
+        log.exception("could not close the stale session %s", run_dir)
+        return False
 
 
 class ResultStore:
@@ -58,7 +71,7 @@ class ResultStore:
     def save_state(self, **changes: Any) -> None:
         with self.lock:
             self.state.update(changes)
-            self.state["updated"] = dt.datetime.now().isoformat(timespec="seconds")
+            self.state["updated"] = now_iso()
             atomic_write_json(self.dir / "run_state.json", self.state)
 
     # ---- results ----------------------------------------------------------
@@ -103,16 +116,43 @@ class ResultStore:
 
 
 class RawLogs:
-    """Appends the bus's raw channels to files in the run folder."""
+    """Appends the bus's raw channels to files in the run folder (one handle each, opened with "a"
+    on files of the run's own session folder). A write error is never silent [B3-001]: it is
+    counted, logged, and the session is marked failed (``session.mark_failed``)."""
     FILES = {"uart": "uart.log", "ble": "ble.log", "ocpp": "ocpp.jsonl", "can": "can.log", "scope": "scope/measurements.jsonl",
              "alert": "events.jsonl", "log": "events.jsonl", "prompt": "events.jsonl", "result": "events.jsonl"}
 
-    def __init__(self, run_dir: Path, bus: Any) -> None:
+    def __init__(self, run_dir: Path, bus: Any, session: Any = None) -> None:
         self.dir = Path(run_dir)
         self.bus = bus
+        self.session = session
+        self.write_errors = 0
+        self.last_error: str | None = None
         self._fh: dict[str, Any] = {}
         self._lock = threading.Lock()
         bus.subscribe(self.on_event)
+
+    def _failed(self, name: str, exc: OSError) -> None:
+        """Called with the lock held."""
+        self.write_errors += 1
+        first = self.last_error is None
+        self.last_error = f"{name}: {exc.strerror or exc}"
+        fh = self._fh.pop(name, None)
+        if fh is not None:
+            try:
+                fh.close()
+            except OSError:
+                pass  # reviewed: the handle is already broken; the error is counted and logged
+        if first:
+            log.error("LOGGING FAILED: %s in %s", self.last_error, self.dir)
+            if self.session is not None:
+                try:
+                    self.session.mark_failed(f"raw log write error: {self.last_error}")
+                except OSError as exc2:
+                    log.error("could not record the failure in session.json: %s", exc2)
+
+    def status(self) -> dict[str, Any]:
+        return {"write_errors": self.write_errors, "last_error": self.last_error}
 
     def _file(self, name: str) -> Any:
         fh = self._fh.get(name)
@@ -140,29 +180,38 @@ class RawLogs:
                 fh = self._file(name)
                 fh.write(line)
                 fh.flush()
-            except OSError:
-                pass
+            except OSError as exc:
+                self._failed(name, exc)
 
     def close(self) -> None:
         self.bus.unsubscribe(self.on_event)
         with self._lock:
-            for fh in self._fh.values():
+            for name, fh in self._fh.items():
                 try:
                     fh.close()
-                except OSError:
-                    pass
+                except OSError as exc:
+                    self.write_errors += 1
+                    log.error("LOGGING FAILED: closing %s: %s", name, exc)
             self._fh.clear()
 
 
-def list_runs(root: Path | None = None) -> list[dict[str, Any]]:
-    """Every run folder with its state (newest first)."""
-    out = []
-    base = Path(root or paths.RESULTS_DIR)
+def list_runs(root: Path | None = None, *, running: Path | None = None) -> list[dict[str, Any]]:
+    """Every run folder under {dataRoot}\\EVAC with its state (newest first). No data folder set: [].
+    A run left 'running' by a process that has gone is ended as failed first (``running``: the
+    folder of this app's own run, never touched)."""
+    out: list[dict[str, Any]] = []
+    try:
+        base = Path(root) if root else paths.results_root()
+    except RootlineError:
+        return out
     if not base.exists():
         return out
-    for state_file in base.glob("*/*/*/run_state.json"):
+    for state_file in base.glob("*/*/run_state.json"):
         st = read_json(state_file, {}) or {}
         d = state_file.parent
+        if running is None or d.resolve() != Path(running).resolve():
+            close_if_crashed(d)
+        session = read_json(d / "session.json", {}) or {}
         res = read_json(d / "results.json", []) or []
         counts: dict[str, int] = {}
         latest: dict[str, str] = {}
@@ -172,6 +221,7 @@ def list_runs(root: Path | None = None) -> list[dict[str, Any]]:
             counts[v] = counts.get(v, 0) + 1
         out.append({"dir": str(d.relative_to(base)).replace("\\", "/"), "variant": st.get("variant"),
                     "serial": st.get("serial"), "status": st.get("status"), "started": st.get("started"),
+                    "session": session.get("status"), "start": session.get("start", ""),
                     "mode": st.get("mode"), "counts": counts, "planned": len(st.get("plan") or [])})
-    out.sort(key=lambda x: x["dir"].split("/")[-1], reverse=True)
+    out.sort(key=lambda x: x["start"] or x["started"] or "", reverse=True)
     return out

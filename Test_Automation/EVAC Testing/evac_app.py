@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import argparse
 import logging
-import logging.handlers
 import socket
 import sys
 import threading
@@ -21,20 +20,24 @@ sys.path.insert(0, str(APP_DIR))
 
 
 def setup_logging() -> None:
-    (APP_DIR / "logs").mkdir(exist_ok=True)
-    fh = logging.handlers.RotatingFileHandler(APP_DIR / "logs" / "evac.log", maxBytes=2_000_000, backupCount=3,
-                                              encoding="utf-8")
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s",
-                        handlers=[logging.StreamHandler(), fh])
+    """The Rootline app log, %LOCALAPPDATA%\\Rootline\\Logs\\EVAC.log, and the console [B3-003]."""
+    from rootline_common import applog
+    try:
+        applog.setup("EVAC")
+    except OSError as exc:
+        logging.basicConfig(level=logging.INFO)
+        logging.getLogger("evac").error("file logging disabled: %s", exc)
     logging.getLogger("werkzeug").setLevel(logging.WARNING)
     logging.getLogger("websockets").setLevel(logging.WARNING)
     logging.getLogger("asyncio").setLevel(logging.CRITICAL)
 
 
 def headless(profile_name: str, tests: list[str] | None) -> int:
+    from rootline_common import ui
     from evac import catalogue
     from evac.core.runner import Runner
     from evac.profile import load_profile
+    ui.require_data_root_console()   # no data folder: says how to set it, exit code 3
     cat = catalogue.load()
     runner = Runner(cat, load_profile(profile_name))
     try:
@@ -66,6 +69,8 @@ def main() -> int:
     ap.add_argument("--validate", action="store_true")
     args = ap.parse_args()
     setup_logging()
+    from evac import paths
+    paths.move_out_of_install_folder()
     if args.validate:
         from evac import catalogue
         cat = catalogue.load()
@@ -80,9 +85,23 @@ def main() -> int:
               "Close that EVAC Testing window first, then start this one again, so the page runs the current code.\n"
               f"(Or start this copy on another port: EVAC_Testing.bat --port {args.port + 1})")
         return 1
+    from rootline_common import lifecycle, runinfo
     from evac.web.app import create_app
-    app = create_app()
+    app = None
+
+    def on_exit() -> None:
+        """Once: Stop in Rootline, Ctrl+C or closing the console. A run in progress ends 'aborted'."""
+        try:
+            st = app.config["STATE"] if app is not None else None
+            if st is not None and st.runner is not None:
+                st.runner.abort_session("EVAC closed")
+        finally:
+            runinfo.unregister("EVAC")
+
+    exit_once = lifecycle.install_shutdown(on_exit)
+    app = create_app(on_exit=exit_once)
     url = f"http://127.0.0.1:{args.port}/"
+    runinfo.register("EVAC", url=url, shutdown_url=f"{url}api/shutdown")
     if not args.no_browser:
         threading.Timer(1.0, lambda: webbrowser.open(url)).start()
     logging.getLogger("evac").info("EVAC Testing on %s", url)

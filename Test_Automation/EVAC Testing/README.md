@@ -58,7 +58,8 @@ Electrical safety is the operator's: the watchdog (`wd_current_abs_max_a`, `wd_t
 
 ## Configuration (Configure page)
 
-* **Profile**: load / save as (`profiles/*.json`). `default` is the bench template (charger facts
+* **Profile**: load / save as. Saved profiles go to `%APPDATA%\Rootline\EVAC\profiles\`; the shipped
+  ones in `profiles/*.json` are read only, and a saved profile with the same name is used instead. `default` is the bench template (charger facts
   null → those tests NOT RUN with the key named); `sim_dryrun` runs everything simulated.
 * **Variant**: applies the catalogue's feature flags; tests that don't apply are greyed with the
   reason (and SKIPPED in a run).
@@ -106,7 +107,28 @@ Electrical safety is the operator's: the watchdog (`wd_current_abs_max_a`, `wd_t
 * **Results**: every run with its verdict counts; open one for the verdict table, **Retest FAIL +
   ERROR / Retest all / Retest ticked**, **Resume** for an interrupted run, and the links below.
 
-Each run: `Results\<Variant>\<Serial>\<YYYYMMDD_HHMMSS>\` with `results.csv` (ID, name, level,
+### Where are my files?
+
+In your Rootline data folder: `{dataRoot}\EVAC\<YYYY-MM>\<session>\`. Set or change it in the portal under Settings.
+
+* **One run = one Rootline session**, named after the charger serial and the start time, for example
+  `EVAC_SN1234_2026-12-14_09-30-05_UTC+0530`. Its `session.json` says `completed` when the run ends,
+  `aborted` when it is stopped or EVAC is closed during it, and `failed` when the run breaks or a raw
+  log can't be written (disk full, drive gone). FAIL verdicts are results: the session is still `completed`.
+* **No data folder set:** Start says so and offers **Choose data folder**; nothing is written anywhere.
+* **Open folder** (Results tab) opens a run's folder. Charger uploads to the mock CSMS go to its `uploads\`.
+* **A run left running** when EVAC was killed is listed as `failed`. **Resume** continues it in the same folder.
+* **Certificates** (the RMS client files, the generated wss:// test CAs) are in `%APPDATA%\Rootline\certs\`.
+  Relative certificate paths in a profile (e.g. `Prod_RMS_Certs/mqtts_rootca_cert.txt`) are read from there.
+* **The EVAC log** is `%LOCALAPPDATA%\Rootline\Logs\EVAC.log`.
+* **When EVAC uses the RMS instrument,** the RMS module records its own session (`mqtt.log`) in
+  `{dataRoot}\RMS\…`. The run log names that folder.
+* **Older versions** wrote `Results\`, `logs\`, `certs\` and `config\rms_certs_installed.json` in the
+  program folder. On the first start, `*_Certs` folders are copied to `%APPDATA%\Rootline\certs\` (delete the
+  originals afterwards) and the certificate record moves to `config.json` (the old file is renamed
+  `*.migrated`). Old runs in `Results\` are left as they are and are no longer listed: move them into your data folder if you need them.
+
+Each run folder holds `results.csv` (ID, name, level,
 limits, measured, verdict, timestamp, retest, attempt, reason..., error_nature, possible_cause,
 rectification), `results.json`,
 `report.pdf` and `report.html`, raw `uart.log`, `ble.log`, `ocpp.jsonl`, `can.log`, `scope\`,
@@ -155,7 +177,7 @@ EVAC Testing/
   catalogue/test_catalogue.yaml        the tests (source of truth)
   config/                              data the code reads: BLE item map, BLE generation rules,
                                        OCPP config keys, UART patterns
-  profiles/                            default.json (bench template), sim_dryrun.json
+  profiles/                            default.json (bench template), sim_dryrun.json (read only)
   evac/
     expr.py                            the step/judge mini-language (AST, no eval)
     catalogue.py  generation.py        load, validate, expand generate: rows
@@ -177,7 +199,9 @@ EVAC Testing/
                                        DEVELOPER (questions to firmware), FIRMWARE_ALIGNMENT
                                        (what their answers changed), the brief and the info sheet
   validation.md                        the firmware team's answers (2026-11-30)
-  Results/  logs/  certs/  sim_assets/ (created at run time)
+  sim_assets/                          simulated firmware images (shipped; a missing one is made
+                                       again by a simulated run). Test data never goes here: see
+                                       "Where are my files?"
 ```
 
 ## TC_01_Start_Stop_Session (group SEQ)
@@ -218,7 +242,8 @@ TC_01 stays the baseline: TC_02's steps contain `use(TC_01_Start_Stop_Session)`,
 replaces with TC_01's own steps (and adds its instruments), so TC_01 is never copied or changed.
 
 Set up on **Instruments**: everything TC_01 needs, plus **OCPP mock CSMS**, **RMS** (broker URL, port
-and the three certificate files for this charger's client ID, e.g. `Prod_RMS_Certs/…`) and **PC mobile
+and the three certificate files for this charger's client ID, e.g. `Prod_RMS_Certs/…`, read from
+`%APPDATA%\Rootline\certs\`) and **PC mobile
 hotspot**. Profile values: `cfg.hotspot_ssid` / `hotspot_password` (empty = keep the hotspot's current
 ones), `cfg.hotspot_band` (`2.4` by default: the charger's Wi-Fi is 2.4 GHz; this changes the PC's
 hotspot setting), `cfg.ocpp_cpid` (empty = the charger's own ID, else its serial).
@@ -269,7 +294,7 @@ setup dialog. The choice is saved as `cfg.net_mode` in the profile. Only the sel
    URL / port / path / CPID, the RMS URL (0xDD) and port (0xDE), and enable RMS.
 4. `rms.install_certs`: client key, client certificate, then root CA, over BLE (the FOTA transfer
    protocol, ARM `10 AC 41 02/03/04`). The charger reboots after the CA.
-   - Sent only the **first time** to a charger. `config/rms_certs_installed.json` records, per client
+   - Sent only the **first time** to a charger. `config.json` (`tools.EVAC.rms_certs_installed`) records, per client
      ID, a SHA-256 hash of the three files.
    - Later runs with the same files skip the install and the reboot. A reboot leaves a stale session
      on the broker and the charger is refused (`Connect failed (522)`) for minutes.

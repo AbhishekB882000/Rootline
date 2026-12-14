@@ -9,6 +9,7 @@ import logging
 import threading
 import time
 import traceback
+from pathlib import Path
 from typing import Any
 
 from ..catalogue import Catalogue, TestDef
@@ -76,6 +77,15 @@ class RunContext:
     def publish(self, channel: str, data: Any) -> None:
         if self.bus is not None:
             self.bus.publish(channel, data)
+
+    def run_folder(self) -> Path:
+        """The run's session folder. No run (an instrument test from the setup page): EvacError,
+        never another folder [A1-002]."""
+        if self.run_dir is None:
+            from .errors import EvacError
+            raise EvacError("no run folder: files are kept only during a run",
+                            fix="Start a run to capture into its folder.")
+        return Path(self.run_dir)
 
     def alert(self, text: str, level: str = "warning") -> None:
         log.warning("ALERT: %s", text)

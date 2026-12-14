@@ -13,14 +13,13 @@ Two kinds of charger (cfg.session_mode):
                             plugged in (9 V, state B) and stops when it is unplugged (12 V, state A)."""
 from __future__ import annotations
 
-import datetime as dt
 from pathlib import Path
 from typing import Any
 
-from .. import paths
 from ..core.errors import EvacError, MissingConfig
 from ..core.registry import step, value
 from ..expr import Arg
+from ..core.results import now_iso
 from ..util import as_number, safe_name
 
 SEQ_TABLE = "cp_sequence"
@@ -107,12 +106,12 @@ def scope_cp_capture(ctx: Any, var: Arg, label: Arg | None = None) -> None:
     name, _ = var.target(ctx)
     rows = ctx.tables.setdefault(SEQ_TABLE, [])
     n = len(rows) + 1
-    folder = (ctx.run.run_dir or paths.RESULTS_DIR) / "scope"
+    folder = ctx.run.run_folder() / "scope"
     file_name = safe_name(f"{ctx.test.id}_{n:02d}_{name}")
     snap = ctx.drv("scope").cp_snapshot(folder, file_name)
     ev_state = ctx.vars.get("_ev_state", "")
     row = {"n": n, "var": name, "label": label.text if label is not None else name, "ev_state": ev_state,
-           "t_s": round(ctx.now() - ctx.started, 3), "at": dt.datetime.now().isoformat(timespec="seconds"), **snap}
+           "t_s": round(ctx.now() - ctx.started, 3), "at": now_iso(), **snap}
     for key in ("csv", "png"):
         if row.get(key):
             try:

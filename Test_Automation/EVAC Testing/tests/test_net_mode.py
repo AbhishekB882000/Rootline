@@ -103,7 +103,7 @@ class RunnerGates(unittest.TestCase):
         try:
             prof = {"name": "t", "variant": variant, "mode": "real", "cfg": {"dut_serial": "T1", "net_mode": mode},
                     "instruments": {"net": {"impl": "sim"}}, "run": {"cleanup_timeout_s": 5}}
-            r = Runner(catalogue.load(write_catalogue(YAML)), prof, results_root=root)
+            r = Runner(catalogue.load(write_catalogue(YAML)), prof)
             r.run()
             r.shutdown()
             return r.store.latest()

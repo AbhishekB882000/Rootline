@@ -117,13 +117,14 @@
 <!-- ============================================================ RESULTS -->
 <main id="page-results" class="page">
   <section class="panel">
-    <div class="row gap"><h3 class="grow">Runs</h3><button id="btnRefreshRuns" class="btn small">Refresh</button></div>
+    <div class="row gap"><h3 class="grow">Runs <span id="dataRootNote" class="muted small"></span></h3><button id="btnRefreshRuns" class="btn small">Refresh</button></div>
     <div class="table-wrap short"><table class="grid" id="runTable"><thead><tr><th>Run</th><th>Variant</th><th>Serial</th><th>Mode</th><th>Status</th><th>Verdicts</th><th></th></tr></thead><tbody></tbody></table></div>
   </section>
   <section class="panel" id="runDetail" hidden>
     <div class="row wrap gap">
       <h3 class="grow" id="runTitle"></h3>
       <span id="reportLinks" class="links"></span>
+      <button id="btnOpenRunFolder" class="btn small">Open folder</button>
     </div>
     <div class="row wrap gap">
       <button id="btnRetestFailed" class="btn">Retest FAIL + ERROR</button>

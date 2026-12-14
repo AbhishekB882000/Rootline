@@ -265,7 +265,7 @@ class SequenceDryRunTest(unittest.TestCase):
             prof["cfg"]["session_mode"] = session_mode
         root = Path(tempfile.mkdtemp(prefix="evac_seq_"))
         self.addCleanup(shutil.rmtree, root, ignore_errors=True)
-        r = Runner(cat, prof, results_root=root)
+        r = Runner(cat, prof)
         try:
             r.run([TEST_ID])
         finally:

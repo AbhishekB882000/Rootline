@@ -7,14 +7,16 @@ from __future__ import annotations
 import functools
 import json
 import logging
+import os
 import threading
-import time
-import uuid
 from pathlib import Path
 from typing import Any, Callable
-from urllib.parse import urlsplit
 
 from flask import Flask, Response, abort, jsonify, request, send_from_directory
+from rootline_common import platform as rl_platform
+from rootline_common import ui as rl_ui
+from rootline_common import web as rl_web
+from rootline_common.errors import DataRootNotSet, DataRootUnavailable, RootlineError
 
 from .. import __version__, catalogue as catalogue_mod, netmode, paths
 from ..core import registry
@@ -28,9 +30,7 @@ from ..util import json_default, read_json
 
 log = logging.getLogger(__name__)
 STATIC = Path(__file__).resolve().parent / "static"
-#: The only Host names this app answers to (copied from RMS/OCPP/DLB; Phase 1 moves all four
-#: copies into rootline_common.web.local_only).
-LOCAL_HOSTS = {"127.0.0.1", "localhost"}
+DATA_ROOT_FIX = DataRootNotSet().fix
 
 
 class AppState:
@@ -50,25 +50,15 @@ class AppState:
         return self.thread is not None and self.thread.is_alive()
 
 
-def create_app() -> Flask:
+def create_app(on_exit: Callable[[], None] | None = None) -> Flask:
+    """``on_exit``: run by POST /api/shutdown (Stop in the Rootline agent) before the process ends."""
     app = Flask(__name__, static_folder=None)
     app.json.sort_keys = False                      # type: ignore[attr-defined]
     st = AppState()
     app.config["STATE"] = st
-
-    @app.before_request
-    def local_only() -> Any:
-        """This API drives real chargers, so it answers only pages served from here [A2-003/B5-004]:
-        the Host must be this PC (blocks DNS rebinding), any Origin must match it (blocks other
-        websites), and a POST must be JSON (blocks plain HTML form posts, which skip CORS)."""
-        if urlsplit(f"//{request.host}").hostname not in LOCAL_HOSTS:
-            return jsonify({"ok": False, "error": "Forbidden"}), 403
-        origin = request.headers.get("Origin")
-        if origin and urlsplit(origin).netloc != request.host:
-            return jsonify({"ok": False, "error": "Forbidden"}), 403
-        if request.method == "POST" and not request.is_json:
-            return jsonify({"ok": False, "error": "Expected application/json"}), 415
-        return None
+    # This API drives real chargers, so it answers only pages served from here, and POSTs must be
+    # JSON [A2-003/B5-004].
+    rl_web.local_only(app)
 
     def guarded(fn: Callable[..., Any]) -> Callable[..., Any]:
         @functools.wraps(fn)
@@ -79,11 +69,14 @@ def create_app() -> Flask:
                 log.warning("route %s: %s", request.path, exc)
                 return jsonify({"ok": False, "error": f"{type(exc).__name__}: {exc}",
                                 "cause": exc.cause, "fix": exc.fix}), 500
-            except Exception:                      # the UI must never take the app down
-                incident = uuid.uuid4().hex[:8]    # the trace goes to the log only, never to the browser [B5-005]
-                log.exception("route %s failed (incident %s)", request.path, incident)
-                return jsonify({"ok": False, "error": "Unexpected error", "incident": incident,
-                                "fix": f"Send the EVAC log with incident {incident} to the Rootline owner."}), 500
+            except DataRootNotSet as exc:          # no data folder: nothing was written [A1-002]
+                return jsonify({"ok": False, "error": exc.message, "code": "data_root_not_set",
+                                "fix": exc.fix}), 412
+            except DataRootUnavailable as exc:
+                return jsonify({"ok": False, "error": str(exc), "code": "data_root_unavailable",
+                                "fix": exc.fix}), 412
+            except Exception as exc:               # the UI must never take the app down [B5-005]
+                return rl_web.error_response(exc, log)
         return wrapper
 
     def body() -> dict[str, Any]:
@@ -145,7 +138,7 @@ def create_app() -> Flask:
         if hard:
             return jsonify({"ok": False, "problems": problems}), 400
         path = save_profile(name, prof)
-        return jsonify({"ok": True, "path": str(path.relative_to(paths.APP_DIR)), "problems": problems})
+        return jsonify({"ok": True, "path": str(path), "problems": problems})
 
     @app.post("/api/profile/check")
     @guarded
@@ -249,10 +242,10 @@ def create_app() -> Flask:
         if problems:
             return jsonify({"ok": False, "problems": problems}), 400
         from ..core.runner import Runner
-        runner = Runner(st.catalogue, prof, bus=st.bus)
+        runner = Runner(st.catalogue, prof, bus=st.bus)   # the run's session: DataRootNotSet -> 412
         ids = data.get("ids") or None
         start_runner(runner, lambda: runner.run(ids))
-        return jsonify({"ok": True, "dir": str(runner.run_dir.relative_to(paths.RESULTS_DIR)).replace("\\", "/")})
+        return jsonify({"ok": True, "dir": _rel(runner.run_dir), "folder": str(runner.run_dir)})
 
     @app.post("/api/run/<action>")
     @guarded
@@ -313,7 +306,9 @@ def create_app() -> Flask:
         return jsonify({"status": r.status, "busy": st.busy, "current": r.current_id,
                         "paused": r.rc.pause_event.is_set(), "counts": counts,
                         "planned": len(r.store.state.get("plan") or []),
-                        "dir": str(r.run_dir.relative_to(paths.RESULTS_DIR)).replace("\\", "/"),
+                        "dir": _rel(r.run_dir), "folder": str(r.run_dir),
+                        "session": r.session.status if r.session is not None else None,
+                        "logging_error": r.raw.last_error if r.raw is not None else None,
                         "simulated": r.sim, "prompts": r.prompts.pending(), "instruments": r.rc.drivers.status(),
                         "seq": st.bus.last_seq, "watchdog": (r.watchdog.trips if r.watchdog else [])})
 
@@ -354,16 +349,71 @@ def create_app() -> Flask:
         return Response(gen(), mimetype="text/event-stream", headers={"Cache-Control": "no-cache"})
 
     # ------------------------------------------------------------------ results
+    def _rel(run_dir: Path) -> str:
+        """A run folder as the page names it: <YYYY-MM>/<session> under {dataRoot}\\EVAC."""
+        try:
+            return str(Path(run_dir).resolve().relative_to(paths.results_root().resolve())).replace("\\", "/")
+        except (ValueError, RootlineError):
+            return Path(run_dir).name
+
+    def _results_root() -> Path:
+        try:
+            return paths.results_root().resolve()
+        except RootlineError:
+            abort(404)
+
     def _run_path(rel: str) -> Path:
-        p = (paths.RESULTS_DIR / str(rel)).resolve()
-        if paths.RESULTS_DIR.resolve() not in p.parents or not (p / "run_state.json").exists():
+        root = _results_root()
+        p = (root / str(rel)).resolve()
+        if root not in p.parents or not (p / "run_state.json").exists():
             abort(404)
         return p
 
     @app.get("/api/runs")
     @guarded
     def api_runs() -> Any:
-        return jsonify({"runs": list_runs()[:200]})
+        running = st.runner.run_dir if st.runner is not None and st.busy else None
+        try:
+            data_root = str(paths.results_root().parent)
+        except RootlineError:
+            data_root = None
+        return jsonify({"runs": list_runs(running=running)[:200], "data_root": data_root})
+
+    @app.post("/api/run/open-folder")
+    @guarded
+    def api_open_folder() -> Any:
+        """Open a run's folder in Explorer: {"dir": <rel>}, or the current run."""
+        rel = body().get("dir")
+        if rel:
+            folder = _run_path(rel)
+        elif st.runner is not None:
+            folder = st.runner.run_dir
+        else:
+            return jsonify({"ok": False, "error": "no run"}), 404
+        rl_platform.open_folder(folder)
+        return jsonify({"ok": True, "path": str(folder)})
+
+    @app.post("/api/data-root/pick")
+    @guarded
+    def api_pick_data_root() -> Any:
+        """The page's "Choose data folder": a folder dialog on this PC, checked like the portal does."""
+        try:
+            chosen = rl_ui.require_data_root()
+        except DataRootNotSet:
+            return jsonify({"ok": False, "error": "No data folder chosen"}), 400
+        except DataRootUnavailable as exc:
+            return jsonify({"ok": False, "error": str(exc)}), 400
+        return jsonify({"ok": True, "data_root": str(chosen)})
+
+    @app.post("/api/shutdown")
+    def api_shutdown() -> Any:
+        """Stop from the Rootline agent: a run in progress ends as 'aborted', then the process exits."""
+        if st.runner is not None:
+            st.runner.abort_session("stopped from Rootline")
+        if on_exit is not None:
+            on_exit()
+        threading.Timer(0.3, os._exit, args=(0,)).start()
+        return jsonify({"ok": True})
 
     @app.get("/api/runs/<path:rel>/results")
     @guarded
@@ -378,8 +428,9 @@ def create_app() -> Flask:
 
     @app.get("/files/<path:rel>")
     def run_file(rel: str) -> Any:
-        p = (paths.RESULTS_DIR / rel).resolve()
-        if paths.RESULTS_DIR.resolve() not in p.parents or not p.is_file():
+        root = _results_root()
+        p = (root / rel).resolve()
+        if root not in p.parents or not p.is_file():
             abort(404)
         return send_from_directory(p.parent, p.name)
 

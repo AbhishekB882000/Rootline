@@ -111,7 +111,8 @@ class MockCsms:
                  port: int = 9000, http_port: int = 9080, public_host: str = "") -> None:
         self.clock = clock
         self.bus = bus
-        self.workdir = Path(workdir) if workdir else certs.CERT_DIR.parent / "Results" / "_csms"
+        # The run folder: charger uploads go to {run}\\uploads. None (no run): uploads are refused.
+        self.workdir = Path(workdir) if workdir else None
         self.host = host
         self.port = int(port)
         self.http_port = int(http_port)
@@ -546,7 +547,7 @@ class MockCsms:
         if self._http is not None:
             return
         csms = self
-        upload_dir = self.workdir / "uploads"
+        upload_dir = self.workdir / "uploads" if self.workdir is not None else None
 
         class Handler(http.server.BaseHTTPRequestHandler):
             def log_message(self, fmt: str, *args: Any) -> None:     # quiet
@@ -579,6 +580,10 @@ class MockCsms:
                     length = -1
                 if length <= 0 or length > MAX_UPLOAD_BYTES:
                     self.send_error(413)
+                    return
+                if upload_dir is None:
+                    log.error("CSMS upload %s refused: no run folder (uploads are kept only in a run)", name)
+                    self.send_error(503)
                     return
                 try:
                     target = save_upload(upload_dir, name, self.rfile, length)

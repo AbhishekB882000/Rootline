@@ -10,7 +10,11 @@ async function api(path, opts = {}) {
     body: opts.body && typeof opts.body !== "string" ? JSON.stringify(opts.body) : opts.body });
   let data = {};
   try { data = await r.json(); } catch (e) { /* not JSON */ }
-  if (!r.ok) throw new Error([data.error || (data.problems || []).join("; ") || r.statusText, data.fix].filter(Boolean).join(" "));
+  if (!r.ok) {
+    const err = new Error([data.error || (data.problems || []).join("; ") || r.statusText, data.fix].filter(Boolean).join(" "));
+    err.code = data.code;
+    throw err;
+  }
   return data;
 }
 function alertBox(text, level = "warning") {
@@ -87,9 +91,18 @@ $("#btnStart").onclick = () => {
 async function startRun() {
   try {
     const r = await api("/api/run/start", { method: "POST", body: { profile: S.profile } });
-    alertBox("Run started: Results/" + r.dir, "ok");
+    alertBox("Run started: " + r.folder, "ok");
     $$(".tab").find((t) => t.dataset.page === "run").click();
-  } catch (e) { alertBox("Run not started: " + e.message, "danger"); }
+  } catch (e) {
+    // No Rootline data folder: every run is saved there, so nothing started. Offer to choose it.
+    if (e.code === "data_root_not_set" && confirm(e.message + "\n\nChoose the data folder now?")) {
+      try {
+        await api("/api/data-root/pick", { method: "POST", body: {} });
+        return startRun();
+      } catch (e2) { alertBox("No data folder: " + e2.message, "danger"); return; }
+    }
+    alertBox("Run not started: " + e.message, "danger");
+  }
 }
 
 let checkTimer = null;
@@ -679,12 +692,16 @@ $$("#promptModal [data-act]").forEach((b) => b.onclick = async () => {
 /* ------------------------------------------------------------------ results */
 async function loadRuns() {
   let r; try { r = await api("/api/runs"); } catch (e) { return; }
+  $("#dataRootNote").textContent = r.data_root ? `in ${r.data_root}\\EVAC` : "(no Rootline data folder set: set it in the portal under Settings)";
   $("#runTable tbody").innerHTML = r.runs.map((x) => `<tr><td class="mono small">${esc(x.dir)}</td><td>${esc(x.variant)}</td><td>${esc(x.serial)}</td>
     <td>${esc(x.mode)}</td><td>${esc(x.status)}</td><td>${Object.entries(x.counts).map(([v, n]) => `${badge(v)} ${n}`).join(" ")}</td>
     <td><button class="btn small" data-run="${esc(x.dir)}">Open</button></td></tr>`).join("") || `<tr><td colspan="7" class="muted">No runs yet</td></tr>`;
   $$("[data-run]").forEach((b) => b.onclick = () => openRun(b.dataset.run));
 }
 $("#btnRefreshRuns").onclick = loadRuns;
+$("#btnOpenRunFolder").onclick = async () => {
+  try { await api("/api/run/open-folder", { method: "POST", body: { dir: S.runSel } }); } catch (e) { alertBox(e.message); }
+};
 async function openRun(dir) {
   S.runSel = dir;
   const r = await api(`/api/runs/${dir}/results`);

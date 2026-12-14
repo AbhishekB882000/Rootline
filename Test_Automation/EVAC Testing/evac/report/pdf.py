@@ -505,7 +505,7 @@ def write_pdf(run_dir: Path, catalogue: Any, results: list[TestResult], profile:
                   st["muted"]),
     ]))
 
-    generated = f"Generated {dt.datetime.now():%Y-%m-%d %H:%M:%S}"
+    generated = f"Generated {dt.datetime.now():%Y-%m-%d %H:%M:%S}"  # display-only
     right = f"EVAC Testing · {rep.variant} · {rep.serial}" + (" · SIMULATED" if rep.sim else "")
 
     def decorate(canvas: Any, doc: Any) -> None:

@@ -82,7 +82,7 @@ class RunnerPaths(unittest.TestCase):
         cls.profile = {"name": "t", "variant": "V1", "mode": "real", "cfg": {"dut_serial": "T1"},
                        "run": {"cleanup_timeout_s": 5}}
         CALLS.update(cleanup=0, flaky=0)
-        cls.runner = Runner(cls.cat, cls.profile, results_root=cls.root)
+        cls.runner = Runner(cls.cat, cls.profile)
         t0 = time.time()
         cls.runner.run()
         cls.elapsed = time.time() - t0
@@ -165,7 +165,7 @@ class Resume(unittest.TestCase):
         try:
             cat = catalogue.load(write_catalogue(YAML))
             prof = {"name": "t", "variant": "V1", "mode": "real", "cfg": {"dut_serial": "T2"}}
-            first = Runner(cat, prof, results_root=root)
+            first = Runner(cat, prof)
             first.prepare()
             plan = [t.id for t in first.plan()]
             first.store.save_state(status="running", plan=plan)

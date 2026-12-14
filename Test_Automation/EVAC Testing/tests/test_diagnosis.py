@@ -99,7 +99,7 @@ class EndToEnd(unittest.TestCase):
         cls.root = Path(tempfile.mkdtemp(prefix="evac_diag_"))
         cat = catalogue.load(write_catalogue(YAML))
         prof = {"name": "t", "variant": "V1", "mode": "real", "cfg": {"dut_serial": "T1"}, "run": {}}
-        cls.runner = Runner(cat, prof, results_root=cls.root)
+        cls.runner = Runner(cat, prof)
         cls.runner.run()
         cls.runner.shutdown()
         cls.latest = cls.runner.store.latest()

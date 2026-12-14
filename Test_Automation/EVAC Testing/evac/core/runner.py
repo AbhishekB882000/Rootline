@@ -18,7 +18,6 @@ Lifecycle of one test (spec 6.4):
 from __future__ import annotations
 
 import ast
-import datetime as dt
 import logging
 import threading
 import time
@@ -40,7 +39,7 @@ from .errors import (Cancelled, CatalogueError, EvacError, ExprError, Instrument
 from .events import EventBus
 from .model import JudgeResult, TestResult, Verdict
 from .prompts import PromptBroker
-from .results import RawLogs, ResultStore, new_run_dir
+from .results import RawLogs, ResultStore, close_if_crashed, now_iso
 
 log = logging.getLogger(__name__)
 
@@ -414,7 +413,10 @@ class Monitor(threading.Thread):
 # ============================================================================ the runner
 class Runner:
     def __init__(self, catalogue: Catalogue, profile: dict[str, Any], *, run_dir: Path | None = None,
-                 results_root: Path | None = None, bus: EventBus | None = None) -> None:
+                 bus: EventBus | None = None) -> None:
+        """A new run is a new Rootline session [A3-001] (device = the charger serial); its folder is
+        the run folder. ``run_dir``: an existing run (resume / retest), no new session. Raises
+        DataRootNotSet / DataRootUnavailable when there is no usable data folder: nothing is written."""
         from ..profile import merged
         self.catalogue = catalogue
         self.profile = merged(profile)
@@ -426,7 +428,15 @@ class Runner:
         self.prompts = PromptBroker(self.bus, self.clock, float(self.profile["run"].get("prompt_timeout_s", 600)))
         serial = str((self.profile.get("cfg") or {}).get("dut_serial") or "UNKNOWN")
         self.resumed = run_dir is not None
-        self.run_dir = Path(run_dir) if run_dir else new_run_dir(self.profile.get("variant", ""), serial, results_root)
+        self.session: Any = None
+        if run_dir:
+            self.run_dir = Path(run_dir)
+        else:
+            from rootline_common.session import Session
+            self.session = Session.start(paths.CODE, serial, meta={
+                "variant": self.profile.get("variant"), "mode": self.profile.get("mode"),
+                "profile": self.profile.get("name"), "simulated": self.sim})
+            self.run_dir = self.session.dir
         self.store = ResultStore(self.run_dir)
         self.rc = RunContext(catalogue, self.profile, clock=self.clock, bus=self.bus, prompts=self.prompts,
                              run_dir=self.run_dir)
@@ -467,7 +477,7 @@ class Runner:
             raise CatalogueError("; ".join(problems))
         from ..util import atomic_write_json
         atomic_write_json(self.run_dir / "profile.json", self.profile)
-        self.raw = RawLogs(self.run_dir, self.bus)
+        self.raw = RawLogs(self.run_dir, self.bus, self.session)
         if self.sim:
             from ..sim.bench import SimBench
             self.bench = SimBench(self.rc)
@@ -476,7 +486,7 @@ class Runner:
         self.watchdog.start()
         self._prepared = True
         if not self.store.state.get("started"):
-            self.store.save_state(started=dt.datetime.now().isoformat(timespec="seconds"),
+            self.store.save_state(started=now_iso(),
                                   variant=self.profile.get("variant"), serial=self.profile["cfg"].get("dut_serial"),
                                   mode=self.profile.get("mode"), status="prepared", profile_name=self.profile.get("name"))
         # mark the UART log at run start (run_start.x reads from here)
@@ -782,6 +792,7 @@ class Runner:
             rc.alert(f"run not started: {exc}", "danger")
             self.store.save_state(status="error", error=str(exc))
             self.shutdown()
+            self.end_session(f"run not started: {exc}")
             raise
         plan = self.plan(ids)
         done_ids = {r.id for r in self.store.results if r.reason != "not selected"} if resume else set()
@@ -826,6 +837,7 @@ class Runner:
             self._restore_run_config()
             self.store.save_state(status=self.status, current="")
             self._write_reports()
+            self.end_session()
             self.bus.publish("run", {"event": "run_end", "status": self.status})
             if self.on_finish:
                 try:
@@ -943,6 +955,36 @@ class Runner:
                 self.store.results.append(res)
         self.store.write()
 
+    def end_session(self, reason: str = "") -> None:
+        """End the run's Rootline session from the run status: done -> completed, stopped -> aborted,
+        anything else -> failed. A later retest in the same folder adds results, not a session."""
+        s = self.session
+        if s is None or s.finished:
+            return
+        counts: dict[str, int] = {}
+        for r in self.store.latest().values():
+            counts[r.verdict.value] = counts.get(r.verdict.value, 0) + 1
+        summary = {"runStatus": self.status, "verdicts": counts}
+        try:
+            if self.status == "done":
+                s.finish("completed", summary)
+            elif self.status == "stopped":
+                s.abort(reason or "run stopped by the engineer")
+            else:
+                s.mark_failed(reason or f"run ended with status {self.status!r}")
+                s.finish("failed", summary)
+        except OSError:
+            log.exception("could not end the session %s", self.run_dir)
+
+    def abort_session(self, reason: str) -> None:
+        """EVAC is closing during a run: stop it and end the session as aborted."""
+        self.stop()
+        if self.session is not None and not self.session.finished:
+            try:
+                self.session.abort(reason)
+            except OSError:
+                log.exception("could not end the session %s", self.run_dir)
+
     def _write_reports(self) -> None:
         try:
             from ..report.html import write_report
@@ -1034,4 +1076,7 @@ def resume(run_dir: Path, catalogue: Catalogue, bus: EventBus | None = None) -> 
     profile = read_json(Path(run_dir) / "profile.json")
     if not isinstance(profile, dict):
         raise CatalogueError(f"{run_dir}: no profile.json")
+    # The interrupted run's session ended when its process did: record it as failed. The resumed
+    # tests are added to the same folder (run_state.json says what was resumed).
+    close_if_crashed(Path(run_dir), "EVAC closed during the run (resumed later in this folder)")
     return Runner(catalogue, profile, run_dir=Path(run_dir), bus=bus)

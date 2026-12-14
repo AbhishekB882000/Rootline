@@ -106,14 +106,28 @@ def merged(raw: dict[str, Any] | None) -> dict[str, Any]:
 
 
 def list_profiles() -> list[str]:
-    paths.PROFILES_DIR.mkdir(parents=True, exist_ok=True)
-    return sorted(f.stem for f in paths.PROFILES_DIR.glob("*.json"))
+    """Your saved profiles (%APPDATA%\\Rootline\\EVAC\\profiles) and the shipped ones (read only)."""
+    names = {f.stem for f in paths.PROFILES_DIR.glob("*.json")}
+    names |= {f.stem for f in paths.user_profiles_dir().glob("*.json")}
+    return sorted(names)
+
+
+def _check_name(name: str) -> None:
+    if not PROFILE_NAME.match(name or ""):
+        raise ValueError("a profile name may use letters, digits, space, '.', '_' and '-' (max 60)")
 
 
 def path_for(name: str) -> Path:
-    if not PROFILE_NAME.match(name or ""):
-        raise ValueError("a profile name may use letters, digits, space, '.', '_' and '-' (max 60)")
-    return paths.PROFILES_DIR / f"{name}.json"
+    """The file a profile is read from: your saved copy if there is one, else the shipped one."""
+    _check_name(name)
+    mine = paths.user_profiles_dir() / f"{name}.json"
+    return mine if mine.is_file() else paths.PROFILES_DIR / f"{name}.json"
+
+
+def save_path_for(name: str) -> Path:
+    """Where a profile is saved: always the user folder, never the program folder [A1-001]."""
+    _check_name(name)
+    return paths.user_profiles_dir() / f"{name}.json"
 
 
 def load_profile(name: str) -> dict[str, Any]:
@@ -126,7 +140,8 @@ def load_profile(name: str) -> dict[str, Any]:
 
 
 def save_profile(name: str, profile: dict[str, Any]) -> Path:
-    path = path_for(name)
+    path = save_path_for(name)
+    path.parent.mkdir(parents=True, exist_ok=True)
     data = merged(profile)
     data["name"] = name
     atomic_write_json(path, data)

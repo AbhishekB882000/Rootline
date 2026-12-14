@@ -398,7 +398,7 @@ def _final(rep: RunReport) -> str:
 def write_report(run_dir: Path, catalogue: Any, results: list[TestResult], profile: dict[str, Any]) -> Path:
     rep = build(run_dir, catalogue, results, profile)
     right = f"EVAC Testing · {esc(rep.variant)} · {esc(rep.serial)}" + (" · SIMULATED" if rep.sim else "")
-    generated = f"Generated {dt.datetime.now():%Y-%m-%d %H:%M:%S}"
+    generated = f"Generated {dt.datetime.now():%Y-%m-%d %H:%M:%S}"  # display-only
     doc = (f"<!doctype html><html lang='en'><head><meta charset='utf-8'>"
            f"<meta name='viewport' content='width=device-width,initial-scale=1'>"
            f"<title>EVAC Testing Report {esc(rep.variant)}</title><style>{CSS}</style></head><body><div class='page'>"

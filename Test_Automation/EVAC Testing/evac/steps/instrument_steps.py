@@ -120,7 +120,7 @@ def scope_measure(ctx: Any, var: Arg, channel: Arg, kind: Arg) -> None:
 def scope_capture(ctx: Any, var: Arg) -> None:
     """scope.capture(name): save the screen / waveform into the run folder."""
     name, _ = var.target(ctx)
-    folder = (ctx.run.run_dir or paths.RESULTS_DIR) / "scope"
+    folder = ctx.run.run_folder() / "scope"
     path = ctx.drv("scope").capture(folder, f"{ctx.test.id}_{name}")
     ctx.set(var, str(path))
 
