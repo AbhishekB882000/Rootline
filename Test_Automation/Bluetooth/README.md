@@ -457,6 +457,9 @@ Edit the CSV and re-copy it to change the commands; a test checks the two copies
 
 ## Where are my files?
 
+In your Rootline data folder: `{dataRoot}\BLE-ATE\<YYYY-MM>\<session>\`. Set or change it in the
+portal under Settings.
+
 | What | Where |
 |------|-------|
 | Test runs: Firmware Brownout, Brownout No Ack, All Command Test | `{dataRoot}\BLE-ATE\<YYYY-MM>\BLE-ATE_<charger>_<date>_<time>_UTC+HHMM\`: one session folder per run, with `session.json`, the trace, the PDF or CSV/JSON report |

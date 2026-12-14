@@ -277,7 +277,7 @@ class MeterService:
             try:
                 self._on_update(self.snapshot())
             except Exception:                              # noqa: BLE001 - a consumer must not stop polling
-                pass
+                pass  # reviewed: a failing display callback must not stop polling
 
     # ---- the standard data --------------------------------------------------------
 

@@ -35,7 +35,7 @@ def lan_addresses() -> list[str]:
         for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
             addresses.add(info[4][0])
     except OSError:
-        pass
+        pass  # reviewed: no local addresses: only 127.0.0.1 is shown
     # 127.x is this PC only; 169.254.x is an adapter with no network (no DHCP answer).
     return sorted(a for a in addresses if not a.startswith(("127.", "169.254.")))
 

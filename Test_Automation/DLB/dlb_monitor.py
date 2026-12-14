@@ -193,7 +193,7 @@ def tail_file(path, offset: int = 0, poll: float = 0.25):
                     offset += len(line)
                     yield line.decode("utf-8", "replace")
         except OSError:
-            pass
+            pass  # reviewed: the watched input file was moved or locked: the next poll reads it again
         yield None  # lets the caller redraw while the file is quiet
         time.sleep(poll)
 

@@ -97,5 +97,5 @@ class LogFileReader:
                     if parsed:
                         self._on_bytes(bytes(parsed[1]), parsed[0], quiet)
         except OSError:
-            pass
+            pass  # reviewed: the input file is unreadable now: the next poll tries again
         return offset

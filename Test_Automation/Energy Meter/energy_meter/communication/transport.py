@@ -77,4 +77,4 @@ class SerialTransport:
         try:
             self._serial.close()
         except Exception:                            # noqa: BLE001 - the port may already be gone
-            pass
+            pass  # reviewed: closing is best effort: the device or handle may already be gone

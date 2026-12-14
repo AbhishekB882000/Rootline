@@ -19,7 +19,7 @@ CHARGER_MAP_FILE = CONFIG_DIR / "charger_map.json"
 CODE = "CAL"                                 # Rootline tool code: {dataRoot}\\CAL\\<YYYY-MM>\\<session>\\
 # Before Rootline 1.0. Read only: old records stay listed in History (their original gains can be
 # restored); the old settings file is moved to config.json once.
-LEGACY_SESSIONS_DIR = APP_DIR / "sessions"
+LEGACY_SESSIONS_DIR = APP_DIR / "sessions"  # legacy-read-only
 OLD_SETTINGS_FILE = APP_DIR / "calibration_settings.json"
 
 

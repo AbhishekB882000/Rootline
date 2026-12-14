@@ -56,7 +56,7 @@ async def main():
                 async with modbus_lock:
                     await asyncio.to_thread(client.read_input_registers, 0x0001, count=1, device_id=slave_id)
             except Exception:
-                pass
+                pass  # reviewed: keep-alive read: a failure is retried 2 s later; the control loop reports real errors
             await asyncio.sleep(2.0)
             
     keepalive_task = asyncio.create_task(keepalive())

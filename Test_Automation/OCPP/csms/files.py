@@ -26,7 +26,6 @@ from rootline_common import paths as rl_paths
 CODE = "OCPP"
 ROOT = Path(__file__).resolve().parents[1]
 OLD_DATA_DIR = ROOT / "csms_data"
-OLD_LOG_DIR = ROOT / "logs"
 OCA_SECTION = "oca"
 
 LOGGER = logging.getLogger("csms")
