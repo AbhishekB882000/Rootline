@@ -74,3 +74,38 @@ Test_Automation/EVAC Testing/certs/
 **/.impeccable/live/deferred-svelte-component-accepts.json
 **/.impeccable/live/*.png
 # impeccable-ignore-end
+
+# ---------- Phase 0 hotfixes (docs/implementation/P0) ----------
+# --- secrets (B5-001) ---
+**/*_Certs/
+**/certs/
+**/*.key
+**/*key*.txt
+**/*.pem
+**/*.p12
+**/*.pfx
+!**/tests/fixtures/**
+# --- per-PC state (A1-001) ---
+Test_Automation/**/*_settings.json
+!Test_Automation/**/*_settings.defaults.json
+Test_Automation/**/profiles.json
+Test_Automation/**/config/*_installed.json
+Test_Automation/**/config/sync_map.json
+Test_Automation/**/data/*.json
+!Test_Automation/**/data/*.defaults.json
+# Shared inputs that live in data/ and stay tracked (not per-PC state):
+!Test_Automation/Bluetooth/data/commands.json
+!Test_Automation/Bluetooth/data/ble_command_function.json
+# --- tool output that must never be committed ---
+# Anchored to the tool folders: Oscilloscope/oscilloscope/reports/ is source code.
+Test_Automation/*/logs/
+Test_Automation/*/Logs/
+Test_Automation/*/Results/
+Test_Automation/*/sessions/
+Test_Automation/*/reports/
+Test_Automation/*/captures/
+Test_Automation/**/uploads/
+# --- release zips made by Package.bat (developer fallback) ---
+dist-release/
+# --- local working copy of the review package (tracked copies live in docs/) ---
+/Review/
