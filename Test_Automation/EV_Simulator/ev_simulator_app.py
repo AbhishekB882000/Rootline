@@ -6,7 +6,6 @@ from __future__ import annotations
 
 import logging
 import sys
-from logging.handlers import RotatingFileHandler
 
 from ev_simulator import __version__, paths
 
@@ -17,15 +16,12 @@ def main() -> int:
         print("EV Simulator uses the Bluetooth tool's look; its folder must be next to this one. Missing:\n  "
               + "\n  ".join(missing))
         return 1
-    handlers: list[logging.Handler] = [logging.StreamHandler()]
+    from rootline_common import applog, lifecycle, runinfo
     try:
-        paths.LOG_DIR.mkdir(parents=True, exist_ok=True)
-        handlers.append(RotatingFileHandler(paths.LOG_DIR / "ev_simulator.log", maxBytes=2_000_000, backupCount=3,
-                                            encoding="utf-8"))
+        applog.setup(paths.CODE)           # %LOCALAPPDATA%\Rootline\Logs\EVSIM.log, not the program folder
     except OSError as exc:
-        print(f"File logging disabled: {exc}", file=sys.stderr)
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)-7s %(name)s: %(message)s",
-                        handlers=handlers)
+        logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)-7s %(name)s: %(message)s")
+        logging.getLogger(__name__).error("File logging disabled: %s", exc)
 
     from PySide6.QtWidgets import QApplication, QMessageBox
 
@@ -43,10 +39,15 @@ def main() -> int:
     try:
         window = EvSimulatorWindow()
     except VoltageMapError as exc:
-        QMessageBox.critical(None, "EV Simulator", f"{exc}\n\nFix or delete {paths.VOLTAGE_MAP_FILE}.")
+        QMessageBox.critical(None, "EV Simulator", f"{exc}\n\nFix or delete {paths.voltage_map_to_load()}.")
         return 1
+    lifecycle.install_shutdown(window.emergency_stop)   # logoff / shutdown / console closed: 'aborted'
     window.showMaximized()
-    return app.exec()
+    runinfo.register(paths.CODE)
+    try:
+        return app.exec()
+    finally:
+        runinfo.unregister(paths.CODE)
 
 
 if __name__ == "__main__":

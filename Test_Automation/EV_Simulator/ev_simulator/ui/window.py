@@ -9,7 +9,6 @@ from __future__ import annotations
 import html
 import logging
 from collections.abc import Callable
-from datetime import datetime
 
 from PySide6.QtCore import QObject, Qt, QThread, QTimer, Signal, Slot
 from PySide6.QtGui import QCloseEvent
@@ -34,6 +33,11 @@ from PySide6.QtWidgets import (
 )
 
 from ble_ate.ui.theme import TOKENS, mono_font
+from rootline_common import timeutil
+from rootline_common import ui as rl_ui
+from rootline_common.datafile import SessionFile
+from rootline_common.errors import DataRootNotSet, DataRootUnavailable
+from rootline_common.session import Session
 from ble_ate.ui.widgets import Banner, Card, ToneLabel, make_button, muted_label, repolish
 from ev_simulator import paths
 from ev_simulator import settings as settings_module
@@ -76,9 +80,12 @@ class EvSimulatorWindow(QMainWindow):
         super().__init__()
         self.setWindowTitle("EV Simulator")
         self._card_factory = card_factory
-        self._settings = settings_module.load(paths.SETTINGS_FILE)
-        self._vmap = vm.load(paths.VOLTAGE_MAP_FILE)
+        self._settings = settings_module.load()
+        self._vmap = vm.load(paths.voltage_map_to_load())
         self._sim: EvSimulator | None = None
+        self._run_session: Session | None = None   # Connect -> Disconnect: one EVSIM session in the data folder
+        self._run_log: SessionFile | None = None
+        self._pending_end: tuple[str, dict | None] | None = None   # set by a Connect/Disconnect result
         self._busy = False                    # a job the user started is running
         self._keepalive_pending = False
         self._keepalive_fails = 0
@@ -482,8 +489,10 @@ class EvSimulatorWindow(QMainWindow):
         except ValueError as exc:
             self._banner.show_message(str(exc), "danger")
             return
+        if not self._start_session(card_settings):
+            return
         self._settings = settings_module.Settings(card_settings.port, card_settings.slave_id, card_settings.baudrate)
-        settings_module.save(self._settings, paths.SETTINGS_FILE)
+        settings_module.save(self._settings)
         self._sim = EvSimulator(self._card_factory(card_settings), self._vmap)
         self._initialized = False
         self._keepalive_fails = 0
@@ -551,10 +560,14 @@ class EvSimulatorWindow(QMainWindow):
             else:
                 self._sim = None
                 self._banner.show_message(result.error or result.message, "danger")
+                self._pending_end = ("failed", {"reason": result.error or result.message})
             if not result.ok and self._connected():
                 self._banner.show_message(f"{result.message} {result.error} Press Read relays to try again, or "
                                           "Disconnect and check the port, slave ID and baud rate.", "danger")
         elif kind == "Disconnect":
+            lost = self._keepalive_fails >= KEEPALIVE_FAILS
+            self._pending_end = (("failed", {"reason": "the relay card was not answering"}) if lost
+                                 else ("completed", None))
             self._sim = None
             self._initialized = False
             self._relays = None
@@ -570,6 +583,10 @@ class EvSimulatorWindow(QMainWindow):
             self._keepalive_fails = KEEPALIVE_FAILS    # no answer to what the user asked: show it now
 
         self._log_result(result)
+        if self._pending_end is not None:
+            status, summary = self._pending_end
+            self._pending_end = None
+            self._end_session(status, summary)
         self._show_result(result)
         self._update_controls()
 
@@ -610,7 +627,8 @@ class EvSimulatorWindow(QMainWindow):
         self._log_line(result.voltage or "-", result.operation, result.ok, result.message, result.error)
 
     def _log_line(self, voltage: str, operation: str, ok: bool | None, message: str, error: str = "") -> None:
-        stamp = datetime.now().strftime("%H:%M:%S.%f")[:-3]
+        now = timeutil.now()
+        stamp = now.strftime("%H:%M:%S.%f")[:-3]                 # display-only
         verdict, colour = ("", TOKENS["muted"]) if ok is None else (("OK", TOKENS["success"]) if ok
                                                                        else ("FAILED", TOKENS["danger"]))
         line = (f"{stamp}  {voltage:<4} {operation:<12} <b style='color:{colour}'>{verdict:<6}</b> "
@@ -620,6 +638,54 @@ class EvSimulatorWindow(QMainWindow):
         self._log.appendHtml(f"<pre style=\"margin:0; font-family:'Cascadia Mono', Consolas, 'Courier New'\">"
                              f"{line}</pre>")
         LOGGER.info("[%s] %s %s %s %s", voltage, operation, verdict, message, error)
+        if self._run_log is not None and not self._run_log.closed:
+            text = f"{timeutil.iso(now)}  {voltage:<4} {operation:<12} {verdict:<6} {message}"
+            if not self._run_log.write_line(text + (f"  {error}" if error else "")) and self._run_log.write_errors == 1:
+                self._banner.show_message(f"LOGGING FAILED: {self._run_log.last_error}. This run is not being "
+                                          "recorded; it is marked failed.", "danger")
+
+    # ================================================================ session
+
+    def _start_session(self, card: CardSettings) -> bool:
+        """Connect starts a session (D6). No data folder, or the user cancels: no Connect."""
+        try:
+            rl_ui.require_data_root(parent=self)
+            session = Session.start(paths.CODE, "NA", meta={"port": card.port, "slave_id": card.slave_id,
+                                                            "baudrate": card.baudrate})
+        except DataRootNotSet:
+            self._banner.show_message("Choose the Rootline data folder to connect: every run is recorded there.",
+                                      "warning")
+            return False
+        except DataRootUnavailable as exc:
+            self._banner.show_message(str(exc), "danger")
+            return False
+        try:
+            self._run_log = SessionFile(session, f"{session.stem}.log")
+        except OSError as exc:
+            session.finish("failed", {"reason": f"could not create the log: {exc}"})
+            self._banner.show_message(f"Could not create the run log in {session.dir}: {exc}", "danger")
+            return False
+        self._run_session = session
+        self._pending_end = None
+        return True
+
+    def _end_session(self, status: str, summary: dict | None = None) -> None:
+        session, self._run_session = self._run_session, None
+        if self._run_log is not None:
+            self._run_log.close()
+        if session is None:
+            return
+        try:
+            if status == "aborted":
+                session.abort((summary or {}).get("reason", "closed"))
+            else:
+                session.finish(status, summary)
+        except OSError as exc:
+            LOGGER.error("Could not record the end of the session: %s", exc)
+
+    def emergency_stop(self) -> None:
+        """Logoff, shutdown or the console closed (another thread, ~5 s): record 'aborted'."""
+        self._end_session("aborted", {"reason": "closed (logoff, shutdown or console window)"})
 
     # ================================================================ voltage map
 
@@ -630,7 +696,9 @@ class EvSimulatorWindow(QMainWindow):
         if dialog.exec() != QDialog.DialogCode.Accepted or dialog.result_map is None:
             return
         try:
-            vm.save(dialog.result_map, paths.VOLTAGE_MAP_FILE)
+            target = paths.user_voltage_map_file()
+            target.parent.mkdir(parents=True, exist_ok=True)
+            vm.save(dialog.result_map, target)
         except (OSError, vm.VoltageMapError) as exc:
             self._banner.show_message(f"The voltage map was not saved: {exc}", "danger")
             return
@@ -654,6 +722,7 @@ class EvSimulatorWindow(QMainWindow):
             self._submit.emit("Disconnect", sim.disconnect)
         self._thread.quit()
         self._thread.wait(15000)                  # a switch that is timing out takes a few seconds
+        self._end_session("aborted", {"reason": "window closed"})
         super().closeEvent(event)
 
 

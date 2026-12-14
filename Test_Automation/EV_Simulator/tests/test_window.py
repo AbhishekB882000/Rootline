@@ -11,6 +11,8 @@ from helpers import FakeCard, card_with, sample_map
 
 from PySide6.QtWidgets import QApplication
 
+from rootline_common.testing import temp_rootline
+
 from ev_simulator import paths
 from ev_simulator import voltage_map as vm
 
@@ -22,8 +24,11 @@ class Window(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         folder = Path(self.tmp.name)
         self.map_file = folder / "voltage_map.json"
+        self.rootline = temp_rootline(folder)           # config.json, data folder: never the real ones
+        self.cfg, self.root = self.rootline.__enter__()
         self.patches = [mock.patch.object(paths, "VOLTAGE_MAP_FILE", self.map_file),
-                        mock.patch.object(paths, "SETTINGS_FILE", folder / "settings.json")]
+                        mock.patch.object(paths, "user_voltage_map_file", lambda: self.map_file),
+                        mock.patch.object(paths, "OLD_SETTINGS_FILE", folder / "ev_simulator_settings.json")]
         for p in self.patches:
             p.start()
         self.fake = FakeCard(relays=0x0100)
@@ -33,6 +38,7 @@ class Window(unittest.TestCase):
             self.w.close()
         for p in self.patches:
             p.stop()
+        self.rootline.__exit__(None, None, None)
         self.tmp.cleanup()
 
     def open(self, vmap: vm.VoltageMap | None = None):

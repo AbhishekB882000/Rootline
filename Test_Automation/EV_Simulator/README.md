@@ -21,9 +21,10 @@ All of this comes from `main.py`:
 
 ## Voltage map (set it up once)
 
-`main.py` doesn't say which relays give which voltage. That depends on the wiring, so it is kept
-in `ev_simulator/config/voltage_map.json`. The file is edited from the window (**Voltage map**)
-and starts empty. **The 12 / 9 / 6 V buttons stay disabled until their relays are set.**
+`main.py` doesn't say which relays give which voltage. That depends on the wiring. The shipped
+map is `ev_simulator/config/voltage_map.json` (the bench wiring, read-only). When you edit it from
+the window (**Voltage map**), this PC's copy is saved to `%APPDATA%\Rootline\EVSIM\voltage_map.json`
+and is used from then on; the program folder is never written. **The 12 / 9 / 6 V buttons stay disabled until their relays are set.**
 
 1. Connect. Probe the CP against PE with the Oscilloscope tool or a meter.
 2. Under **Relays, one by one**, switch relays until the CP shows 12 V, then 9 V, then 6 V. At
@@ -102,7 +103,25 @@ sim.disconnect()
 | `ev_simulator/voltage_map.py` | Which relays give 12 / 9 / 6 V: load, check, save |
 | `ev_simulator/controller.py` | Operations with read-back, one at a time, no GUI |
 | `ev_simulator/ui/window.py` | Window and Voltage map dialog. Modbus runs on a worker thread |
-| `ev_simulator/config/voltage_map.json` | The voltage map (shared, in git) |
-| `ev_simulator_settings.json` | This PC's last port, slave ID and baud (not in git) |
-| `logs/ev_simulator.log` | Every operation (rotating, 3 × 2 MB) |
+| `ev_simulator/config/voltage_map.json` | The shipped voltage map (in git, read-only) |
+| `%APPDATA%\Rootline\EVSIM\voltage_map.json` | This PC's edited voltage map, if any |
+| `%APPDATA%\Rootline\config.json` (`tools.EVSIM`) | This PC's last port, slave ID and baud |
+| `%LOCALAPPDATA%\Rootline\Logs\EVSIM.log` | The app log (rotating) |
 | `tests/` | unittest with a fake card: `.venv\Scripts\python -m unittest discover -s tests -t tests` |
+
+## Where are my files?
+
+In your Rootline data folder: `{dataRoot}\EVSIM\<YYYY-MM>\<session>\`. Set or change it in the
+portal under Settings. **Connect** starts a session (the first time, the app asks you to choose the
+data folder; without one it doesn't connect), **Disconnect** ends it:
+
+```
+EVSIM\2026-12\EVSIM_NA_2026-12-14_09-30-05_UTC+0530\
+    EVSIM_NA_2026-12-14_09-30-05_UTC+0530.log   every operation, as in the window, ISO 8601 times
+    session.json                                start, end, status, port, slave ID, baud rate
+```
+
+The session is `completed` on Disconnect, `failed` if the card wasn't answering or the connect
+failed, and `aborted` if the window is closed while connected. If the log can't be written, the
+window shows **LOGGING FAILED** and the session is marked failed. An old `ev_simulator_settings.json`
+next to the program is moved to `config.json` on the first start (renamed `*.migrated`).

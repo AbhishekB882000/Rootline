@@ -1,12 +1,16 @@
-"""The connection settings of this PC: last COM port, slave ID and baud rate. A broken file falls back quietly."""
+"""The connection settings of this PC: last COM port, slave ID and baud rate, in %APPDATA%\\Rootline\\config.json
+(tools.EVSIM). An old ev_simulator_settings.json next to the program is moved there once [A1-001].
+Invalid values fall back to the defaults, with a warning in the log."""
 from __future__ import annotations
 
-import json
 import logging
-import os
-import tempfile
 from dataclasses import asdict, dataclass
-from pathlib import Path
+
+from rootline_common import config as rl_config
+from rootline_common import migrate
+from rootline_common.errors import ConfigError
+
+from . import paths
 
 LOGGER = logging.getLogger(__name__)
 
@@ -18,23 +22,21 @@ class Settings:
     baudrate: int = 9600
 
 
-def load(path: Path) -> Settings:
+def load() -> Settings:
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
+        data = migrate.migrate_settings(paths.CODE, paths.OLD_SETTINGS_FILE)
         s = Settings(str(data.get("port", "")), int(data.get("slave_id", 0x70)), int(data.get("baudrate", 9600)))
-        return s if 1 <= s.slave_id <= 247 and s.baudrate > 0 else Settings(port=s.port)
-    except FileNotFoundError:
+    except (OSError, ConfigError, ValueError, TypeError) as exc:
+        LOGGER.warning("Ignoring the saved settings: %s", exc)
         return Settings()
-    except (OSError, ValueError, TypeError, AttributeError) as exc:
-        LOGGER.warning("Ignoring %s: %s", path.name, exc)
-        return Settings()
+    if 1 <= s.slave_id <= 247 and s.baudrate > 0:
+        return s
+    LOGGER.warning("Ignoring the saved slave ID %s / baud rate %s: out of range", s.slave_id, s.baudrate)
+    return Settings(port=s.port)
 
 
-def save(settings: Settings, path: Path) -> None:
+def save(settings: Settings) -> None:
     try:
-        fd, tmp = tempfile.mkstemp(prefix=path.name, suffix=".tmp", dir=path.parent)
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            json.dump(asdict(settings), f, indent=2)
-        os.replace(tmp, path)
-    except OSError as exc:
-        LOGGER.warning("Could not save %s: %s", path.name, exc)
+        rl_config.save_tool_settings(paths.CODE, asdict(settings))
+    except (OSError, ConfigError) as exc:
+        LOGGER.warning("Could not save the settings: %s", exc)
