@@ -14,6 +14,8 @@ From `.venv\Scripts\python.exe`:
 | `dlb_monitor_gui.py` | Desktop GUI |
 | `dlb_monitor.py [file] [--no-live]` | Terminal monitor for log files |
 
+Development server accepted: localhost-only, single user, guarded by local_only. The dashboard runs on Flask-SocketIO's Werkzeug server bound to `127.0.0.1`; `app.py` refuses any other address, and requests from other hosts get 403.
+
 No hardware to hand? Set the COM port to `loop://` in Settings and the mode to Send/Receive. Anything you send comes straight back as received data, so sending a valid frame shows a charger card.
 
 ## Where are my files?

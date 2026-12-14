@@ -263,6 +263,13 @@ def _on_exit(reason: str = "closed (console window, logoff or shutdown)") -> Non
         runinfo.unregister(CODE)
 
 
+def serve_local(port: int) -> None:
+    """Werkzeug (through Flask-SocketIO) on 127.0.0.1 only; any other address is refused [B6-002]."""
+    if HOST != "127.0.0.1":
+        raise SystemExit(f"DLB refuses to listen on {HOST}: its development server is for 127.0.0.1 only")
+    socketio.run(app, host=HOST, port=port, allow_unsafe_werkzeug=True)
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description="DLB Intercharger Monitor web dashboard")
     parser.add_argument("--port", type=int, default=DEFAULT_PORT)
@@ -285,6 +292,8 @@ def main(argv=None) -> int:
     except OSError as exc:
         logging.basicConfig(level=logging.INFO)
         log.error("File logging disabled: %s", exc)
+    from rootline_common import ui as rl_ui
+    rl_ui.check_config()  # invalid config.json: message, exit 4 [B6-001]
     lifecycle.install_shutdown(_on_exit)
     runinfo.register(CODE, url=url, shutdown_url=f"{url}/api/shutdown")
     session.startup()
@@ -292,7 +301,9 @@ def main(argv=None) -> int:
     if not args.no_browser:
         threading.Timer(1.4, webbrowser.open, args=(url,)).start()
     print(f"DLB Intercharger Monitor: {url}")
-    socketio.run(app, host=HOST, port=args.port, allow_unsafe_werkzeug=True)
+    # Development server accepted [B6-002]: localhost-only, single user, guarded by
+    # rl_web.local_only. The page needs Socket.IO, so waitress would mean rewriting the UI.
+    serve_local(args.port)
     return 0
 
 
