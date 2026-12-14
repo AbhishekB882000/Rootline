@@ -6,6 +6,7 @@ import { OpenToolButton } from '@/components/ui/OpenToolButton'
 import { useCreateParam } from '@/lib/useCreateParam'
 import { ToolFormDialog } from './ToolFormDialog'
 import { LaunchToolButton } from './LaunchToolButton'
+import { AgentChip } from '@/features/agent/AgentChip'
 import type { Tool, ToolCategory, ToolIntegration } from '@/types'
 import { PageHeader } from '@/components/layout/PageHeader'
 import { Panel } from '@/components/ui/Panel'
@@ -65,6 +66,7 @@ function ToolList({ onCreate }: { onCreate: () => void }) {
           </Button>
         }
       />
+      <AgentChip />
       <div className="mb-3 flex flex-wrap items-center gap-2">
         <SearchInput value={search} onChange={(q) => set({ q })} placeholder="Search tools, purpose, usage…" className="w-full sm:w-72" />
         <FilterSelect aria-label="Category" placeholder="All categories" options={optionsFrom(TOOL_CATEGORY)} value={category} onChange={(e) => set({ category: e.target.value })} className="w-40" />
@@ -115,6 +117,7 @@ function ToolDetail({ id }: { id: string }) {
   if (isError) return <RecordNotFound what="Tool" id={id} backTo="/tools" backLabel="Back to Tools & Utilities" />
   return (
     <>
+      <AgentChip />
       <RecordHeader
         crumbs={[t.category === 'test_automation' ? { label: 'Test Automation', to: '/automation' } : { label: 'Tools & Utilities', to: '/tools' }]}
         title={t.name}
@@ -145,7 +148,7 @@ function ToolDetail({ id }: { id: string }) {
             <dl className="space-y-2">
               {t.launcher && (
                 <div>
-                  <dt className="text-2xs text-fg-subtle">Launcher (Launch starts it on this PC)</dt>
+                  <dt className="text-2xs text-fg-subtle">Launcher (Launch starts it on this PC through the Rootline agent)</dt>
                   <dd>
                     <CopyText value={t.launcher} label="launcher path" />
                   </dd>

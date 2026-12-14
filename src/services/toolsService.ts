@@ -14,25 +14,50 @@ import {
   removedBuiltInTools,
   respond,
   restoreBuiltInTools,
+  WriteBlockedError,
 } from './db'
+import { agentClient, type AgentTool } from './agentClient'
 
 export type ToolInput = Pick<Tool, 'name' | 'category' | 'purpose' | 'usage' | 'integration' | 'location' | 'quickAccess' | 'launcher' | 'url'>
 
 export type NewAutomationScript = Pick<AutomationScript, 'name' | 'description' | 'framework' | 'repoPath' | 'caseIds' | 'scenarios'>
 
-/** Served by the local portal server (server/toolLauncher.ts). */
-const LAUNCH_ENDPOINT = '/api/tools/launch'
-
 export interface LaunchResult {
-  /** Resolved launcher file that was started. */
-  path: string
+  pid: number
 }
 
 /** Shipped in the project folder (src/data/seed.ts builtInTools). */
 export { isBuiltInTool }
 
+/**
+ * Launch goes through the Rootline agent, which only starts tools listed in Test_Automation\\tools.json
+ * (by id, never a path from the browser). Those are the built-in tools; tools added in the portal
+ * are documented only.
+ */
 export function canLaunch(tool: Tool): boolean {
-  return tool.integration === 'integrated' && Boolean(tool.launcher?.trim())
+  return tool.integration === 'integrated' && isBuiltInTool(tool.id)
+}
+
+/** The agent's tool for a portal tool (tools.json portalId), or undefined. */
+export function agentToolFor(tool: Pick<Tool, 'id'>, agentTools: AgentTool[] | undefined): AgentTool | undefined {
+  return agentTools?.find((t) => t.portalId === tool.id)
+}
+
+/** Launch is also allowed while records are read-only (a tool needs no data folder to open, D6): the activity entry is then skipped. */
+function noteActivity(id: string, summary: string): void {
+  try {
+    recordActivity({ type: 'tool', id }, { action: 'executed', summary })
+  } catch (err) {
+    if (!(err instanceof WriteBlockedError)) throw err
+  }
+}
+
+async function agentIdFor(id: string): Promise<string> {
+  const tool = findOrThrow(db.tools, id, 'Tool')
+  if (!canLaunch(tool)) throw new Error('Only the Rootline tools in Test_Automation can be started from the portal. Start this one from its own folder.')
+  const match = agentToolFor(tool, await agentClient.tools())
+  if (!match) throw new Error(`${tool.name} is not in Test_Automation\\tools.json on this PC. Update the Rootline package on this PC.`)
+  return match.id
 }
 
 export interface ToolQuery {
@@ -129,24 +154,23 @@ export const toolsService = {
     return respond(names)
   },
 
-  /** Starts an integrated tool's launcher on this PC, in its own window. */
+  /** The agent's view of the tools on this PC (installed, running, url). */
+  agentTools(): Promise<AgentTool[]> {
+    return agentClient.tools()
+  },
+
+  /** Starts the tool on this PC through the agent, in its own window. AlreadyRunning carries its url. */
   async launch(id: string): Promise<LaunchResult> {
-    const tool = findOrThrow(db.tools, id, 'Tool')
-    if (!canLaunch(tool)) throw new Error('Set Integration to Integrated and add a launcher to start this tool from the portal')
-    let res: Response
-    try {
-      res = await fetch(LAUNCH_ENDPOINT, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ launcher: tool.launcher, location: tool.location }),
-      })
-    } catch {
-      throw new Error('Portal server not reachable. Start the portal with Rootline.bat')
-    }
-    const body = (await res.json().catch(() => ({}))) as { path?: string; error?: string }
-    if (!res.ok || !body.path) throw new Error(body.error ?? 'Launching needs the portal running on this PC (Rootline.bat)')
-    recordActivity({ type: 'tool', id }, { action: 'executed', summary: `Launched ${body.path}` })
-    return { path: body.path }
+    const r = await agentClient.launch(await agentIdFor(id))
+    noteActivity(id, `Launched on this PC (pid ${r.pid})`)
+    return { pid: r.pid }
+  },
+
+  /** Stops the tool: its own shutdown first, a forced stop after 10 s. */
+  async stop(id: string): Promise<{ method: string }> {
+    const r = await agentClient.stop(await agentIdFor(id))
+    noteActivity(id, `Stopped (${r.method.replace('_', ' ')})`)
+    return { method: r.method }
   },
 }
 

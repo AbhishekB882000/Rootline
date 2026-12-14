@@ -8,6 +8,8 @@ import { OpenToolButton } from '@/components/ui/OpenToolButton'
 import { useCreateParam } from '@/lib/useCreateParam'
 import { LogRunDialog, NewScriptDialog } from './AutomationForms'
 import { LaunchToolButton } from '@/features/tools/LaunchToolButton'
+import { AgentChip } from '@/features/agent/AgentChip'
+import { RecentSessions } from '@/features/agent/RecentSessions'
 import { useRemovedBuiltIns, useRemoveTool, useRestoreBuiltIns, useSetToolHidden } from '@/features/tools/hooks'
 import type { AutomationScript, Tool } from '@/types'
 import { automationService, isBuiltInTool, linksService, toolsService } from '@/services'
@@ -229,6 +231,10 @@ function AutomationList({ onCreate }: { onCreate: () => void }) {
           <StatTile label="Scripts" value={s.scripts} tone="neutral" className="bg-surface" />
         </div>
       )}
+      <AgentChip />
+      <div className="mb-3">
+        <RecentSessions />
+      </div>
       <TestingTools />
       <Panel title="Scripts" bodyClassName="p-0">
         <div className="px-3 pt-3">

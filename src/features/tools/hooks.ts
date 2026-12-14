@@ -10,9 +10,23 @@ export function useTool(id: string) {
   return useQuery({ queryKey: ['tools', 'tool', id], queryFn: () => toolsService.get(id) })
 }
 
+/** Launch through the agent; the tool list is refetched either way (409 already_running → Open). */
 export function useLaunchTool() {
   const client = useQueryClient()
-  return useMutation({ mutationFn: (id: string) => toolsService.launch(id), onSuccess: () => invalidateRecords(client) })
+  return useMutation({
+    mutationFn: (id: string) => toolsService.launch(id),
+    onSuccess: () => invalidateRecords(client),
+    onSettled: () => client.invalidateQueries({ queryKey: ['agent', 'tools'] }),
+  })
+}
+
+export function useStopTool() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: (id: string) => toolsService.stop(id),
+    onSuccess: () => invalidateRecords(client),
+    onSettled: () => client.invalidateQueries({ queryKey: ['agent', 'tools'] }),
+  })
 }
 
 export function useSetToolHidden() {

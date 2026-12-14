@@ -10,6 +10,7 @@ import { TOOL_INTEGRATION } from '@/components/ui/badges'
 import { getModule } from '@/config/navigation'
 import { entityPath } from '@/lib/entities'
 import { LaunchToolButton } from '@/features/tools/LaunchToolButton'
+import { AgentChip } from '@/features/agent/AgentChip'
 import { useTool } from '@/features/tools/hooks'
 
 /** The built-in tool record behind this page (Test_Automation\Energy Meter). */
@@ -47,6 +48,7 @@ export default function EnergyMeterPage() {
           </>
         }
       />
+      <AgentChip />
       <div className="grid gap-3 xl:grid-cols-[minmax(0,1fr)_380px]">
         <div className="space-y-3">
           <Panel title="What It Does">

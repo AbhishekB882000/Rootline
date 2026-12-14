@@ -14,7 +14,7 @@ export {
 export { learningService, type AutomationCandidate, type LearningOverview, type RecurringTopic, type WeekLoad } from './learningService'
 export { dashboardService, type DashboardData } from './dashboardService'
 export { dataService, type DataStats } from './dataService'
-export { CURRENT_USER, type Page, type PageQuery } from './db'
+export { CURRENT_USER, WriteBlockedError, type Page, type PageQuery } from './db'
 export {
   issuesService,
   OPEN_ISSUE_STATUSES,
@@ -39,6 +39,7 @@ export {
   type TaskWeekSummary,
 } from './tasksService'
 export {
+  agentToolFor,
   automationService,
   canLaunch,
   isBuiltInTool,
