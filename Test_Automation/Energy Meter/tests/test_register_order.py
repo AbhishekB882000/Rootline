@@ -14,6 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from energy_meter import paths  # noqa: E402
 from energy_meter.app import EnergyMeterApp  # noqa: E402
+from rootline_common.testing import temp_rootline  # noqa: E402
 from energy_meter.config import loader  # noqa: E402
 from energy_meter.decoders.register_decoder import Layout, encode  # noqa: E402
 from energy_meter.diagnostics import register_order  # noqa: E402
@@ -110,7 +111,7 @@ class AppFlow(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             meters = Path(tmp) / "meters"
             shutil.copytree(paths.METERS_DIR, meters)
-            app = EnergyMeterApp(meters_dir=meters, settings_file=Path(tmp) / "s.json", log_dir=Path(tmp) / "logs")
+            app = EnergyMeterApp(meters_dir=meters, settings_file=Path(tmp) / "s.json")
             stored = app.config(KEY)
             other = "little" if stored.registers[0].layout.word_order == "big" else "big"
             meter = SimulatedMeter(with_order(stored, "big", other))            # a meter in the other order
@@ -138,8 +139,8 @@ class AppFlow(unittest.TestCase):
                 app.shutdown()
 
     def test_simulator_port_refuses_apply(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            app = EnergyMeterApp(settings_file=Path(tmp) / "s.json", log_dir=Path(tmp) / "logs")
+        with tempfile.TemporaryDirectory() as tmp, temp_rootline(Path(tmp)):      # Connect needs a data folder
+            app = EnergyMeterApp(settings_file=Path(tmp) / "s.json")
             ok, _ = app.connect(KEY, "SIM", app.comm_for(KEY), allow_unverified=True)
             self.assertTrue(ok)
             try:

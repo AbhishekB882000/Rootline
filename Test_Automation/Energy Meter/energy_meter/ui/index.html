@@ -145,6 +145,8 @@ input[type=checkbox] { height:auto; accent-color:var(--color-teal); }
         </div>
         <div class="current" id="current"></div>
         <div class="msg" id="conn-msg"></div>
+        <div class="msg err" id="log-failed" style="display:none"></div>
+        <button class="btn btn-secondary btn-sm" id="pick-root" style="display:none;margin-top:8px">Choose data folder</button>
         <div id="simbox" style="display:none; margin-top:10px">
           <label class="field">Simulated meter fault (tests only)<select id="simfault"></select></label>
           <div class="note">The SIM port is a simulated meter in this program, not hardware.</div>
@@ -183,8 +185,8 @@ input[type=checkbox] { height:auto; accent-color:var(--color-teal); }
             <label class="switch"><input type="checkbox" id="mon-errors"> Errors only</label>
             <label class="switch"><input type="checkbox" id="mon-pause"> Pause view</label>
             <button class="btn btn-ghost btn-sm" id="mon-clear">Clear</button>
-            <button class="btn btn-secondary btn-sm" id="mon-export">Export CSV</button>
-            <button class="btn btn-ghost btn-sm" id="open-logs">Open log folder</button>
+            <button class="btn btn-secondary btn-sm" id="mon-export" title="Every exchange is saved to the session CSV as it happens">Where is the CSV?</button>
+            <button class="btn btn-ghost btn-sm" id="open-logs">Open session folder</button>
           </div>
         </div>
         <div class="monwrap"><table class="mon"><thead><tr><th>Time</th><th>FC</th><th>Address</th><th>Qty</th><th>Request</th><th>Response</th><th>Registers</th><th>CRC</th><th>Result</th><th>ms</th></tr></thead><tbody id="mon"></tbody></table></div>
@@ -274,11 +276,18 @@ function wire() {
   $('#refresh').addEventListener('click', async () => fillPorts(await api().ports()));
   $('#defaults').addEventListener('click', () => { const m = meters[key]; if (m) fillComm(m.defaults); });
   $('#reload').addEventListener('click', async () => { const r = await api().reload_configs(); say($('#conn-msg'), r); if (r.ok) setMeters(r.meters, key); });
-  $('#connect').addEventListener('click', async () => {
+  const connect = async () => {
     $('#connect').disabled = true;
     const r = await api().connect(key, $('#port').value, readComm(), allowUnverified());
     say($('#conn-msg'), r); logSeq = 0; monRows = []; $('#mon').innerHTML = '';
+    $('#pick-root').style.display = r.error === 'data_root_not_set' ? '' : 'none';
     $('#connect').disabled = false; tick();
+  };
+  $('#connect').addEventListener('click', connect);
+  $('#pick-root').addEventListener('click', async () => {
+    const r = await api().pick_data_root();
+    say($('#conn-msg'), r);
+    if (r.ok) { $('#pick-root').style.display = 'none'; connect(); }
   });
   $('#disconnect').addEventListener('click', async () => { say($('#conn-msg'), await api().disconnect()); tick(); });
   $('#simfault').addEventListener('change', async () => say($('#conn-msg'), await api().sim_fault($('#simfault').value)));
@@ -288,7 +297,7 @@ function wire() {
   $('#sel-none').addEventListener('click', () => setVisible(new Set()));
   $('#mon-clear').addEventListener('click', async () => { await api().clear_log(); monRows = []; $('#mon').innerHTML = ''; });
   $('#mon-export').addEventListener('click', async () => say($('#mon-msg'), await api().export_log()));
-  $('#open-logs').addEventListener('click', () => api().open_logs());
+  $('#open-logs').addEventListener('click', async () => { const r = await api().open_logs(); if (!r.ok) say($('#mon-msg'), r); });
   $('#export-meas').addEventListener('click', async () => say($('#mon-msg'), await api().export_snapshot()));
   $('#mon-errors').addEventListener('change', renderMon);
   $('#order-check').addEventListener('click', checkOrder);
@@ -400,6 +409,8 @@ async function tick() {
   if (connected && s.message && s.status !== 'connected') { const m = $('#conn-msg'); m.className = 'msg ' + (s.status === 'recovering' || s.status === 'connecting' ? 'warn' : 'err'); m.textContent = s.message; }
   else if (!connected && s.status === 'stopped') { const m = $('#conn-msg'); m.className = 'msg err'; m.textContent = s.message; }
   renderDiag(s, c);
+  const lf = $('#log-failed');
+  lf.textContent = s.logging_error || ''; lf.style.display = s.logging_error ? 'block' : 'none';
   if (s.log && s.log.length) { logSeq = s.log[s.log.length - 1].seq; if (!$('#mon-pause').checked) { monRows = monRows.concat(s.log).slice(-400); renderMon(); } }
 }
 

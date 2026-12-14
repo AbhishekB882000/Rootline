@@ -6,48 +6,117 @@ page (window.pywebview.api.*), answering plain JSON and never raising into the p
 from __future__ import annotations
 
 import json
+import logging
 import os
-import time
 from pathlib import Path
 from typing import Any
+
+from rootline_common import config as rl_config
+from rootline_common import migrate, naming
+from rootline_common import paths as rl_paths
+from rootline_common import platform as rl_platform
+from rootline_common import ui as rl_ui
+from rootline_common.datafile import SessionFile
+from rootline_common.errors import ConfigError, DataRootNotSet, DataRootUnavailable
+from rootline_common.session import Session
 
 from . import parameters, paths
 from .communication.transport import SERIAL_ERROR, SIMULATOR_PORT, available_ports
 from .config import loader
 from .config.loader import BAUD_RATES, Communication, MeterConfig
 from .diagnostics import register_order
+from .diagnostics.communication_logger import COLUMNS
 from .services.meter_service import MeterError, MeterService
 from .simulator.simulated_meter import SimulatedMeter
 
 SIM_FAULTS = ("", "silent", "crc", "short", "wrong_slave", "exception:2", "exception:4", "unplug")
+LOG = logging.getLogger(__name__)
+DATA_ROOT_NOT_SET = "data_root_not_set"
 
 
-def _load_settings(path: Path) -> dict[str, Any]:
+def _load_settings(path: Path | None) -> dict[str, Any]:
+    """config.json tools.EMETER (an old energy_meter_settings.json is moved there once), or ``path`` (tests)."""
+    if path is None:
+        try:
+            return migrate.migrate_settings(paths.CODE, paths.OLD_SETTINGS_FILE)
+        except (OSError, ConfigError) as exc:
+            LOG.warning("Settings not loaded, defaults used: %s", exc)
+            return {}
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
         return data if isinstance(data, dict) else {}
-    except (OSError, ValueError):
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError) as exc:
+        LOG.warning("Ignoring %s: %s", path, exc)
         return {}
 
 
-def _save_settings(path: Path, data: dict[str, Any]) -> None:
-    tmp = path.with_suffix(".tmp")
+def _save_settings(path: Path | None, data: dict[str, Any]) -> None:
+    """Preferences only: a failure is logged and never blocks the meter."""
     try:
+        if path is None:
+            rl_config.save_tool_settings(paths.CODE, data)
+            return
+        tmp = path.with_suffix(".tmp")
         tmp.write_text(json.dumps(data, indent=2), encoding="utf-8")
         os.replace(tmp, path)
-    except OSError:
-        pass                                    # preferences only; never block the meter
+    except (OSError, ConfigError) as exc:
+        LOG.warning("Settings not saved: %s", exc)
 
 
 class EnergyMeterApp:
-    def __init__(self, meters_dir: Path = paths.METERS_DIR, settings_file: Path = paths.SETTINGS_FILE,
-                 log_dir: Path = paths.LOG_DIR) -> None:
-        self.meters_dir, self.settings_file, self.log_dir = meters_dir, settings_file, log_dir
+    def __init__(self, meters_dir: Path = paths.METERS_DIR, settings_file: Path | None = None) -> None:
+        self.meters_dir, self.settings_file = meters_dir, settings_file
         self.settings = _load_settings(settings_file)
         self.configs: list[MeterConfig] = loader.load_all(meters_dir)
         self.service: MeterService | None = None
         self.simulator: SimulatedMeter | None = None
         self.last_error = ""
+        self.last_error_code = ""            # DATA_ROOT_NOT_SET: the page offers "Choose data folder"
+        self.session: Session | None = None  # Connect -> Disconnect: one EMETER session [D6]
+        self.session_csv: SessionFile | None = None
+        self.last_session_dir: Path | None = None
+
+    # ---- session (Connect starts it, Disconnect ends it) --------------------------------
+
+    def _start_session(self, cfg: MeterConfig, port: str, comm: Communication) -> None:
+        """Raises DataRootNotSet / DataRootUnavailable (nothing written) or OSError."""
+        session = Session.start(paths.CODE, f"{port}-A{comm.slave_id}",
+                                meta={"model": cfg.key, "port": port, "slave_id": comm.slave_id,
+                                      "simulated": port == SIMULATOR_PORT, "verified_map": cfg.verified})
+        try:
+            self.session_csv = SessionFile(session, f"{session.stem}.csv", encoding="utf-8-sig", header=COLUMNS)
+        except OSError as exc:
+            session.finish("failed", {"reason": f"could not create the CSV: {exc.strerror or exc}"})
+            raise
+        self.session = session
+        self.last_session_dir = session.dir
+
+    def _attach(self, service: MeterService) -> None:
+        csv = self.session_csv
+        if csv is not None:
+            service.log.sink = lambda row: None if csv.closed else csv.write_row(row)
+
+    def _end_session(self, status: str, summary: dict[str, Any] | None = None) -> None:
+        session, self.session = self.session, None
+        if self.session_csv is not None:
+            self.session_csv.close()
+        if session is None:
+            return
+        try:
+            if status == "aborted":
+                session.abort((summary or {}).get("reason", "closed"))
+            else:
+                session.finish(status, summary)
+        except OSError as exc:
+            LOG.error("Could not record the end of the session: %s", exc)
+
+    def logging_error(self) -> str:
+        csv = self.session_csv
+        if csv is None or not csv.write_errors:
+            return ""
+        return f"LOGGING FAILED: {csv.last_error} ({csv.write_errors} exchange(s) not saved). The session is marked failed."
 
     # ---- meters ----------------------------------------------------------------
 
@@ -108,8 +177,31 @@ class EnergyMeterApp:
         cfg = self.config(key)
         if cfg is None:
             return False, "Choose a manufacturer and model."
+        self.last_error_code = ""
+        if self.session is not None:                 # polling stopped on its own; no Disconnect pressed
+            reason = (self.service.message if self.service else "") or "communication stopped"
+            self._end_session("failed", {"reason": reason})
         try:
             comm = self.parse_comm(raw_comm)
+            # the checks MeterService.start makes before opening the port, made here first so a
+            # refused setting never leaves an empty session folder
+            if not (cfg.usable or (allow_unverified and cfg.testable)):
+                raise MeterError(f"{cfg.manufacturer} {cfg.model} can't be used: {cfg.why_not_usable}")
+            if not port:
+                raise MeterError("Choose a COM port.")
+        except MeterError as exc:
+            self.last_error = str(exc)
+            return False, str(exc)
+        try:
+            self._start_session(cfg, port, comm)
+        except DataRootNotSet:
+            self.last_error_code = DATA_ROOT_NOT_SET
+            return False, "Choose the Rootline data folder first: every connection is recorded there."
+        except DataRootUnavailable as exc:
+            return False, str(exc)
+        except OSError as exc:
+            return False, f"Could not create the session: {exc}"
+        try:
             factory = None
             if port == SIMULATOR_PORT:
                 # the simulated meter keeps the model's documented slave ID, so a different one
@@ -119,9 +211,11 @@ class EnergyMeterApp:
             else:
                 self.simulator = None
             service = MeterService(cfg, comm, port, transport_factory=factory)
+            self._attach(service)
             service.start(allow_unverified=allow_unverified)
         except MeterError as exc:
             self.last_error = str(exc)
+            self._end_session("failed", {"reason": str(exc)})
             return False, str(exc)
         self.service = service
         self.settings.setdefault("comm", {})[key] = self._comm_dict(comm)
@@ -171,6 +265,7 @@ class EnergyMeterApp:
             return False, (f"{cfg.path.name} was updated but no longer loads ({'; '.join(new_cfg.errors) if new_cfg else 'missing'}). "
                            f"The previous version is in {backup.name}.")
         service = MeterService(new_cfg, comm, port, transport_factory=factory)
+        self._attach(service)
         try:
             service.start(allow_unverified=True)
         except MeterError as exc:
@@ -184,6 +279,10 @@ class EnergyMeterApp:
         if self.service is None:
             return True, "Not connected."
         self.service.stop()
+        if self.session is not None:
+            folder = self.session.dir
+            self._end_session("completed", self.service.log.stats())
+            return True, f"Disconnected. The port is closed. Session saved in {folder}"
         return True, "Disconnected. The port is closed."
 
     def set_sim_fault(self, fault: str) -> tuple[bool, str]:
@@ -214,6 +313,8 @@ class EnergyMeterApp:
                     "stats": None, "log": [], "sim": False}
         snap = svc.snapshot()
         return {"connected": svc.running, "status": snap.communication["status"], "message": svc.message,
+                "logging_error": self.logging_error(),
+                "session_dir": str(self.session.dir) if self.session else "",
                 "key": svc.config.key, "snapshot": snap.to_dict(), "stats": svc.log.stats(),
                 "log": svc.log.since(int(since or 0)), "sim": self.simulator is not None,
                 "sim_fault": (self.simulator.fault or "") if self.simulator else ""}
@@ -223,30 +324,43 @@ class EnergyMeterApp:
             self.service.log.clear()
         return True, "Monitor cleared."
 
-    def export_log(self) -> tuple[bool, str]:
-        if self.service is None:
-            return False, "Nothing to export: connect first."
-        path = self.log_dir / f"modbus_log_{time.strftime('%Y%m%d_%H%M%S')}.csv"
+    def session_folder(self) -> Path | None:
+        """The open session's folder, else the last one, else {dataRoot}\\EMETER (None: no data folder)."""
+        if self.session is not None:
+            return self.session.dir
+        if self.last_session_dir is not None and self.last_session_dir.is_dir():
+            return self.last_session_dir
         try:
-            rows = self.service.log.export_csv(path)
-        except OSError as exc:
-            return False, f"Could not write {path}: {exc}"
-        return True, f"{rows} exchange(s) saved to {path}"
+            folder = rl_paths.data_root() / paths.CODE
+        except DataRootNotSet:
+            return None
+        return folder if folder.is_dir() else None
+
+    def export_log(self) -> tuple[bool, str]:
+        """The Modbus log is written to the session CSV as it happens: this just says where."""
+        folder = self.session_folder()
+        if folder is None:
+            return False, "No session yet: connect first. Every exchange is then saved as it happens."
+        return True, f"Every exchange is saved as it happens in {folder}"
 
     def export_snapshot(self) -> tuple[bool, str]:
         if self.service is None:
             return False, "Nothing to export: connect first."
-        path = self.log_dir / f"measurements_{time.strftime('%Y%m%d_%H%M%S')}.json"
+        folder = self.session_folder()
+        if folder is None:
+            return False, "No session folder: connect first."
         try:
-            self.log_dir.mkdir(parents=True, exist_ok=True)
+            path = naming.unique(folder / "measurements.json")
             path.write_text(json.dumps(self.service.snapshot().to_dict(), indent=2), encoding="utf-8")
         except OSError as exc:
-            return False, f"Could not write {path}: {exc}"
+            return False, f"Could not save the measurements in {folder}: {exc}"
         return True, f"Measurements saved to {path}"
 
-    def shutdown(self) -> None:
+    def shutdown(self, reason: str = "window closed") -> None:
+        """Window closed, logoff or shutdown: stop polling; a session still open is 'aborted'."""
         if self.service is not None:
             self.service.stop()
+        self._end_session("aborted", {"reason": reason})
 
 
 class Bridge:
@@ -271,7 +385,7 @@ class Bridge:
                 "parameters": [{"id": p.id, "name": p.name, "category": p.category, "unit": p.unit}
                                for p in parameters.PARAMETERS],
                 "categories": [{"id": c, "title": t} for c, t in parameters.CATEGORIES],
-                "sim_faults": list(SIM_FAULTS), "log_dir": str(app.log_dir)}
+                "sim_faults": list(SIM_FAULTS)}
 
     def ports(self) -> list[dict[str, str]]:
         return [{"device": p.device, "description": p.description} for p in available_ports()]
@@ -285,7 +399,24 @@ class Bridge:
         return result
 
     def connect(self, key, port, comm, allow_unverified=False) -> dict[str, Any]:
-        return self._wrap(self._app.connect, str(key), str(port), dict(comm or {}), bool(allow_unverified))
+        result = self._wrap(self._app.connect, str(key), str(port), dict(comm or {}), bool(allow_unverified))
+        if not result["ok"] and self._app.last_error_code:
+            result["error"] = self._app.last_error_code
+        return result
+
+    def pick_data_root(self) -> dict[str, Any]:
+        """The page's "Choose data folder" button: the folder dialog, then the same checks as the portal."""
+        def ask(_parent: Any) -> str:
+            import webview
+            chosen = webview.windows[0].create_file_dialog(webview.FOLDER_DIALOG) if webview.windows else None
+            return chosen[0] if chosen else ""
+        try:
+            root = rl_ui.require_data_root(ask_folder=ask, retry=lambda _p, _e: False)
+            return {"ok": True, "message": f"Data folder: {root}"}
+        except DataRootNotSet:
+            return {"ok": False, "message": "No data folder chosen."}
+        except DataRootUnavailable as exc:
+            return {"ok": False, "message": str(exc)}
 
     def disconnect(self) -> dict[str, Any]:
         return self._wrap(self._app.disconnect)
@@ -324,17 +455,29 @@ class Bridge:
         return self._wrap(self._app.export_snapshot)
 
     def open_logs(self) -> dict[str, Any]:
+        """Open session folder (the open one, else the last one, else the EMETER data folder)."""
         try:
-            self._app.log_dir.mkdir(parents=True, exist_ok=True)
-            os.startfile(str(self._app.log_dir))          # noqa: S606 - opens the folder in Explorer
-            return {"ok": True, "message": str(self._app.log_dir)}
+            folder = self._app.session_folder()
+            if folder is None:
+                return {"ok": False, "message": "No session yet: connect first."}
+            rl_platform.open_folder(folder)
+            return {"ok": True, "message": str(folder)}
         except Exception as exc:                        # noqa: BLE001
             return {"ok": False, "message": str(exc)}
 
 
 def main() -> None:
     import webview
+
+    from rootline_common import applog, lifecycle, runinfo
+    try:
+        applog.setup(paths.CODE)            # %LOCALAPPDATA%\\Rootline\\Logs\\EMETER.log
+    except OSError as exc:
+        logging.basicConfig(level=logging.INFO)
+        LOG.error("File logging disabled: %s", exc)
     app = EnergyMeterApp()
+    lifecycle.install_shutdown(lambda: app.shutdown("closed (logoff, shutdown or console window)"))
+    runinfo.register(paths.CODE)
     window = webview.create_window("Energy Meter", html=paths.UI_FILE.read_text(encoding="utf-8"),
                                    js_api=Bridge(app), width=1500, height=950, min_size=(1100, 680), maximized=True)
     window.events.closing += lambda: app.shutdown()
@@ -342,6 +485,7 @@ def main() -> None:
         webview.start()
     finally:
         app.shutdown()
+        runinfo.unregister(paths.CODE)
 
 
 __all__ = ["EnergyMeterApp", "Bridge", "main"]

@@ -76,15 +76,40 @@ To add a model, see [ADDING_A_METER.md](ADDING_A_METER.md).
 
    Nothing is ever shown as 0 when it wasn't read.
 5. **Diagnostics** shows the connection, counters, success rate, latency, cycle time and the last
-   error. **Export measurements** saves the current readings (the standard data structure) as JSON.
+   error. **Export measurements** saves the current readings (the standard data structure) as
+   `measurements.json` in the session folder.
 6. **Raw Modbus monitor** lists every request and response in hex, with function code, address,
-   register values, CRC check and result. Errors only, Pause view, Clear, **Export CSV**.
-   Exports go to `logs/`.
+   register values, CRC check and result. Errors only, Pause view, Clear. The monitor shows the
+   last exchanges only; every exchange is already in the session CSV (see below). **Open session
+   folder** opens it.
 
 **SIM port:** a simulated meter inside this program, for trying the tool without hardware. It is
 marked SIMULATED METER in the header. Its fault menu (no answer, CRC error, short frame, wrong
 slave, Modbus exception, unplugged) shows how each error is handled. A slave ID different from the
 model default makes the simulated meter stay silent, like a wrong ID on a real bus.
+
+## Where are my files?
+
+In your Rootline data folder: `{dataRoot}\EMETER\<YYYY-MM>\<session>\`. Set or change it in the
+portal under Settings. **Connect** starts a session (without a data folder the window offers
+**Choose data folder** and doesn't connect), **Disconnect** ends it:
+
+```
+EMETER\2026-12\EMETER_COM5-A1_2026-12-14_09-30-05_UTC+0530\
+    EMETER_COM5-A1_2026-12-14_09-30-05_UTC+0530.csv   every Modbus exchange, written as it happens
+    measurements.json                                  Export measurements (measurements_2.json, ...)
+    session.json                                       start, end, status, model, port, slave ID, counters
+```
+
+The device part is `<COM port>-A<slave ID>` (`SIM-A1` for the simulated meter). The session is
+`completed` on Disconnect, `failed` if the port couldn't be opened, and `aborted` if the window is
+closed while connected. Settings the program refuses before opening the port (an unusable map, no
+COM port) don't create a session. If the CSV can't be written, the window shows **LOGGING FAILED**
+and the session is marked failed. An old `energy_meter_settings.json` next to the program is moved
+to `config.json` on the first start (renamed `*.migrated`).
+
+The meter maps in `config/manufacturers/` are shipped files. **Apply** in the register order check
+rewrites the model's map (keeping a `.bak`): it is a change to the map, not test data.
 
 ## Errors and recovery
 
@@ -121,7 +146,7 @@ energy_meter/
   services/
     meter_service.py        the polling thread, recovery, validity
     measurement.py          the standard data structure (Measurement, MeterSnapshot)
-  diagnostics/communication_logger.py   counters + raw monitor + CSV export
+  diagnostics/communication_logger.py   counters + raw monitor + the session CSV rows
   diagnostics/register_order.py         register order check (which byte / word order fits the replies)
   simulator/simulated_meter.py          simulated Modbus RTU meter (tests and the SIM port)
   app.py                    window back end (pywebview bridge, settings)

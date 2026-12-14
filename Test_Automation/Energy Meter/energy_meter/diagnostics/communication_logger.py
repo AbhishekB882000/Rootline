@@ -1,16 +1,18 @@
 """Communication counters and the raw request / response monitor (thread safe, never blocks polling).
 
 The polling thread calls ``record``; the window reads ``stats`` and ``since``. The monitor keeps
-the last MAX_ENTRIES exchanges in memory; ``export_csv`` saves them.
+the last MAX_ENTRIES exchanges in memory for the screen; ``sink`` (set while a Rootline session is
+open) receives every exchange as a CSV row the moment it happens, so the session's CSV is complete.
 """
 from __future__ import annotations
 
-import csv
 import threading
 import time
 from collections import deque
-from pathlib import Path
-from typing import Any
+from datetime import datetime
+from typing import Any, Callable
+
+from rootline_common import timeutil
 
 from ..communication.modbus_rtu import Exchange
 
@@ -24,7 +26,18 @@ def _hex(data: bytes) -> str:
 
 
 def _clock(epoch: float) -> str:
-    return time.strftime("%H:%M:%S", time.localtime(epoch)) + f".{int(epoch * 1000) % 1000:03d}"
+    """HH:MM:SS.mmm for the on-screen monitor."""
+    return datetime.fromtimestamp(epoch).strftime("%H:%M:%S.%f")[:-3]
+
+
+def iso(epoch: float) -> str:
+    """The exchange time as stored: ISO 8601 with the PC's UTC offset [A3-005]."""
+    return timeutil.iso(datetime.fromtimestamp(epoch).astimezone())
+
+
+def csv_row(e: dict[str, Any]) -> list[Any]:
+    return [iso(e["epoch"]), e["slave"], e["function"], e["address"], e["count"], e["request"], e["response"],
+            e["registers"], e["crc"], e["result"], e["latency_ms"], e["message"]]
 
 
 class CommunicationLogger:
@@ -32,6 +45,7 @@ class CommunicationLogger:
         self._lock = threading.Lock()
         self._entries: deque[dict[str, Any]] = deque(maxlen=MAX_ENTRIES)
         self._seq = 0
+        self.sink: Callable[[list[Any]], Any] | None = None    # the session CSV, while connected
         self.reset_counters()
 
     def reset_counters(self) -> None:
@@ -61,12 +75,16 @@ class CommunicationLogger:
                 self._latency_sum += ex.latency_ms
                 self.latency_max = max(self.latency_max or 0.0, ex.latency_ms)
             self._seq += 1
-            self._entries.append({
+            entry = {
                 "seq": self._seq, "t": _clock(ex.time), "epoch": ex.time, "slave": ex.slave,
                 "function": f"{ex.function:02X}", "address": f"0x{ex.address:04X}", "count": ex.count,
                 "request": _hex(ex.request), "response": _hex(ex.response),
                 "registers": " ".join(f"{w:04X}" for w in ex.registers), "crc": ex.crc, "result": ex.result,
-                "latency_ms": None if ex.latency_ms is None else round(ex.latency_ms, 1), "message": ex.message})
+                "latency_ms": None if ex.latency_ms is None else round(ex.latency_ms, 1), "message": ex.message}
+            self._entries.append(entry)
+            sink = self.sink
+        if sink is not None:                       # outside the lock: a slow disk never blocks the window
+            sink(csv_row(entry))
 
     def note_error(self, message: str) -> None:
         """A failure that isn't a request (port lost, reopen failed)."""
@@ -95,16 +113,3 @@ class CommunicationLogger:
     def clear(self) -> None:
         with self._lock:
             self._entries.clear()
-
-    def export_csv(self, path: Path) -> int:
-        with self._lock:
-            rows = list(self._entries)
-        Path(path).parent.mkdir(parents=True, exist_ok=True)
-        with Path(path).open("w", newline="", encoding="utf-8-sig") as f:
-            writer = csv.writer(f)
-            writer.writerow(COLUMNS)
-            for e in rows:
-                writer.writerow([time.strftime("%Y-%m-%d ", time.localtime(e["epoch"])) + e["t"], e["slave"],
-                                 e["function"], e["address"], e["count"], e["request"], e["response"],
-                                 e["registers"], e["crc"], e["result"], e["latency_ms"], e["message"]])
-        return len(rows)

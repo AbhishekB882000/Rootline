@@ -5,6 +5,7 @@ files; they are not a hardware validation of the register maps.
 """
 from __future__ import annotations
 
+import csv
 import json
 import sys
 import tempfile
@@ -12,6 +13,7 @@ import time
 import unittest
 from dataclasses import replace
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
@@ -21,6 +23,11 @@ from energy_meter.config import loader  # noqa: E402
 from energy_meter.services.meter_service import (  # noqa: E402
     COMM_ERROR, CONNECTED, RECOVERING, STOPPED, MeterError, MeterService, RecoveryPolicy)
 from energy_meter.simulator.simulated_meter import DEFAULT_VALUES, SimulatedMeter  # noqa: E402
+from rootline_common import config as rl_config  # noqa: E402
+from rootline_common.session import read_index  # noqa: E402
+from rootline_common.testing import sessions, snapshot, temp_rootline  # noqa: E402
+
+TOOL_DIR = Path(__file__).resolve().parent.parent
 
 CONFIGS = {c.key: c for c in loader.load_all()}
 FAST = RecoveryPolicy(delays_s=(0.05,), max_attempts=3, fail_cycles_reconnect=3)
@@ -280,19 +287,27 @@ class Faults(unittest.TestCase):
             MeterService(cfg, replace(cfg.communication, baudrate=1234), "SIM").start()
 
 
-class App(unittest.TestCase):
+class AppBase(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
         tmp = Path(self.tmp.name)
-        self.app = EnergyMeterApp(paths.METERS_DIR, tmp / "settings.json", tmp / "logs")
+        self.rootline = temp_rootline(tmp)              # config.json and data folder: never the real ones
+        self.cfg, self.root = self.rootline.__enter__()
+        self.old = mock.patch.object(paths, "OLD_SETTINGS_FILE", tmp / "energy_meter_settings.json")
+        self.old.start()
+        self.app = EnergyMeterApp(paths.METERS_DIR)     # settings in config.json tools.EMETER
 
     def tearDown(self) -> None:
         self.app.shutdown()
+        self.old.stop()
+        self.rootline.__exit__(None, None, None)
         self.tmp.cleanup()
 
     def comm(self, key: str, **over):
         return {**self.app.comm_for(key), "polling_interval_ms": 100, "timeout": 0.05, **over}
 
+
+class App(AppBase):
     def test_incorrect_com_port(self) -> None:
         ok, msg = self.app.connect("carlo_gavazzi/EM540", "COM250", self.comm("carlo_gavazzi/EM540"))
         self.assertFalse(ok)
@@ -325,7 +340,7 @@ class App(unittest.TestCase):
         self.assertEqual([b.key for b in svc.blocks], blocks)
         self.assertEqual(svc.snapshot().measurements["frequency"].validity, "valid")   # still read
         self.assertEqual(self.app.visibility(key), ["voltage_r"])
-        again = EnergyMeterApp(paths.METERS_DIR, self.app.settings_file, self.app.log_dir)
+        again = EnergyMeterApp(paths.METERS_DIR)
         self.assertEqual(again.visibility(key), ["voltage_r"])          # persisted per model
 
     def test_switching_models_disconnect_reconnect_and_exports(self) -> None:
@@ -343,8 +358,13 @@ class App(unittest.TestCase):
             self.app.disconnect()
             self.assertFalse(self.app.connected)
             self.assertEqual(self.app.state()["snapshot"]["measurements"]["voltage_r"]["validity"], "stale")
-        self.assertEqual(len(list(self.app.log_dir.glob("modbus_log_*.csv"))) >= 1, True)
+        done = sessions(self.root, "EMETER")
+        self.assertEqual(len(done), 3)                                   # one session per connection
+        for folder in done:
+            self.assertTrue((folder / f"{folder.name}.csv").stat().st_size > 0)
+            self.assertTrue((folder / "measurements.json").exists())
         self.assertEqual(self.app.comm_for("carlo_gavazzi/EM340")["polling_interval_ms"], 100)   # remembered
+        self.assertEqual(rl_config.tool_settings("EMETER")["last_model"], "carlo_gavazzi/EM340")
 
     def test_sim_faults_from_the_window(self) -> None:
         key = "carlo_gavazzi/EM540"
@@ -354,6 +374,68 @@ class App(unittest.TestCase):
         self.assertTrue(until(lambda: self.app.state()["status"] == COMM_ERROR))
         self.assertTrue(self.app.set_sim_fault("")[0])
         self.assertTrue(until(lambda: self.app.state()["status"] == CONNECTED))
+
+
+class SessionTests(AppBase):
+    """Connect starts an EMETER session; every Modbus exchange is in its CSV as it happens."""
+    KEY = "carlo_gavazzi/EM540"
+
+    def test_csv_streams_and_disconnect_completes(self) -> None:
+        before = snapshot(TOOL_DIR)
+        ok, msg = self.app.connect(self.KEY, "SIM", self.comm(self.KEY))
+        self.assertTrue(ok, msg)
+        folder = self.app.session.dir
+        self.assertEqual(folder.parent.parent.name, "EMETER")
+        self.assertTrue(folder.name.startswith(f"EMETER_SIM-A{CONFIGS[self.KEY].communication.slave_id}_"))
+        csv_file = folder / f"{folder.name}.csv"
+        self.assertTrue(until(lambda: len(csv_file.read_bytes().splitlines()) >= 3))   # written while polling
+        self.assertEqual(json.loads((folder / "session.json").read_text("utf-8"))["status"], "running")
+        ok, msg = self.app.disconnect()
+        self.assertIn(str(folder), msg)
+        doc = json.loads((folder / "session.json").read_text("utf-8"))
+        self.assertEqual(doc["status"], "completed")
+        self.assertEqual(doc["meta"]["model"], self.KEY)
+        self.assertTrue(doc["meta"]["simulated"])
+        with csv_file.open(encoding="utf-8-sig", newline="") as f:
+            rows = list(csv.reader(f))
+        self.assertEqual(rows[0][0], "time")
+        self.assertRegex(rows[1][0], r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}[+-]\d{2}:\d{2}$")
+        self.assertEqual([e["status"] for e in read_index(self.root)], ["completed"])
+        self.assertEqual(self.app.session_folder(), folder)       # "Open session folder" after Disconnect
+        self.assertEqual(snapshot(TOOL_DIR), before)              # nothing written in the install folder
+
+    def test_no_data_root_no_connection(self) -> None:
+        rl_config.save({**rl_config.load(), "dataRoot": None})
+        ok, msg = self.app.connect(self.KEY, "SIM", self.comm(self.KEY))
+        self.assertFalse(ok)
+        self.assertEqual(self.app.last_error_code, "data_root_not_set")
+        self.assertIn("data folder", msg)
+        self.assertFalse(self.app.connected)
+        self.assertEqual(sessions(self.root, "EMETER"), [])
+
+    def test_refused_settings_leave_no_session_but_a_port_error_is_recorded(self) -> None:
+        self.assertFalse(self.app.connect("selec/MFM376", "SIM", self.comm("selec/MFM376"))[0])   # map not usable
+        self.assertEqual(sessions(self.root, "EMETER"), [])
+        self.assertFalse(self.app.connect(self.KEY, "COM250", self.comm(self.KEY))[0])
+        [folder] = sessions(self.root, "EMETER")
+        doc = json.loads((folder / "session.json").read_text("utf-8"))
+        self.assertEqual(doc["status"], "failed")
+        self.assertIn("COM250", doc["summary"]["reason"])
+
+    def test_closing_the_window_aborts(self) -> None:
+        self.assertTrue(self.app.connect(self.KEY, "SIM", self.comm(self.KEY))[0])
+        folder = self.app.session.dir
+        self.app.shutdown()
+        doc = json.loads((folder / "session.json").read_text("utf-8"))
+        self.assertEqual(doc["status"], "aborted")
+        self.assertIn("window closed", json.dumps(doc))
+
+    def test_settings_move_from_the_old_file_once(self) -> None:
+        paths.OLD_SETTINGS_FILE.write_text(json.dumps({"last_port": "COM7"}), encoding="utf-8")
+        app = EnergyMeterApp(paths.METERS_DIR)
+        self.assertEqual(app.settings["last_port"], "COM7")
+        self.assertFalse(paths.OLD_SETTINGS_FILE.exists())
+        self.assertEqual(rl_config.tool_settings("EMETER")["last_port"], "COM7")
 
 
 if __name__ == "__main__":
