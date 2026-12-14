@@ -393,6 +393,36 @@ def create_app(on_exit: Callable[[], None] | None = None) -> Flask:
         rl_platform.open_folder(folder)
         return jsonify({"ok": True, "path": str(folder)})
 
+    def network_choice() -> dict[str, Any]:
+        """The bench adapter the mock CSMS listens on (config.json, shared with the OCPP tool) [B5-003]."""
+        from rootline_common import netsel
+        from rootline_common.errors import RootlineError
+        try:
+            chosen, problem = netsel.network_settings(), None
+        except RootlineError as exc:
+            chosen, problem = {"csmsAdapterIp": None, "allowAllInterfaces": False}, str(exc)
+        return {"adapter_ip": chosen["csmsAdapterIp"], "allow_all": chosen["allowAllInterfaces"], "problem": problem,
+                "adapters": [{**a, "label": netsel.describe(a)} for a in netsel.list_adapters()]}
+
+    @app.get("/api/network")
+    @guarded
+    def api_network() -> Any:
+        return jsonify(network_choice())
+
+    @app.post("/api/network")
+    @guarded
+    def api_network_save() -> Any:
+        """{"adapter_ip": "192.168.137.1" | null, "allow_all": bool}: used from the next CSMS start."""
+        from rootline_common import netsel
+        data = body()
+        adapter_ip, allow_all = data.get("adapter_ip"), data.get("allow_all")
+        if not isinstance(allow_all, bool) or not (adapter_ip is None or isinstance(adapter_ip, str)):
+            return jsonify({"ok": False, "error": "adapter_ip must be text, allow_all true or false"}), 400
+        if adapter_ip and adapter_ip not in {a["ip"] for a in netsel.list_adapters()}:
+            return jsonify({"ok": False, "error": f"{adapter_ip} is not an adapter of this PC"}), 400
+        netsel.save_network(adapter_ip, allow_all)
+        return jsonify({"ok": True, **network_choice()})
+
     @app.post("/api/data-root/pick")
     @guarded
     def api_pick_data_root() -> Any:

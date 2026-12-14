@@ -42,6 +42,7 @@ $$(".subtab").forEach((b) => b.onclick = () => {
 /* ------------------------------------------------------------------ configure */
 async function init() {
   S.cat = await api("/api/catalogue");
+  await loadNetwork();
   const errs = S.cat.issues.filter((i) => i.severity === "error");
   if (errs.length) alertBox(`Catalogue: ${errs.length} error(s) - those tests are NOT RUN. First: ${errs[0].test_id} ${errs[0].message}`, "danger");
   $("#variantSelect").innerHTML = Object.keys(S.cat.variants).map((v) => `<option>${esc(v)}</option>`).join("");
@@ -231,7 +232,8 @@ const FIELDS = {
   csms: { public_host: { label: "This PC's address", scan: true, need: true, help: "The charger connects to ws://<this address>:<port>/ocpp." },
     port: { label: "WebSocket port", num: true }, http_port: { label: "File server port", num: true },
     security_profile: { label: "Security profile", options: [0, 1, 2, 3] }, tls: { label: "TLS (wss)", options: [[false, "Off"], [true, "On"]] },
-    host: { label: "Listen on", text: true } },
+    host: { label: "Listen on", options: [["adapter", "Bench network adapter (below)"], ["127.0.0.1", "This PC only"]],
+      help: "Chargers can connect only through the bench network adapter (Wi-Fi mode: this PC's hotspot adapter)." } },
   rms: { rms_url: { label: "Broker URL", text: true, need: true }, rms_port: { label: "Port", num: true },
     ca_path: { label: "CA certificate", text: true, help: "Root CA file (e.g. Prod_RMS_Certs/mqtts_rootca_cert.txt). TC_02 installs it on the charger over BLE; the charger reboots after it." },
     cert_path: { label: "Client certificate", text: true, help: "Client certificate for the charger's client ID (e.g. Prod_RMS_Certs/mqtts_client_cert.txt)." },
@@ -255,6 +257,27 @@ const OPTS = {};          // select id -> option list
 let optSeq = 0;
 
 const inst = (name) => (S.profile.instruments[name] = S.profile.instruments[name] || {});
+/* ---- where the mock CSMS listens (config.json network, shared with the OCPP tool) [B5-003] */
+let NETWORK = null;
+async function loadNetwork() {
+  try { NETWORK = await api("/api/network"); } catch (e) { NETWORK = { adapters: [], problem: e.message }; }
+}
+function csmsNetHtml(sim) {
+  if (!NETWORK) return "";
+  const dis = sim ? "disabled" : "", n = NETWORK;
+  const opts = n.adapters.map((a) => `<option value="${esc(a.ip)}" ${a.ip === n.adapter_ip ? "selected" : ""}>${esc(a.label)}</option>`);
+  if (n.adapter_ip && !n.adapters.some((a) => a.ip === n.adapter_ip)) opts.push(`<option value="${esc(n.adapter_ip)}" selected>${esc(n.adapter_ip)} (not on this PC now)</option>`);
+  return `<div class="kv"><span>Bench network adapter</span><select data-csmsnet ${dis}><option value="">- choose -</option>${opts.join("")}</select></div>`
+    + `<div class="kv"><span></span><label><input type="checkbox" data-allowall ${n.allow_all ? "checked" : ""} ${dis}> Allow all networks</label></div>`
+    + (n.allow_all ? '<div class="help err">Listening on ALL networks: any device on any network this PC is on can reach the mock CSMS. Untick this when the test is done.</div>' : "")
+    + (n.problem ? `<div class="help err">${esc(n.problem)}</div>` : "")
+    + '<div class="help">Only the charger under test (cfg.dut_serial, cfg.ocpp_cpid or the ID read over BLE) may connect; others are refused.</div>';
+}
+async function saveNetwork(card, adapterIp, allowAll) {
+  try { NETWORK = await api("/api/network", { method: "POST", body: { adapter_ip: adapterIp || null, allow_all: allowAll } }); }
+  catch (e) { NETWORK = { ...NETWORK, problem: e.message }; }
+  renderCardsFor("csms");
+}
 /* ---- OCPP network (cfg.net_mode): the selected one is used, the other is skipped entirely */
 const NET_MODES = [["sim", "SIM (cellular): the charger's own SIM"], ["wifi", "Wi-Fi: this PC's mobile hotspot"]];
 const cfgOf = () => (S.profile.cfg = S.profile.cfg || {});
@@ -346,6 +369,7 @@ function cardHtml(name, sim) {
   return `<div class="card${connectable ? "" : " card-manual"}" data-inst="${esc(name)}">
     <h4><span>${esc(INST_LABEL[name] || name)}</span>${connectable ? `<button class="btn small" data-test="${esc(name)}" ${sim ? "disabled" : ""}>Test connection</button>` : ""}</h4>
     ${name === "net" ? netExtraHtml(sim) : ""}
+    ${name === "csms" ? csmsNetHtml(sim) : ""}
     ${impls.length > 1 && !netSim ? `<div class="kv"><span>${RS485.includes(name) ? "Connection type" : "Driver"}</span><select data-impl ${sim ? "disabled" : ""}>${impls.map((i) => `<option value="${esc(i)}" ${i === cur.impl ? "selected" : ""}>${esc(IMPL_LABEL[i] || i)}</option>`).join("")}</select></div>` : ""}
     ${connectable || name === "mains" ? fieldOrder(name).map((f) => fieldHtml(name, f, sim)).join("") : ""}
     ${scanMsg && connectable ? `<div class="help warn-t">${esc(scanMsg)}</div>` : ""}
@@ -384,6 +408,9 @@ function bindCard(card) {
     redraw();
   });
   $$("[data-scan]", card).forEach((b) => b.onclick = () => scanInstrument(name, true));
+  const cn = $("[data-csmsnet]", card), aa = $("[data-allowall]", card);
+  if (cn) cn.onchange = () => saveNetwork(card, cn.value, aa ? aa.checked : false);
+  if (aa) aa.onchange = () => saveNetwork(card, cn ? cn.value : NETWORK.adapter_ip, aa.checked);
   const nm = $("[data-netmode]", card);
   if (nm) nm.onchange = () => {
     cfgOf().net_mode = nm.value;

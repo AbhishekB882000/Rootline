@@ -27,6 +27,8 @@ def setup_logging() -> None:
     except OSError as exc:
         logging.basicConfig(level=logging.INFO)
         logging.getLogger("evac").error("file logging disabled: %s", exc)
+    from rootline_common import ui as rl_ui
+    rl_ui.check_config()  # invalid config.json: message, exit 4 [B6-001]
     logging.getLogger("werkzeug").setLevel(logging.WARNING)
     logging.getLogger("websockets").setLevel(logging.WARNING)
     logging.getLogger("asyncio").setLevel(logging.CRITICAL)
@@ -96,6 +98,8 @@ def main() -> int:
             if st is not None and st.runner is not None:
                 st.runner.abort_session("EVAC closed")
         finally:
+            from evac.drivers.csms_driver import close_all_tunnels
+            close_all_tunnels("EVAC closed")  # no Cloudflare tunnel outlives EVAC [B5-003]
             runinfo.unregister("EVAC")
 
     exit_once = lifecycle.install_shutdown(on_exit)

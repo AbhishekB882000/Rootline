@@ -5,6 +5,9 @@
 * scriptable replies: ``script('BootNotification', [{'status':'Pending','interval':20}, ...])``
 * fault injection: ``send_raw()`` (malformed frames), ``drop_socket()``, ``go_offline()``
 * an HTTP server for firmware downloads (``/files/<name>``) and diagnostics uploads (``/u/<per-run token>/<name>``)
+* network safety [B5-003]: ``host="adapter"`` listens on the bench adapter chosen in the CSMS settings
+  (``netsel.csms_bind``) plus 127.0.0.1; ``allowed_ids`` refuses any other charge point ID at the
+  handshake; ``tunnel_token`` (Cloudflare tunnel runs) accepts only ``/<token>/ocpp/<id>``
 
 It runs its own asyncio loop in a background thread; the public methods are thread-safe and
 block with timeouts measured on the run clock. Every frame goes to the event bus ('ocpp')
@@ -94,6 +97,31 @@ def save_upload(upload_dir: Path, name: str, stream: Any, length: int) -> Path:
     return target
 
 
+def charge_point_id(request_path: str) -> str:
+    """The charge point ID: the last segment of the WebSocket path (``/ocpp/<id>``)."""
+    return urllib.parse.unquote(urllib.parse.urlsplit(request_path).path).rstrip("/").split("/")[-1]
+
+
+def handshake_refusal(request_path: str, allowed_ids: set[str] | None, tunnel_token: str = "") -> str | None:
+    """Why a WebSocket handshake is refused (answered 404, nothing recorded), or None [B5-003].
+
+    ``tunnel_token``: only ``/<token>/ocpp/<id>`` is accepted (the public URL given to the charger
+    carries it, so a tunnel URL without it is refused). ``allowed_ids``: None = not checked (code
+    that drives MockCsms directly); an empty set refuses every ID."""
+    path = urllib.parse.urlsplit(request_path).path
+    if tunnel_token and not path.startswith(f"/{tunnel_token}/"):
+        return "the path does not carry this run's tunnel token"
+    cp_id = charge_point_id(request_path)
+    if allowed_ids is None:
+        return None
+    if not allowed_ids:
+        return (f"{cp_id!r}: no charger ID is known for this run yet. Set cfg.dut_serial or "
+                "cfg.ocpp_cpid, or read the charger's identity first (net.identify)")
+    if cp_id not in allowed_ids:
+        return f"{cp_id!r} is not the charger under test ({', '.join(sorted(allowed_ids))})"
+    return None
+
+
 def local_ip() -> str:
     """This PC's LAN address (a UDP 'connect' sends nothing)."""
     try:
@@ -107,13 +135,21 @@ def local_ip() -> str:
 
 
 class MockCsms:
-    def __init__(self, clock: Any, bus: Any = None, workdir: Path | None = None, host: str = "0.0.0.0",
+    def __init__(self, clock: Any, bus: Any = None, workdir: Path | None = None, host: str = "127.0.0.1",
                  port: int = 9000, http_port: int = 9080, public_host: str = "") -> None:
         self.clock = clock
         self.bus = bus
         # The run folder: charger uploads go to {run}\\uploads. None (no run): uploads are refused.
         self.workdir = Path(workdir) if workdir else None
+        # "adapter": resolved by netsel.csms_bind when the server starts (the bench adapter chosen
+        # in the settings, e.g. this PC's hotspot), so it is never 0.0.0.0 unless the user allows it.
         self.host = host
+        self.net_mode = ""            # "sim": the charger arrives through the tunnel on 127.0.0.1
+        self.bound: list[str] = []    # the addresses actually listened on
+        # The charger(s) under test; None = not checked (code that drives MockCsms directly).
+        self.allowed_ids: set[str] | None = None
+        # Tunnel runs: the random path segment the public URL carries; memory only, never saved.
+        self.tunnel_token = ""
         self.port = int(port)
         self.http_port = int(http_port)
         self.public_host = public_host or ("127.0.0.1" if host in ("127.0.0.1", "localhost") else local_ip())
@@ -218,16 +254,41 @@ class MockCsms:
             ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
             ctx.minimum_version = ssl.TLSVersion.TLSv1_2
             ctx.load_cert_chain(str(self.cert_paths["cert"]), str(self.cert_paths["key"]))
+        self.bound = self.bind_hosts()
         self._call(self._start(ctx))
         self._start_http()
         self.running = True
+        log.info(self.listen_line())
+        self._publish({"event": "listening", "text": self.listen_line()})
         return self.url
+
+    def allow(self, *ids: Any) -> None:
+        """Add the charger under test's ID(s) (serial, charge point ID) to the allow-list."""
+        found = {str(i).strip() for i in ids if i is not None and str(i).strip()}
+        if found:
+            self.allowed_ids = (self.allowed_ids or set()) | found
+
+    def bind_hosts(self) -> list[str]:
+        """The addresses to listen on; ``adapter`` goes through netsel.csms_bind [B5-003].
+        Raises rootline_common's ConfigError (with the fix) when no bench adapter is usable."""
+        if self.host != "adapter":
+            return [self.host]
+        from rootline_common import netsel
+        return netsel.bind_hosts(netsel.csms_bind(self.net_mode or None, preferred_ip=self.public_host))
 
     async def _start(self, ctx: ssl.SSLContext | None) -> None:
         from websockets.asyncio.server import serve
-        self._server = await serve(self._handler, self.host, self.port, ssl=ctx, subprotocols=["ocpp1.6"],
+        self._server = await serve(self._handler, self.bound, self.port, ssl=ctx, subprotocols=["ocpp1.6"],  # reviewed-bind: netsel.csms_bind
                                    process_request=self._process_request, ping_interval=None,
                                    max_size=2 ** 22)
+
+    def listen_line(self) -> str:
+        """``CSMS listening on ws://<addr>:<port> (http uploads <addr>:<port>); allow-list=[..]; auth=..``"""
+        from rootline_common import netsel
+        hosts = self.bound or [self.host]
+        return netsel.listen_line(hosts, self.port, http=(hosts[-1], self.http_port),
+                                  allow_list=None if self.allowed_ids is None else sorted(self.allowed_ids),
+                                  auth="basic" if self.profile >= 1 and self.password else "none")
 
     def stop_server(self) -> None:
         if self._server is None:
@@ -278,7 +339,14 @@ class MockCsms:
         if self.offline:
             self.refused.append(self.clock.now())
             return connection.respond(HTTPStatus.SERVICE_UNAVAILABLE, "CSMS offline (test)\n")
-        cp_id = request.path.rstrip("/").split("/")[-1]
+        cp_id = charge_point_id(request.path)
+        refused = handshake_refusal(request.path, self.allowed_ids, self.tunnel_token)
+        if refused:
+            remote = (connection.remote_address or ("?",))[0]
+            log.warning("refused charger id %s from %s: %s", cp_id, remote, refused)
+            self.refused.append(self.clock.now())
+            self._publish({"event": "refused", "cp": cp_id, "from": remote, "reason": refused, "t": self.clock.now()})
+            return connection.respond(HTTPStatus.NOT_FOUND, "Not found\n")
         if self.profile >= 1 and self.password:
             header = request.headers.get("Authorization", "")
             ok = False
@@ -308,7 +376,7 @@ class MockCsms:
             except Exception:
                 pass  # reviewed: replacing the old connection: it may already be gone
         self._conn = connection
-        self.cp_id = connection.request.path.rstrip("/").split("/")[-1]
+        self.cp_id = charge_point_id(connection.request.path)
         t = self.clock.now()
         self.connects.append(t)
         self._publish({"event": "connected", "cp": self.cp_id, "t": t, "scheme": self.scheme})
@@ -602,8 +670,11 @@ class MockCsms:
             do_PUT = _upload                   # noqa: N815
             do_POST = _upload                  # noqa: N815
 
+        # Same address as the WebSocket server: the bench adapter, never 0.0.0.0 unless the
+        # user allowed all networks [B5-003]. ("adapter" with loopback first: the adapter is last.)
+        host = (self.bound or self.bind_hosts())[-1]
         try:
-            self._http = http.server.ThreadingHTTPServer((self.host, self.http_port), Handler)
+            self._http = http.server.ThreadingHTTPServer((host, self.http_port), Handler)  # reviewed-bind: netsel.csms_bind
         except OSError as exc:
             log.error("CSMS HTTP server: %s", exc)
             return

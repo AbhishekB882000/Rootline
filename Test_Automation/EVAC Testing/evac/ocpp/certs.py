@@ -20,7 +20,7 @@ from .. import paths
 def _names(host: str | None) -> list[str]:
     names = ["localhost", "127.0.0.1"]
     for h in (host, socket.gethostname()):
-        if h and h not in names and h != "0.0.0.0":
+        if h and h not in names and h != "0.0.0.0":  # reviewed-bind: a certificate name, not a bind
             names.append(h)
     return names
 

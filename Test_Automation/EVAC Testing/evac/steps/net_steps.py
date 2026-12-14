@@ -72,6 +72,14 @@ def _other_link(ctx: Any) -> str:
     return netmode.LINK_ITEMS[netmode.other(net_mode(ctx))][0]
 
 
+def _allow_charger(ctx: Any, *ids: Any) -> None:
+    """Only the charger under test may connect to the mock CSMS: add its serial / charge point ID [B5-003]."""
+    if ctx.has("csms"):
+        srv = getattr(ctx.drv("csms"), "server", None)
+        if srv is not None and srv.allowed_ids is not None:
+            srv.allow(*ids)
+
+
 # ----------------------------------------------------------------------------- network mode
 @step("net.prepare")
 def net_prepare(ctx: Any) -> None:
@@ -168,6 +176,7 @@ def net_identify(ctx: Any) -> None:
     s["ref"]["client_id"] = cid
     ctx.vars["client_id"] = cid
     ctx.log(f"charger {serial}, MAC {mac}, firmware {ble.get('fw_version')}, RMS client ID {cid}")
+    _allow_charger(ctx, serial, ble.get("serial_no"))
 
 
 @step("rms.subscribe")
@@ -324,6 +333,7 @@ def net_configure(ctx: Any) -> None:
     if not cpid:
         cpid = str(_try_read(ctx, "ocpp_cpid") or "").strip() or str(s["ble"].get("serial_no") or "")
         ctx.note(f"cfg.ocpp_cpid is not set: the charge point ID stays '{cpid}'")
+    _allow_charger(ctx, cpid)
     rows.append(_write_check(ctx, "ocpp_cpid", "OCPP charge point ID", cpid))
     rms_set = ctx.run.profile.get("instruments", {}).get("rms", {}) or {}
     url, port = str(rms_set.get("rms_url") or "").strip(), int(rms_set.get("rms_port") or 8883)

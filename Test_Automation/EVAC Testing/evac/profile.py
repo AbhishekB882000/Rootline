@@ -28,7 +28,7 @@ INSTRUMENT_DEFAULTS: dict[str, dict[str, Any]] = {
     "io":     {"impl": "manual"},
     "mains":  {"impl": "manual", "off_s": 5},
     "acsrc":  {"impl": "manual"},
-    "csms":   {"impl": "builtin", "host": "0.0.0.0", "port": 9000, "http_port": 9080,
+    "csms":   {"impl": "builtin", "host": "adapter", "port": 9000, "http_port": 9080,
                "public_host": "", "security_profile": 0, "tls": False},
     "rms":    {"impl": "rootline_rms", "rms_url": "", "rms_port": 8883, "ca_path": "", "cert_path": "",
                "key_path": "", "mac_address": "", "fota_topic": ""},

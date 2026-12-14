@@ -270,6 +270,9 @@ def point_ocpp(ctx: Any, u: str) -> None:
         raise MissingConfig(f"no server host in '{u}'")
     for item in ("ocpp_server", "ocpp_port", "ocpp_path"):
         _backup_run(ctx, item)
+    # The charger being pointed at the mock CSMS is the one under test: allow its ID [B5-003].
+    from .net_steps import _allow_charger, _try_read
+    _allow_charger(ctx, _try_read(ctx, "ocpp_cpid"))
     drv.write("ocpp_server", f"{'wss' if parsed.scheme == 'wss' else 'ws'}://{host}")
     drv.write("ocpp_port", port)
     drv.write("ocpp_path", (parsed.path or "/").lstrip("/"))
