@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import logging
 import sys
-from logging.handlers import RotatingFileHandler
 
 from calibration import __version__, paths
 
@@ -13,15 +12,12 @@ def main() -> int:
     if missing:
         print("Calibration needs the Bluetooth and Energy Meter tools next to it. Missing:\n  " + "\n  ".join(missing))
         return 1
-    handlers: list[logging.Handler] = [logging.StreamHandler()]
+    from rootline_common import applog, lifecycle, runinfo
     try:
-        paths.LOG_DIR.mkdir(parents=True, exist_ok=True)
-        handlers.append(RotatingFileHandler(paths.LOG_DIR / "calibration.log", maxBytes=2_000_000, backupCount=3,
-                                            encoding="utf-8"))
+        applog.setup(paths.CODE)            # %LOCALAPPDATA%\\Rootline\\Logs\\CAL.log
     except OSError as exc:
-        print(f"File logging disabled: {exc}", file=sys.stderr)
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)-7s %(name)s: %(message)s",
-                        handlers=handlers)
+        logging.basicConfig(level=logging.INFO)
+        logging.getLogger("calibration").error("File logging disabled: %s", exc)
 
     from PySide6.QtWidgets import QApplication, QMessageBox
 
@@ -41,8 +37,13 @@ def main() -> int:
     except MapError as exc:
         QMessageBox.critical(None, "Calibration", str(exc))
         return 1
+    lifecycle.install_shutdown(window.emergency_stop)
+    runinfo.register(paths.CODE)
     window.showMaximized()
-    return app.exec()
+    try:
+        return app.exec()
+    finally:
+        runinfo.unregister(paths.CODE)
 
 
 if __name__ == "__main__":

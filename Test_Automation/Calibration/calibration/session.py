@@ -2,19 +2,38 @@
 
 A session file holds the original gains from the moment they are read, so they can be written
 back later (Restore original gains) even after a crash or a closed window.
+
+Each job (calibration, accuracy check, restore, factory defaults) is one Rootline session:
+{dataRoot}\\CAL\\<YYYY-MM>\\<stem>\\ holds session.json (start, end, status; also listed in
+sessions_index.json), <stem>.json (this record) and <stem>.csv / <stem>.pdf (the report).
+Records from before Rootline 1.0 (<install>\\sessions\\calibration_*.json) stay listed, read only.
 """
 from __future__ import annotations
 
 import csv
-import datetime as _dt
 import json
+import logging
 import os
 from pathlib import Path
 from typing import Any
 from xml.sax.saxutils import escape
 
+from rootline_common import naming, timeutil
+from rootline_common import paths as rl_paths
+from rootline_common.errors import DataRootNotSet
+from rootline_common.platform import pid_alive
+from rootline_common.session import Session as RootlineSession
+from rootline_common.session import close_stale
+
 from .engine import ParamState, Reading, RunState, Status, from_default_pct
-from .paths import REPORTS_DIR, SESSIONS_DIR
+from .paths import CODE, LEGACY_SESSIONS_DIR
+
+log = logging.getLogger("calibration")
+
+# a job's result -> the Rootline session status (the verdict itself is in the record and the summary)
+ROOTLINE_STATUS = {"PASS": "completed", "FAIL": "completed", "RESTORED": "completed", "ERROR": "failed",
+                   "STOPPED": "aborted"}
+JOB_SUFFIX = {"calibration": "", "check": "", "restore": "_restore", "defaults": "_defaults"}
 
 
 def _reading(r: Reading | None) -> dict[str, Any] | None:
@@ -46,7 +65,7 @@ def document(st: RunState, session_id: str) -> dict[str, Any]:
     s = st.settings
     active = st.active()
     counts = st.counts()
-    duration = ((st.finished or _dt.datetime.now()) - st.started).total_seconds() if st.started else 0
+    duration = ((st.finished or timeutil.now()) - st.started).total_seconds() if st.started else 0
     return {
         "kind": "Rootline Calibration session", "id": session_id, "mode": st.mode,
         "verify_only": st.verify_only, "status": st.status, "result": st.result, "message": st.message,
@@ -74,32 +93,99 @@ def document(st: RunState, session_id: str) -> dict[str, Any]:
     }
 
 
+def record_path(rs: RootlineSession) -> Path:
+    return rs.path(f"{rs.stem}.json")
+
+
 class SessionStore:
-    def __init__(self, folder: Path = SESSIONS_DIR) -> None:
-        self.folder = Path(folder)
+    def __init__(self, legacy: Path | None = LEGACY_SESSIONS_DIR) -> None:
+        self.legacy = Path(legacy) if legacy is not None else None
 
-    def new_id(self, mode: str) -> str:
-        return f"{_dt.datetime.now():%Y%m%d_%H%M%S}_{'SIM' if mode == 'simulation' else 'HW'}"
+    @staticmethod
+    def root() -> Path | None:
+        """{dataRoot}\\CAL, or None while no data folder is set."""
+        try:
+            return rl_paths.data_root() / CODE
+        except DataRootNotSet:
+            return None
 
-    def save(self, st: RunState, session_id: str) -> Path:
-        self.folder.mkdir(parents=True, exist_ok=True)
-        path = self.folder / f"calibration_{session_id}.json"
-        tmp = path.with_suffix(".tmp")
+    @staticmethod
+    def start(mode: str, job: str, device: str, meta: dict[str, Any] | None = None) -> tuple[RootlineSession, str]:
+        """A new Rootline session for one job, and the record id (the stem, plus _restore / _defaults).
+        Raises DataRootNotSet / DataRootUnavailable: nothing is written then."""
+        rs = RootlineSession.start(CODE, device, meta={"mode": mode, "job": job, **(meta or {})})
+        return rs, rs.stem + JOB_SUFFIX.get(job, "")
+
+    @staticmethod
+    def save(st: RunState, session_id: str, rs: RootlineSession) -> Path:
+        """Rewrite the record (temp file + replace) in the job's session folder. OSError: not saved."""
+        path = record_path(rs)
+        tmp = path.with_name(path.name + ".tmp")
         tmp.write_text(json.dumps(document(st, session_id), indent=2, ensure_ascii=False), encoding="utf-8")
         os.replace(tmp, path)
         return path
 
+    @staticmethod
+    def finish(rs: RootlineSession, st: RunState, failure: str = "") -> None:
+        """End the Rootline session from the job's result (PASS / FAIL / RESTORED: completed,
+        ERROR: failed, STOPPED: aborted)."""
+        summary = {"result": st.result, "message": st.message}
+        status = ROOTLINE_STATUS.get(st.result or "", "failed")
+        if failure:
+            status, summary["reason"] = "failed", failure
+        serial = (st.charger or {}).get("serial")
+        if serial:
+            rs.add_note("chargerSerial", serial)
+        if status == "aborted":
+            rs.abort(st.message or "stopped")
+        else:
+            rs.finish(status, summary)
+
     def history(self) -> list[dict[str, Any]]:
-        """Newest first; unreadable files are skipped."""
+        """Newest first. A record left 'running' by a process that no longer runs (crash, power
+        cut) has its session closed as aborted. Unreadable files are logged and skipped."""
         out = []
-        for path in sorted(self.folder.glob("calibration_*.json"), reverse=True):
-            try:
-                doc = json.loads(path.read_text(encoding="utf-8"))
-            except (OSError, ValueError):
-                continue
-            doc["_path"] = str(path)
-            out.append(doc)
+        root = self.root()
+        if root is not None and root.is_dir():
+            for folder in root.glob("*/*"):
+                path = folder / f"{folder.name}.json"
+                doc = self._read(path)
+                if doc is None:
+                    continue
+                self._close_if_crashed(folder)
+                doc["_path"], doc["_folder"] = str(path), str(folder)
+                out.append(doc)
+        if self.legacy is not None and self.legacy.is_dir():
+            for path in self.legacy.glob("calibration_*.json"):
+                doc = self._read(path)
+                if doc is not None:
+                    doc["_path"], doc["_legacy"] = str(path), True
+                    out.append(doc)
+        out.sort(key=lambda d: d.get("started") or "", reverse=True)
         return out
+
+    @staticmethod
+    def _read(path: Path) -> dict[str, Any] | None:
+        try:
+            doc = json.loads(path.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            return None
+        except (OSError, ValueError) as exc:
+            log.warning("Session record skipped (%s): %s", path, exc)
+            return None
+        return doc if isinstance(doc, dict) else None
+
+    @staticmethod
+    def _close_if_crashed(folder: Path) -> None:
+        try:
+            meta = json.loads((folder / "session.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return
+        if meta.get("status") == "running" and not pid_alive(meta.get("pid")):
+            try:
+                close_stale(folder, "aborted", "Calibration closed or the PC stopped during the run")
+            except OSError as exc:
+                log.warning("Could not close the interrupted session %s: %s", folder.name, exc)
 
 
 # ---- reports --------------------------------------------------------------------------------
@@ -128,7 +214,8 @@ def report_rows(doc: dict[str, Any]) -> list[list[str]]:
 def export_csv(doc: dict[str, Any], path: Path) -> Path:
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("w", newline="", encoding="utf-8-sig") as f:
+    # "a": report_paths reserved the file (empty) with naming.unique; nothing is overwritten
+    with path.open("a", newline="", encoding="utf-8-sig") as f:
         w = csv.writer(f)
         title = "SIMULATED calibration (not a hardware result)" if doc["mode"] == "simulation" else "Calibration"
         for k, v in (("report", title), ("result", doc["result"]), ("message", doc["message"]),
@@ -220,6 +307,19 @@ def export_pdf(doc: dict[str, Any], path: Path) -> Path:
     return path
 
 
-def report_paths(doc: dict[str, Any], folder: Path = REPORTS_DIR) -> tuple[Path, Path]:
-    stem = f"Calibration_{doc['id']}"
-    return Path(folder) / f"{stem}.csv", Path(folder) / f"{stem}.pdf"
+def report_folder(doc: dict[str, Any]) -> Path:
+    """The record's session folder. A record from before Rootline 1.0 has none: its report goes to
+    {dataRoot}\\CAL\\legacy\\ (DataRootNotSet without a data folder)."""
+    if doc.get("_folder"):
+        return Path(doc["_folder"])
+    return rl_paths.ensure_data_root() / CODE / "legacy"
+
+
+def report_paths(doc: dict[str, Any], folder: Path | None = None) -> tuple[Path, Path]:
+    """New, never-existing CSV and PDF paths in ``folder`` (default: the record's session folder):
+    <stem>.csv / .pdf, then <stem>_2.csv ... when a report is exported again."""
+    folder = Path(folder) if folder is not None else report_folder(doc)
+    stem = folder.name if doc.get("_folder") else f"Calibration_{naming.safe_part(doc.get('id', ''), 60)}"
+    csv_path = naming.unique(folder / f"{stem}.csv")
+    pdf_path = naming.unique(folder / f"{csv_path.stem}.pdf")
+    return csv_path, pdf_path

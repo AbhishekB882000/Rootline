@@ -27,6 +27,7 @@ from typing import Any
 from ble_ate.command_function import codec, operations
 from ble_ate.command_function.registry import Registry
 from ble_ate.command_function.service import CommandService, Job, LogEntry, Pause, Result
+from rootline_common import timeutil
 
 from .mapping import ChargerMap, Parameter
 
@@ -223,7 +224,7 @@ class Engine:
     # ---- helpers ---------------------------------------------------------------------
 
     def log(self, level: str, text: str) -> None:
-        self.state.log.append((_dt.datetime.now(), level, text))
+        self.state.log.append((timeutil.now(), level, text))
         self._changed()
 
     def _changed(self) -> None:
@@ -255,7 +256,7 @@ class Engine:
 
     def job(self, verify_only: bool = False) -> Job:
         st = self.state
-        st.verify_only, st.status, st.started = verify_only, "running", _dt.datetime.now()
+        st.verify_only, st.status, st.started = verify_only, "running", timeutil.now()
         st.message, st.result = "", ""
         cfg = st.settings
         try:
@@ -312,7 +313,7 @@ class Engine:
         """Writes the factory default gains of the applicable parameters (phases from the charger
         or Settings), each read back. The originals are read and saved first."""
         st = self.state
-        st.status, st.started, st.stage = "running", _dt.datetime.now(), "Factory default gains"
+        st.status, st.started, st.stage = "running", timeutil.now(), "Factory default gains"
         try:
             rx = yield from self._get(self.map.phase_code, self.map.phase_sub, "Phase configuration")
             value = rx[self.map.phase_byte]
@@ -335,7 +336,7 @@ class Engine:
                     continue
                 yield from self._write(ps, gain, restore=True)
                 ps.status = Status.PASS
-            st.status, st.result, st.finished = "done", "RESTORED", _dt.datetime.now()
+            st.status, st.result, st.finished = "done", "RESTORED", timeutil.now()
             st.message = (f"Factory default gains written and verified for {len(defaults)} parameter(s) "
                           f"({'single' if st.single_phase else 'three'} phase).")
             self.log("SUCCESS", st.message)
@@ -349,12 +350,12 @@ class Engine:
     def restore_job(self, gains: dict[str, int]) -> Job:
         """Writes the given gains (normally the session's originals) back, each read back."""
         st = self.state
-        st.status, st.started, st.stage = "running", _dt.datetime.now(), "Restore original gains"
+        st.status, st.started, st.stage = "running", timeutil.now(), "Restore original gains"
         try:
             for pid, gain in gains.items():
                 ps = st.params[pid]
                 yield from self._write(ps, int(gain), restore=True)
-            st.status, st.result, st.finished = "done", "RESTORED", _dt.datetime.now()
+            st.status, st.result, st.finished = "done", "RESTORED", timeutil.now()
             st.message = f"Original gains written back and verified for {len(gains)} parameter(s)."
             self.log("SUCCESS", st.message)
             return self.service._outcome(Result.OK, st.message)
@@ -603,7 +604,7 @@ class Engine:
             raise CalError(f"{p.label}: wrote {codec.to_hex(data)} to {p.gain_name}, read back {codec.to_hex(rx[4:8])}. "
                            f"Calibration stopped.")
         old, ps.gain = ps.gain, new
-        ps.history.append({"time": _dt.datetime.now().isoformat(timespec="seconds"), "round": self.state.round,
+        ps.history.append({"time": timeutil.now().isoformat(timespec="seconds"), "round": self.state.round,
                            "old_gain": old, "new_gain": new, "factor": step, "restore": restore,
                            "reference": reading.reference if reading else None,
                            "charger": reading.charger if reading else None,
@@ -647,7 +648,7 @@ class Engine:
         text = (f"All {len(active)} parameters within ±{st.settings.accuracy_pct:g} % after final verification."
                 if st.result == "PASS" else f"Not calibrated: {'; '.join(failed)}.")
         st.message = f"{st.message} {text}".strip()
-        st.status, st.finished, st.stage, st.current = "done", _dt.datetime.now(), "Finished", ""
+        st.status, st.finished, st.stage, st.current = "done", timeutil.now(), "Finished", ""
         self.log("SUCCESS" if st.result == "PASS" else "ERROR", f"Calibration {st.result}. {st.message}")
         return self.service._outcome(Result.OK if st.result == "PASS" else Result.VERIFY_FAIL, st.message)
 
@@ -659,13 +660,13 @@ class Engine:
         st.result = "PASS" if active and all(ps.status is Status.PASS for ps in active) else "FAIL"
         st.message = (f"Accuracy check: {sum(ps.status is Status.PASS for ps in active)} of {len(active)} within "
                       f"±{st.settings.accuracy_pct:g} %. No gain was changed.")
-        st.status, st.finished, st.stage, st.current = "done", _dt.datetime.now(), "Finished", ""
+        st.status, st.finished, st.stage, st.current = "done", timeutil.now(), "Finished", ""
         self.log("SUCCESS" if st.result == "PASS" else "WARNING", st.message)
         return self.service._outcome(Result.OK if st.result == "PASS" else Result.VERIFY_FAIL, st.message)
 
     def _abort(self, reason: str) -> Any:
         st = self.state
-        st.status, st.result, st.finished, st.current = "error", "ERROR", _dt.datetime.now(), ""
+        st.status, st.result, st.finished, st.current = "error", "ERROR", timeutil.now(), ""
         st.message = reason
         for ps in st.active():
             if ps.status in (Status.PENDING, Status.MEASURING, Status.CALIBRATING):
@@ -675,7 +676,7 @@ class Engine:
 
     def _stopped(self) -> None:
         st = self.state
-        st.status, st.result, st.finished, st.current = "stopped", "STOPPED", _dt.datetime.now(), ""
+        st.status, st.result, st.finished, st.current = "stopped", "STOPPED", timeutil.now(), ""
         st.message = "Stopped by the operator. Gains written so far stay on the charger (see the session record)."
         self.log("WARNING", st.message)
 

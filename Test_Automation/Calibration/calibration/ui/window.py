@@ -4,7 +4,6 @@ from __future__ import annotations
 import datetime as _dt
 import json
 import logging
-import os
 from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
@@ -45,9 +44,17 @@ from ble_ate.models import ConnectionState, DeviceInfo
 from ble_ate.ui.theme import TOKENS, mono_font
 from ble_ate.ui.widgets import Banner, Card, ToneLabel, make_button, muted_label
 
+from rootline_common import config as rl_config
+from rootline_common import migrate, timeutil
+from rootline_common import platform as rl_platform
+from rootline_common import ui as rl_ui
+from rootline_common.errors import ConfigError, DataRootNotSet, DataRootUnavailable
+from rootline_common.session import Session as RootlineSession
+
 from .. import mapping, session as session_module
+from .. import paths as cal_paths
 from ..engine import ACCURACY_PRESETS, Engine, RunState, Settings, Status, from_default_pct
-from ..paths import LOG_DIR, METER_DIR, REPORTS_DIR, SESSIONS_DIR, SETTINGS_FILE
+from ..paths import CODE, METER_DIR
 from ..reference import SIMULATOR_PORT, ReferenceMeter
 from ..simulation import FAULTS, SimulatedCharger, meter_values
 
@@ -71,28 +78,39 @@ SCAN_S = 8.0
 
 
 def _load_prefs() -> dict[str, Any]:
+    """config.json tools.CAL (an old calibration_settings.json is moved there once)."""
     try:
-        data = json.loads(SETTINGS_FILE.read_text(encoding="utf-8"))
-        return data if isinstance(data, dict) else {}
-    except (OSError, ValueError):
+        return migrate.migrate_settings(CODE, cal_paths.OLD_SETTINGS_FILE)
+    except (OSError, ConfigError) as exc:
+        logger.warning("Settings not loaded, defaults used: %s", exc)
         return {}
 
 
 def _save_prefs(data: dict[str, Any]) -> None:
+    """Preferences only: a failure is logged and never blocks a run."""
     try:
-        tmp = SETTINGS_FILE.with_suffix(".tmp")
-        tmp.write_text(json.dumps(data, indent=2), encoding="utf-8")
-        os.replace(tmp, SETTINGS_FILE)
-    except OSError:
-        pass
+        rl_config.save_tool_settings(CODE, data)
+    except (OSError, ConfigError) as exc:
+        logger.warning("Settings not saved: %s", exc)
 
 
 def meter_tool_prefs() -> dict[str, Any]:
-    """The Energy Meter tool's own saved settings (last port and model, settings per model), read only."""
+    """The Energy Meter tool's saved settings (last port and model, settings per model), read only:
+    config.json tools.EMETER, or its old settings file while the Energy Meter hasn't moved it yet."""
+    try:
+        data = rl_config.tool_settings("EMETER")
+        if data:
+            return data
+    except ConfigError as exc:
+        logger.warning("Energy Meter settings not read: %s", exc)
+        return {}
     try:
         data = json.loads((METER_DIR / "energy_meter_settings.json").read_text(encoding="utf-8"))
         return data if isinstance(data, dict) else {}
-    except (OSError, ValueError):
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError) as exc:
+        logger.warning("Old Energy Meter settings not read: %s", exc)
         return {}
 
 
@@ -142,6 +160,9 @@ class CalibrationWindow(QMainWindow):
         self.store = session_module.SessionStore()
         self.engine: Engine | None = None
         self.session_id = ""
+        self.rsession: RootlineSession | None = None   # the job's Rootline session (start .. finished)
+        self._last_folder: Path | None = None
+        self._save_failure = ""                        # LOGGING FAILED while set
         self._log_seen = 0
         self._devices: dict[str, DeviceInfo] = {}
         self._device: DeviceInfo | None = None
@@ -573,10 +594,10 @@ class CalibrationWindow(QMainWindow):
         row = QHBoxLayout()
         refresh = make_button("Refresh")
         refresh.clicked.connect(self._load_history)
-        export = make_button("Export CSV + PDF", tooltip="Write the selected session's report to reports/")
+        export = make_button("Export CSV + PDF", tooltip="Write the selected session's report again, into its folder")
         export.clicked.connect(self._export_selected)
-        folder = make_button("Open reports folder")
-        folder.clicked.connect(lambda: self._open_folder(REPORTS_DIR))
+        folder = make_button("Open session folder", tooltip="The selected session's folder, else the last one")
+        folder.clicked.connect(self._open_session_folder)
         row.addWidget(refresh)
         row.addWidget(export)
         row.addWidget(folder)
@@ -783,6 +804,8 @@ class CalibrationWindow(QMainWindow):
             return
         self._save_settings(settings)
         self._reset_view()
+        if not self._begin_session("check" if verify_only else "calibration"):
+            return
         status = self.meter.status()
         charger = ({"name": "Simulated charger", "address": "SIM"} if self.simulation else
                    {"name": self._device.display_name if self._device else "", "address": self.hw_bridge.address})
@@ -791,11 +814,11 @@ class CalibrationWindow(QMainWindow):
         self.engine = Engine(self.service, self.registry, self.cmap, self.meter.values, self.meter.supported(), settings,
                              mode="simulation" if self.simulation else "hardware", charger=charger,
                              meter={k: v for k, v in meter.items()}, on_change=self._on_change)
-        self.session_id = self.store.new_id(self.engine.state.mode)
         error = self.service.run(CHECK_TITLE if verify_only else RUN_TITLE, self.engine.job(verify_only))
         if error:
             self.banner.show_message(error, "danger")
             self.engine = None
+            self._end_session_failed(error)
             return
         self.banner.show_message("Accuracy check running: nothing is written." if verify_only else
                                  "Calibration running.", "info")
@@ -840,14 +863,16 @@ class CalibrationWindow(QMainWindow):
         if not self._confirm(f"Write the original gains of {source} back to the charger?\n\n{lines}",
                              warning=not self.simulation):
             return
+        if not self._begin_session("restore", {"restoredFrom": source}):
+            return
         self.engine = Engine(self.service, self.registry, self.cmap, self.meter.values, self.meter.supported(),
                              self.settings(), mode="simulation" if self.simulation else "hardware",
                              on_change=self._on_change)
-        self.session_id = self.store.new_id(self.engine.state.mode) + "_restore"
         self._log_seen = 0
         error = self.service.run(RESTORE_TITLE, self.engine.restore_job(gains))
         if error:
             self.banner.show_message(error, "danger")
+            self._end_session_failed(error)
 
     def _factory_defaults(self) -> None:
         if self.busy or not self.service.connected:
@@ -864,13 +889,15 @@ class CalibrationWindow(QMainWindow):
                              warning=not self.simulation):
             return
         self._reset_view()
+        if not self._begin_session("defaults"):
+            return
         self.engine = Engine(self.service, self.registry, self.cmap, self.meter.values, self.meter.supported(),
                              self.settings(), mode="simulation" if self.simulation else "hardware",
                              on_change=self._on_change)
-        self.session_id = self.store.new_id(self.engine.state.mode) + "_defaults"
         error = self.service.run(DEFAULTS_TITLE, self.engine.defaults_job())
         if error:
             self.banner.show_message(error, "danger")
+            self._end_session_failed(error)
 
     @Slot(object)
     def _on_finished(self, outcome: Outcome) -> None:
@@ -879,11 +906,20 @@ class CalibrationWindow(QMainWindow):
         st = self.engine.state
         if st.status in ("running", "paused"):          # an unexpected error inside the job
             st.status, st.result, st.message = "error", "ERROR", outcome.text
-            st.finished = _dt.datetime.now()
+            st.finished = timeutil.now()
         self._pause.setText("Pause")
         path = self._save_session()
-        if outcome.title in (RUN_TITLE, CHECK_TITLE) and path is not None:
-            self._write_reports(json.loads(path.read_text(encoding="utf-8")))
+        rs = self.rsession
+        if rs is not None:
+            if outcome.title in (RUN_TITLE, CHECK_TITLE) and path is not None:
+                doc = json.loads(path.read_text(encoding="utf-8"))
+                doc["_folder"] = str(rs.dir)
+                self._write_reports(doc)
+            self.rsession, self._last_folder = None, rs.dir
+            try:
+                self.store.finish(rs, st, failure=self._save_failure and f"record not saved: {self._save_failure}")
+            except OSError as exc:
+                self._log_line("ERROR", f"Could not record the end of the session: {exc}")
         tone = {"PASS": "success", "RESTORED": "success", "FAIL": "danger", "ERROR": "danger"}.get(st.result, "warning")
         self.banner.show_message(f"{outcome.title}: {st.result}. {st.message}", tone)
         self._load_history()
@@ -892,23 +928,102 @@ class CalibrationWindow(QMainWindow):
     def _on_change(self, _state: RunState) -> None:
         self._save_session()
 
-    def _save_session(self) -> Path | None:
-        if self.engine is None or not self.session_id:
-            return None
-        try:
-            return self.store.save(self.engine.state, self.session_id)
-        except OSError as exc:
-            logger.error("Session not saved: %s", exc)
-            return None
+    # ---- Rootline session (one per job) -------------------------------------------------------
 
-    def _write_reports(self, doc: dict[str, Any]) -> None:
-        csv_path, pdf_path = session_module.report_paths(doc)
+    def _begin_session(self, job: str, meta: dict[str, Any] | None = None) -> bool:
+        """Ask for the data folder if none is set, then start the job's session. False: nothing
+        is written and the job doesn't start."""
         try:
+            rl_ui.require_data_root(parent=self)
+        except DataRootNotSet:
+            self.banner.show_message("No data folder chosen: nothing was started.", "warning")
+            return False
+        except DataRootUnavailable as exc:
+            self.banner.show_message(str(exc), "danger")
+            return False
+        mode = "simulation" if self.simulation else "hardware"
+        device = "SIM" if self.simulation else (self.hw_bridge.address or "NA")
+        try:
+            self.rsession, self.session_id = self.store.start(mode, job, device, meta)
+        except (DataRootNotSet, DataRootUnavailable, OSError) as exc:
+            self.banner.show_message(f"Could not create the session: {exc}", "danger")
+            return False
+        self._save_failure = ""
+        self._log_line("INFO", f"Session folder: {self.rsession.dir}")
+        return True
+
+    def _end_session_failed(self, reason: str) -> None:
+        rs, self.rsession = self.rsession, None
+        if rs is None:
+            return
+        self._last_folder = rs.dir
+        try:
+            rs.finish("failed", {"reason": reason})
+        except OSError as exc:
+            self._log_line("ERROR", f"Could not record the end of the session: {exc}")
+
+    def _abort_session(self, reason: str) -> None:
+        """Window closed, logoff or shutdown during a job: save the record, session 'aborted'."""
+        self._save_session()
+        rs, self.rsession = self.rsession, None
+        if rs is not None:
+            try:
+                rs.abort(reason)
+            except OSError as exc:
+                logger.error("Could not record the end of the session: %s", exc)
+
+    def emergency_stop(self, reason: str = "closed (logoff, shutdown or console window)") -> None:
+        """lifecycle.install_shutdown: save the record and mark the session 'aborted'. Windows runs
+        this on another thread (console X, logoff, shutdown) just before ending the process, so no
+        widget or Qt timer is touched. Gains written so far stay on the charger and in the record."""
+        rs, self.rsession = self.rsession, None
+        if rs is None:
+            return
+        if self.engine is not None and self.session_id:
+            try:
+                self.store.save(self.engine.state, self.session_id, rs)
+            except OSError as exc:
+                logger.error("Session record not saved at exit: %s", exc)
+        try:
+            rs.abort(reason)
+        except OSError as exc:
+            logger.error("Could not record the end of the session: %s", exc)
+
+    def _save_session(self) -> Path | None:
+        if self.engine is None or not self.session_id or self.rsession is None:
+            return None
+        try:
+            path = self.store.save(self.engine.state, self.session_id, self.rsession)
+        except OSError as exc:
+            if not self._save_failure:                 # the first failure: tell, and fail the session
+                self._save_failure = str(exc)
+                self.banner.show_message(f"LOGGING FAILED: the session record can't be saved ({exc}). "
+                                         f"Every change retries; the session is marked failed.", "danger")
+                logger.error("Session record not saved: %s", exc)
+                try:
+                    self.rsession.mark_failed(f"record write error: {exc}")
+                except OSError as exc2:
+                    logger.error("Could not mark the session failed: %s", exc2)
+            return None
+        if self._save_failure:
+            self._log_line("WARNING", f"Session record saved again after: {self._save_failure}")
+        return path
+
+    def _write_reports(self, doc: dict[str, Any]) -> Path | None:
+        """The CSV and PDF report in the record's session folder. Returns the folder, None on error."""
+        csv_path = pdf_path = None
+        try:
+            csv_path, pdf_path = session_module.report_paths(doc)
             session_module.export_csv(doc, csv_path)
             session_module.export_pdf(doc, pdf_path)
-            self._log_line("INFO", f"Report saved: {csv_path.name}, {pdf_path.name} (reports/).")
+            self._log_line("INFO", f"Report saved: {csv_path.name}, {pdf_path.name} in {csv_path.parent}")
+            return csv_path.parent
         except Exception as exc:  # noqa: BLE001 - the session JSON is already saved
             self._log_line("ERROR", f"Report not written: {exc}")
+            for p in (csv_path, pdf_path):              # don't leave an empty reserved file behind
+                if p is not None and p.exists() and p.stat().st_size == 0:
+                    p.unlink()
+            return None
 
     def _save_settings(self, s: Settings) -> None:
         self.prefs["settings"] = {
@@ -963,21 +1078,29 @@ class CalibrationWindow(QMainWindow):
         if doc is None:
             self.banner.show_message("Select a session in History first.", "warning")
             return
-        self._write_reports(doc)
-        self.banner.show_message(f"Report written to {REPORTS_DIR}.", "success")
+        folder = self._write_reports(doc)
+        if folder is None:
+            self.banner.show_message("Report not written: see the log.", "danger")
+        else:
+            self.banner.show_message(f"Report written to {folder}.", "success")
 
-    @staticmethod
-    def _open_folder(folder: Path) -> None:
-        folder.mkdir(parents=True, exist_ok=True)
+    def _open_session_folder(self) -> None:
+        doc = self._selected_history()
+        folder = Path(doc["_folder"]) if doc and doc.get("_folder") else self._last_folder
+        if folder is None or not folder.is_dir():
+            folder = self.store.root()
+        if folder is None or not folder.is_dir():
+            self.banner.show_message("No session yet.", "warning")
+            return
         try:
-            os.startfile(str(folder))  # noqa: S606 - Explorer
-        except (AttributeError, OSError):
-            pass
+            rl_platform.open_folder(folder)
+        except OSError as exc:
+            self.banner.show_message(f"Could not open {folder}: {exc}", "danger")
 
     # ---- log --------------------------------------------------------------------------------
 
     def _log_line(self, level: str, text: str) -> None:
-        self._log.appendPlainText(f"{_dt.datetime.now():%H:%M:%S}  {level:<7} {text}")
+        self._log.appendPlainText(f"{_dt.datetime.now():%H:%M:%S}  {level:<7} {text}")  # display-only
         logger.log(logging.ERROR if level == "ERROR" else logging.WARNING if level == "WARNING" else logging.INFO, text)
 
     @Slot(object)
@@ -1144,7 +1267,7 @@ class CalibrationWindow(QMainWindow):
         errors = [ps.last.error_pct for ps in active if ps.last and ps.last.reference]
         self._progress.setRange(0, max(1, len(active)))
         self._progress.setValue(len(passed))
-        end = st.finished or _dt.datetime.now()
+        end = st.finished or timeutil.now()
         elapsed = int((end - st.started).total_seconds()) if st.started else 0
         self._facts["done"].setToolTip(", ".join(ps.param.label for ps in passed))
         self._facts["pending"].setToolTip(", ".join(f"{ps.param.label} ({ps.status.value})" for ps in pending))
@@ -1181,6 +1304,7 @@ class CalibrationWindow(QMainWindow):
                 event.ignore()
                 return
             self.service.cancel()
+        self._abort_session("window closed")
         self.meter.disconnect()
         self._ticker.stop()
         if self._own_controller:
@@ -1188,4 +1312,4 @@ class CalibrationWindow(QMainWindow):
         super().closeEvent(event)
 
 
-__all__ = ["CalibrationWindow", "LOG_DIR", "SESSIONS_DIR", "replace", "Callable"]
+__all__ = ["CalibrationWindow", "replace", "Callable"]

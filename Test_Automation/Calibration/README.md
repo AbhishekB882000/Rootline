@@ -140,15 +140,40 @@ The gain is not written when:
 | Max from default | 30 % | no gain is ever written further than this from the factory default |
 | Min. voltage / current / active power | 50 V / 0.5 A / 50 W | below this the parameter is NOT VALID |
 
-## Records and reports
+## Where are my files?
 
-- **`sessions/calibration_<date>_<HW|SIM>.json`** is written after every change. It holds:
-  - the original gains and every write (old gain, new gain, factor, the error before it);
-  - the readings, the settings, the result and the log.
-  - It's what **Restore originals** uses, even after a crash.
-- **`reports/Calibration_<id>.csv` and `.pdf`** are written when a run ends. **History** → Export
-  writes them again.
-- Simulated sessions are marked **SIMULATION** everywhere and can't be restored to a real charger.
+In your Rootline data folder: `{dataRoot}\CAL\<YYYY-MM>\<session>\`. Set or change it in the
+portal under Settings. Each job (calibration, accuracy check, restore, factory defaults) is one
+session; it starts when the job starts (the first time, the app asks you to choose the data folder;
+without one nothing starts):
+
+```
+CAL\2026-12\CAL_AA-BB-CC-DD-EE-FF_2026-12-14_09-30-05_UTC+0530\
+    CAL_AA-..._UTC+0530.json   the calibration record, written after every change
+    CAL_AA-..._UTC+0530.csv    the report (calibration and check), written when the run ends
+    CAL_AA-..._UTC+0530.pdf
+    session.json              start, end, status, mode, job, charger serial
+```
+
+The device part is the charger's Bluetooth address (`SIM` in simulation mode); the serial the run
+reads is added to `session.json` as `chargerSerial`. The record holds:
+
+- the original gains and every write (old gain, new gain, factor, the error before it);
+- the readings, the settings, the result and the log.
+- It's what **Restore originals** uses, even after a crash.
+
+The session is `completed` when the job ends with PASS, FAIL or RESTORED (the verdict is in the
+record and the summary), `failed` on ERROR or if the record can't be saved (**LOGGING FAILED** in
+the window), and `aborted` when stopped or when the window is closed during a run. A run left
+`running` by a crash is marked `aborted` the next time History is loaded.
+
+**History** → Export writes the report again into the session's folder (`<stem>_2.csv`, ...).
+**Open session folder** opens the selected one. Records from before Rootline 1.0
+(`sessions\calibration_*.json` next to the program) are still listed and can still be restored;
+their reports go to `{dataRoot}\CAL\legacy\`. An old `calibration_settings.json` is moved to
+`config.json` on the first start (renamed `*.migrated`).
+
+Simulated sessions are marked **SIMULATION** everywhere and can't be restored to a real charger.
 
 ## Simulation mode
 
@@ -190,7 +215,7 @@ calibration/
   engine.py         identify, measure, compare, correct, converge, verify (a CommandService job)
   reference.py      the reference meter (Energy Meter's MeterService and register maps)
   simulation.py     the simulated charger and the matching meter values
-  session.py        session JSON, history, CSV and PDF reports
+  session.py        session record (in the Rootline session folder), history, CSV and PDF reports
   ui/window.py      the window
 tests/
 ```

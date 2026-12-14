@@ -8,40 +8,98 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from helpers import Rig  # noqa: E402
 
+from calibration import paths as cal_paths  # noqa: E402
 from calibration import session  # noqa: E402
 from calibration.reference import SIMULATOR_PORT, ReferenceMeter  # noqa: E402
 from calibration.simulation import meter_values  # noqa: E402
+from rootline_common import config as rl_config  # noqa: E402
+from rootline_common.session import read_index  # noqa: E402
+from rootline_common.testing import sessions, snapshot, temp_rootline  # noqa: E402
+
+TOOL_DIR = Path(__file__).resolve().parent.parent
 
 
 class Sessions(unittest.TestCase):
     def test_record_csv_pdf_history(self) -> None:
         rig = Rig()
         rig.run()
-        with tempfile.TemporaryDirectory() as tmp:
-            store = session.SessionStore(Path(tmp) / "sessions")
-            sid = store.new_id("simulation")
-            path = store.save(rig.engine.state, sid)
+        with tempfile.TemporaryDirectory() as tmp, temp_rootline(Path(tmp)) as (_cfg, root):
+            store = session.SessionStore(legacy=Path(tmp) / "old sessions")
+            rs, sid = store.start("simulation", "calibration", "SIM")
+            self.assertEqual(sid, rs.stem)
+            self.assertTrue(sid.startswith("CAL_SIM_"))
+            path = store.save(rig.engine.state, sid, rs)
+            self.assertEqual(path, rs.dir / f"{rs.stem}.json")
+            store.finish(rs, rig.engine.state)
+            meta = json.loads((rs.dir / "session.json").read_text(encoding="utf-8"))
+            self.assertEqual((meta["status"], meta["summary"]["result"]), ("completed", "PASS"))
+            self.assertEqual(meta["meta"], {"mode": "simulation", "job": "calibration"})
+            self.assertEqual(read_index(root)[0]["status"], "completed")
             doc = json.loads(path.read_text(encoding="utf-8"))
+            self.assertRegex(doc["started"], r"[+-]\d{2}:\d{2}$")              # stored times carry the offset
             self.assertEqual(doc["result"], "PASS")
             self.assertEqual(doc["mode"], "simulation")
             self.assertEqual(len(doc["original_gains"]), 9)
             self.assertEqual(doc["summary"]["applicable"], 9)
             self.assertEqual(doc["summary"]["passed"], 9)
             self.assertTrue(all(p["history"] or p["iterations"] == 0 for p in doc["parameters"]))
-            csv_path, pdf_path = session.report_paths(doc, Path(tmp) / "reports")
-            session.export_csv(doc, csv_path)
-            session.export_pdf(doc, pdf_path)
+            [listed] = store.history()
+            self.assertEqual((listed["id"], listed["_folder"]), (sid, str(rs.dir)))
+            csv_path, pdf_path = session.report_paths(listed)
+            self.assertEqual((csv_path.name, pdf_path.name), (f"{rs.stem}.csv", f"{rs.stem}.pdf"))
+            session.export_csv(listed, csv_path)
+            session.export_pdf(listed, pdf_path)
             with csv_path.open(encoding="utf-8-sig") as f:
                 rows = list(csv.reader(f))
             self.assertIn("SIMULATED", rows[0][1])
             self.assertIn(list(session.CSV_COLUMNS), rows)
             self.assertTrue(pdf_path.read_bytes().startswith(b"%PDF"))
-            self.assertEqual(store.history()[0]["id"], sid)
+            again = session.report_paths(listed)                              # exported again: never overwritten
+            self.assertEqual((again[0].name, again[1].name), (f"{rs.stem}_2.csv", f"{rs.stem}_2.pdf"))
+
+    def test_records_from_before_rootline_stay_listed(self) -> None:
+        rig = Rig()
+        rig.run()
+        with tempfile.TemporaryDirectory() as tmp, temp_rootline(Path(tmp)) as (_cfg, root):
+            legacy = Path(tmp) / "sessions"
+            legacy.mkdir()
+            old = session.document(rig.engine.state, "20261101_101500_SIM")
+            old["started"] = "2026-11-01T10:15:00"
+            (legacy / "calibration_20261101_101500_SIM.json").write_text(json.dumps(old), encoding="utf-8")
+            (legacy / "calibration_broken.json").write_text("{", encoding="utf-8")       # skipped, logged
+            store = session.SessionStore(legacy=legacy)
+            [doc] = store.history()
+            self.assertTrue(doc["_legacy"])
+            self.assertEqual(len(doc["original_gains"]), 9)                   # can still be restored
+            csv_path, _pdf = session.report_paths(doc)
+            self.assertEqual(csv_path.parent, root / "CAL" / "legacy")
+            self.assertEqual(csv_path.name, "Calibration_20261101-101500-SIM.csv")
+
+    def test_a_crashed_run_is_closed_as_aborted(self) -> None:
+        rig = Rig()
+        rig.run()
+        with tempfile.TemporaryDirectory() as tmp, temp_rootline(Path(tmp)) as (_cfg, root):
+            store = session.SessionStore(legacy=None)
+            rs, sid = store.start("simulation", "calibration", "SIM")
+            store.save(rig.engine.state, sid, rs)
+            meta = json.loads((rs.dir / "session.json").read_text(encoding="utf-8"))
+            meta["pid"] = 0                                                    # a process that no longer runs
+            (rs.dir / "session.json").write_text(json.dumps(meta), encoding="utf-8")
+            store.history()
+            meta = json.loads((rs.dir / "session.json").read_text(encoding="utf-8"))
+            self.assertEqual(meta["status"], "aborted")
+            self.assertEqual(read_index(root)[0]["status"], "aborted")
+            # a run this process still has open is left alone
+            rs2, sid2 = store.start("simulation", "check", "SIM")
+            store.save(rig.engine.state, sid2, rs2)
+            store.history()
+            self.assertEqual(json.loads((rs2.dir / "session.json").read_text(encoding="utf-8"))["status"], "running")
 
     def test_originals_saved_before_any_write(self) -> None:
         saved: list[dict] = []
@@ -84,13 +142,11 @@ class Window(unittest.TestCase):
         from calibration.ui import window as window_module
 
         app = QApplication.instance() or QApplication([])
-        with tempfile.TemporaryDirectory() as tmp:
+        before = snapshot(TOOL_DIR)
+        with tempfile.TemporaryDirectory() as tmp, temp_rootline(Path(tmp)) as (_cfg, root), \
+                mock.patch.object(cal_paths, "OLD_SETTINGS_FILE", Path(tmp) / "calibration_settings.json"), \
+                mock.patch.object(session.SessionStore.__init__, "__defaults__", (Path(tmp) / "old sessions",)):
             tmp = Path(tmp)
-            originals = (window_module.SETTINGS_FILE, session.SESSIONS_DIR, window_module.REPORTS_DIR)
-            window_module.SETTINGS_FILE = tmp / "prefs.json"
-            session.SessionStore.__init__.__defaults__ = (tmp / "sessions",)
-            original_paths = session.report_paths.__defaults__
-            session.report_paths.__defaults__ = (tmp / "reports",)
             exec_original = QMessageBox.exec
             QMessageBox.exec = lambda box: QMessageBox.StandardButton.Yes
             w = window_module.CalibrationWindow()
@@ -146,8 +202,11 @@ class Window(unittest.TestCase):
                     else:
                         self.assertEqual(w._table.item(row, new_col).text(), "no change")
                 self.assertGreater(written, 0)
-                self.assertTrue(list((tmp / "sessions").glob("calibration_*_SIM.json")))
-                self.assertTrue(list((tmp / "reports").glob("Calibration_*.pdf")))
+                [folder] = sessions(root, "CAL")
+                self.assertTrue(folder.name.startswith("CAL_SIM_"))
+                for suffix in (".json", ".csv", ".pdf"):
+                    self.assertTrue((folder / f"{folder.name}{suffix}").stat().st_size > 0, suffix)
+                self.assertEqual(json.loads((folder / "session.json").read_text("utf-8"))["status"], "completed")
                 self.assertEqual(w._history.rowCount(), 1)
                 # restore the session's original gains through the window
                 w._history.selectRow(0)
@@ -165,16 +224,46 @@ class Window(unittest.TestCase):
                     QTest.qWait(100)
                 self.assertEqual(w.engine.state.result, "RESTORED")
                 self.assertEqual(len(w.sim_bridge.charger.writes), writes)
+                # one session per job: calibration, restore, factory defaults
+                index = read_index(root)
+                self.assertEqual([e["status"] for e in index], ["completed"] * 3)
+                jobs = [json.loads((Path(e["dir"]) / "session.json").read_text("utf-8"))["meta"]["job"] for e in index]
+                self.assertEqual(jobs, ["calibration", "restore", "defaults"])
+                self.assertEqual(rl_config.tool_settings("CAL")["simulation"], True)
+                # a run cut off by closing the window is 'aborted', its record kept
+                w._start_run(verify_only=True)
+                self.assertTrue(w.busy)
+                w.close()
+                last = Path(read_index(root)[-1]["dir"])
+                self.assertEqual(json.loads((last / "session.json").read_text("utf-8"))["status"], "aborted")
+                self.assertTrue((last / f"{last.name}.json").exists())
             finally:
                 QMessageBox.exec = exec_original
                 w.meter.disconnect()
                 w.close()
                 w.deleteLater()
                 app.processEvents()
-                window_module.SETTINGS_FILE = originals[0]
-                session.SessionStore.__init__.__defaults__ = (originals[1],)
-                session.report_paths.__defaults__ = original_paths
                 _ = paths
+        self.assertEqual(snapshot(TOOL_DIR), before)                          # nothing written in the install folder
+
+    def test_no_data_folder_nothing_starts(self) -> None:
+        from PySide6.QtWidgets import QApplication
+
+        from calibration.ui import window as window_module
+
+        app = QApplication.instance() or QApplication([])
+        with tempfile.TemporaryDirectory() as tmp, temp_rootline(Path(tmp), with_data_root=False), \
+                mock.patch.object(cal_paths, "OLD_SETTINGS_FILE", Path(tmp) / "calibration_settings.json"), \
+                mock.patch.object(window_module.rl_ui, "_ask_folder", lambda parent: ""):
+            w = window_module.CalibrationWindow()
+            try:
+                self.assertFalse(w._begin_session("calibration"))
+                self.assertIsNone(w.rsession)
+                self.assertIn("No data folder", w.banner._label.text())
+            finally:
+                w.close()
+                w.deleteLater()
+                app.processEvents()
 
 
 if __name__ == "__main__":
