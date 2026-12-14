@@ -1,7 +1,7 @@
 """Repository rules for every tool (Phase 2, section 2.3): the CI greps, as a test.
 
 Scans ``Test_Automation/**/*.py`` except ``_common``, ``.venv``, ``OCPP/ocpp/**`` (the vendored
-library) and ``OCPP/Test_Ref/**``.
+library).
 
 * data or log folders under the program folder (``APP_DIR / "logs"``, ``/ "Results"``,
   ``/ "sessions"``, ``/ "reports"``, ``/ "captures"``): nowhere; a read-only legacy path ends
@@ -45,7 +45,7 @@ def _sources() -> list[tuple[str, Path]]:
         parts = rel.split("/")
         if parts[0] == "_common" or SKIP_PARTS & set(parts):
             continue
-        if rel.startswith(("OCPP/ocpp/", "OCPP/Test_Ref/")):
+        if rel.startswith("OCPP/ocpp/"):
             continue
         out.append((rel, p))
     return sorted(out)
