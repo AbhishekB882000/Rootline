@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { Bookmark, BookmarkPlus, X } from 'lucide-react'
 import { CURRENT_USER } from '@/services'
 import { readStoredJson, writeStored } from '@/lib/storage'
+import { STORAGE_KEYS } from '@/config'
 import { cn } from '@/lib/cn'
 
 interface SavedFilter {
@@ -9,7 +10,7 @@ interface SavedFilter {
   query: string
 }
 
-const STORAGE_KEY = 'rootline.issues.savedFilters'
+const STORAGE_KEY = STORAGE_KEYS.savedIssueFilters
 
 /** Built-in views; user views are stored per browser until the backend exists. */
 const PRESETS: SavedFilter[] = [

@@ -1,11 +1,12 @@
 import { Suspense, useEffect, useState } from 'react'
 import { Outlet } from 'react-router'
 import { readStored, writeStored } from '@/lib/storage'
+import { STORAGE_KEYS } from '@/config'
 import { Sidebar } from './Sidebar'
 import { Topbar } from './Topbar'
 import { CommandPalette } from './CommandPalette'
 
-const COLLAPSE_KEY = 'rootline.sidebar'
+const COLLAPSE_KEY = STORAGE_KEYS.sidebar
 const desktopQuery = '(min-width: 768px)'
 
 function PageLoading() {

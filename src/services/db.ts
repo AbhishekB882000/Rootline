@@ -22,6 +22,7 @@ import {
 import { acChargerWorkbook } from '@/data/acChargerWorkbook'
 import type { ActivityEvent, EntityRef, ParsedWorkbook } from '@/types'
 import { readStoredJson, readStoredText, writeStored } from '@/lib/storage'
+import { STORAGE_KEYS } from '@/config'
 
 function seedStore() {
   return structuredClone({
@@ -43,7 +44,7 @@ function seedStore() {
 export type Store = ReturnType<typeof seedStore>
 export const STORE_KEYS = Object.keys(seedStore()) as (keyof Store)[]
 
-const STORAGE_KEY = 'rootline.db.v1'
+const STORAGE_KEY = STORAGE_KEYS.db
 const hasStorage = (() => {
   try {
     return typeof localStorage !== 'undefined'
@@ -74,9 +75,9 @@ function loadStore(): Store {
 let changedBuiltIns = false
 
 /** Built-in tools the user deleted: they are not added back (also after erase or restore). */
-const REMOVED_TOOLS_KEY = 'rootline.builtInTools.removed'
+const REMOVED_TOOLS_KEY = STORAGE_KEYS.builtInToolsRemoved
 /** Built-ins whose `hidden: true` default was already applied once, so showing them again sticks. */
-const HIDDEN_APPLIED_KEY = 'rootline.builtInTools.hiddenApplied'
+const HIDDEN_APPLIED_KEY = STORAGE_KEYS.builtInToolsHiddenApplied
 
 const isIdList = (v: unknown): v is string[] => Array.isArray(v) && v.every((x) => typeof x === 'string')
 const readIds = (key: string) => readStoredJson(key, isIdList, [])
@@ -164,7 +165,7 @@ export function replaceStore(next: Partial<Store>): void {
   if (hasStorage) writeStored(STORAGE_KEY, JSON.stringify(db))
 }
 
-const BUNDLED_WORKBOOK_KEY = 'rootline.bundled.acCharger'
+const BUNDLED_WORKBOOK_KEY = STORAGE_KEYS.bundledWorkbook
 
 /** The test library shipped with the app, the first time this browser asks. Deleting it or erasing all data keeps it gone. */
 export function takeBundledWorkbook(): ParsedWorkbook | undefined {
@@ -174,7 +175,7 @@ export function takeBundledWorkbook(): ParsedWorkbook | undefined {
 }
 
 declare const __OS_USER__: string | undefined // from vite.config.ts; undefined outside Vite (scripts)
-const USER_KEY = 'rootline.user'
+const USER_KEY = STORAGE_KEYS.user
 
 /** The name on new records: saved name, else whoever made the existing records, else the Windows login. */
 function loadUser(): string {
