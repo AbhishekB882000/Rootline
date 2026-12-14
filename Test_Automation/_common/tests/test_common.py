@@ -389,3 +389,13 @@ def test_close_stale_ends_a_crashed_session_once(data_root):
     assert entry["status"] == "aborted" and entry["end"] == doc["end"]
     assert session.close_stale(s.dir, "failed", "again") is False
     assert session.close_stale(s.dir.parent / "nope", "aborted", "x") is False
+
+
+def test_pid_alive():
+    import subprocess
+    from rootline_common import platform
+    assert platform.pid_alive(os.getpid())
+    assert not platform.pid_alive(0) and not platform.pid_alive("x") and not platform.pid_alive(None)
+    child = subprocess.Popen([sys.executable, "-c", "pass"])
+    child.wait()
+    assert not platform.pid_alive(child.pid)
