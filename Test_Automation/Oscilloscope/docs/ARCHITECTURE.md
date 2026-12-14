@@ -115,7 +115,8 @@ TestRunner → apply settings → driver.single() → driver.acquire_waveform(ch
 ## 6. Storage layout
 
 ```
-<data_root>/sessions/<SESSION_ID>/
+{dataRoot}\SCOPE\<YYYY-MM>\SCOPE_<model>-<serial>_<start>_UTC+HHMM\   (a Rootline session; SIM when simulated)
+    session.json           # Rootline: start, end, status; notes.sessionId = the OSC-… ID below
     session.db             # SQLite: session, instrument, config, tests, results, events
     waveforms/<waveform_id>.h5    # samples + raw + preamble + metadata (or .npz)
     screenshots/<id>.png

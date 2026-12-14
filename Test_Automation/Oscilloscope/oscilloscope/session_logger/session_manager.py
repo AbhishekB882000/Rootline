@@ -43,8 +43,9 @@ class SessionManager:
             if self.active:
                 raise SessionError(f"Session {self.session.session_id} is still open; finish it first")  # type: ignore[union-attr]
             origin = SessionOrigin.SIMULATED if instrument.simulated else SessionOrigin.HARDWARE
+            device = "SIM" if instrument.simulated else f"{instrument.model}-{instrument.serial}"
             self.session = self.store.create(operator=self.operator or "unknown", app_version=self.app_version,
-                                             module_version=__version__, origin=origin)
+                                             module_version=__version__, origin=origin, device=device)
         self.session.record_instrument(instrument)
         self.session.record_event(EventLevel.INFO, EventCategory.USER_ACTION, "New test session",
                                   {"instrument": instrument.label})

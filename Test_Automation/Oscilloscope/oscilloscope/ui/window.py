@@ -41,6 +41,9 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from rootline_common import ui as rl_ui
+from rootline_common.errors import DataRootNotSet, DataRootUnavailable
+
 from oscilloscope import __version__, paths
 from oscilloscope.acquisition.manager import AcquisitionManager
 from oscilloscope.communication.connection_manager import ConnectionManager, ConnectionState, ReconnectPolicy
@@ -97,15 +100,17 @@ def _fmt(value: float | None, unit: str) -> str:
 
 
 class OscilloscopeWindow(QMainWindow):
-    def __init__(self, *, sessions_dir: Path = paths.SESSIONS_DIR, settings_file: Path = paths.SETTINGS_FILE,
+    def __init__(self, *, sessions_dir: Path | None = None, settings_file: Path | None = None,
                  discover_fn: Callable[..., DiscoveryResult] = discover, ask_on_start: bool = True,
                  simulator_factory: Callable[[], SimulatedOscilloscopeDriver] | None = None) -> None:
         super().__init__()
         self.setWindowTitle(f"Oscilloscope · Rootline Test Automation {__version__}")
-        self.settings_file = settings_file
-        self.config = load_config(paths.DEFAULTS_FILE, settings_file)
+        # No sessions_dir: sessions are Rootline sessions in {dataRoot}\\SCOPE (tests pass a folder).
+        self.settings_file = settings_file or paths.settings_file()
+        self.config = load_config(paths.DEFAULTS_FILE, self.settings_file)
         self.limits = load_limits()
-        self.store = SessionStore(sessions_dir)
+        self.store = SessionStore(sessions_dir) if sessions_dir is not None else SessionStore(rootline=True)
+        self._last_session_folder: Path | None = None   # exports are offered there
         self.operator = self.config.get("sessions", {}).get("operator", "")
         self.sessions = SessionManager(self.store, operator=self.operator or "unknown")
         self.bridge = Bridge()
@@ -925,13 +930,22 @@ class OscilloscopeWindow(QMainWindow):
 
     # ================================================================ files
 
+    def _export_dir(self) -> Path:
+        """Exports are offered in the open session's folder, else the last one, else the home folder."""
+        if self.sessions.active:
+            return self.sessions.session.folder  # type: ignore[union-attr]
+        if self._last_session_folder is not None and self._last_session_folder.is_dir():
+            return self._last_session_folder
+        return Path.home()
+
     def _ask_save(self, title: str, name: str, filt: str) -> Path | None:
-        path, _ = QFileDialog.getSaveFileName(self, title, str(Path.home() / name), filt)
+        path, _ = QFileDialog.getSaveFileName(self, title, str(self._export_dir() / name), filt)
         return Path(path) if path else None
 
     def save_waveforms(self, folder: Path | None = None) -> list[Path]:
         def work() -> list[Path]:
-            target = folder or (Path(QFileDialog.getExistingDirectory(self, "Save waveforms to folder")) or None)
+            target = folder or (Path(QFileDialog.getExistingDirectory(self, "Save waveforms to folder",
+                                                                      str(self._export_dir()))) or None)
             if not target or str(target) == ".":
                 return []
             saved = [save_waveform(w, target).path for w in self.last_frame.values()]
@@ -990,6 +1004,15 @@ class OscilloscopeWindow(QMainWindow):
     # ================================================================ sessions and tests
 
     def new_session(self) -> None:
+        if self.store.rootline:
+            try:
+                rl_ui.require_data_root(parent=self)     # a session needs the Rootline data folder (D6)
+            except DataRootNotSet:
+                return                                   # cancelled: nothing written
+            except DataRootUnavailable as exc:
+                QMessageBox.warning(self, "Rootline data folder", str(exc))
+                return
+
         def work() -> None:
             if self.info is None:
                 raise ValueError("Connect an instrument first")
@@ -1082,6 +1105,7 @@ class OscilloscopeWindow(QMainWindow):
     def finish_session(self, status: SessionStatus = SessionStatus.COMPLETED) -> dict[str, Path] | None:
         def work() -> dict[str, Path]:
             sid = self.sessions.session.session_id if self.sessions.session else ""
+            self._last_session_folder = self.sessions.session.folder if self.sessions.session else None
             reports = self.sessions.finish(status)
             self.session_label.setText(f"Session {sid} finished; reports in {reports['pdf'].parent}")
             self._append_log(f"Reports: {reports['pdf']}")
@@ -1156,6 +1180,13 @@ class OscilloscopeWindow(QMainWindow):
             self.acquisition.stop()
         if self.connection is not None:
             self.connection.disconnect()
+
+    def emergency_stop(self) -> None:
+        """Logoff, shutdown or the console closed (another thread, ~5 s): close the open session as
+        ABORTED without reports (they can be made later from Sessions). No Qt calls here."""
+        session = self.sessions.session
+        if session is not None and session.is_open:
+            session.close(SessionStatus.ABORTED)
 
     def closeEvent(self, event: Any) -> None:  # noqa: N802 - Qt API
         self.shutdown()

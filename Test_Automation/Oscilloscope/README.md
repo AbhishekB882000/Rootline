@@ -105,7 +105,32 @@ matplotlib, a different Qt binding, or another report engine, use that instead.
 4. Click **New Test Session**, select the CP tests (for example `CP-003` frequency, `CP-004`
    duty, `CP-014` current advertisement), and set the expected advertised current.
 5. Click **Run Complete Test Sequence**. Results, waveforms and events are logged live.
-6. At the end, the PDF and CSV reports are written to the configured report folder.
+6. At the end, the PDF and CSV reports are written to the session's `reports\` folder.
+
+## Where are my files?
+
+In your Rootline data folder: `{dataRoot}\SCOPE\<YYYY-MM>\<session>\`. Set or change it in the
+portal under Settings. **New Test Session** starts a session (the first time, the app asks you to
+choose the data folder); **Finish** ends it:
+
+```
+SCOPE\2026-12\SCOPE_DSOX1204G-CN64016121_2026-12-14_09-30-05_UTC+0530\
+    session.json     start, end, status (completed / aborted), the OSC-… session ID
+    session.db       events, results, measurements, configuration (SQLite)
+    waveforms\       raw samples + metadata
+    screenshots\     instrument screenshots taken during the session
+    reports\         PDF and CSV reports
+```
+
+- A simulated instrument gives `SCOPE_SIM_…`. The **Sessions** tab lists them by their `OSC-…` ID.
+- Finish → `completed`. Closing the window during a session → `aborted` ("stopped before the end",
+  reports still written). A crash → found at the next start; *Recover* or *close as aborted* also
+  updates `session.json`.
+- Exports (CSV, PNG, screenshots, settings) are offered in the open (or last) session's folder.
+- Your settings overrides are in `%APPDATA%\Rootline\SCOPE\oscilloscope_settings.json` (an old
+  `oscilloscope_settings.json` next to the program is moved there once); the app log is
+  `%LOCALAPPDATA%\Rootline\Logs\SCOPE.log`. Nothing is written in the program folder.
+- Sessions saved before this change stay in the old `sessions\` folder next to the program.
 
 ## Running tests without hardware
 
@@ -114,7 +139,7 @@ cd Test_Automation\Oscilloscope
 .venv\Scripts\python.exe -m unittest discover -s tests
 ```
 
-The suite runs on the simulator with offscreen Qt: 145 tests (pytest can run them too).
+The suite runs on the simulator with offscreen Qt: 175 tests (pytest can run them too).
 
 Select **Simulated Oscilloscope** in the instrument list to use the UI with no hardware. Everything it produces is
 watermarked **SIMULATED**. The **Simulator signal** box changes the CP state, duty, frequency and noise, and can

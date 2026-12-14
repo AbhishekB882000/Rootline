@@ -8,6 +8,8 @@ from datetime import datetime
 from enum import Enum
 from typing import Any
 
+from rootline_common import timeutil
+
 SESSION_ID_RE = re.compile(r"^OSC-\d{8}-\d{6}-[0-9A-F]{4}$")
 
 
@@ -71,7 +73,7 @@ class EventCategory(str, Enum):
 
 def now() -> datetime:
     """Local time with its UTC offset (event timestamps must carry the timezone)."""
-    return datetime.now().astimezone()
+    return timeutil.now()
 
 
 def iso(moment: datetime) -> str:

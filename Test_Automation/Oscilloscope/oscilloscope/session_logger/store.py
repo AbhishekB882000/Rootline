@@ -1,7 +1,14 @@
 """Persistent sessions (docs/SESSION_LOGGING_AND_REPORTS.md).
 
-Layout: ``<root>/<SESSION_ID>/session.db`` (SQLite, WAL, ``synchronous=FULL``), ``waveforms/``,
-``screenshots/``, ``reports/`` and ``session.lock`` while the session is open.
+Layout: ``<session folder>/session.db`` (SQLite, WAL, ``synchronous=FULL``), ``waveforms/``,
+``screenshots/``, ``reports/`` and ``session.lock`` while the session is open. The session folder is
+
+- in the app (``rootline=True``): a Rootline session, ``{dataRoot}\\SCOPE\\<YYYY-MM>\\SCOPE_<model>-<serial>_
+  <start>_UTC+HHMM\\`` with ``session.json`` (its notes hold the ``OSC-…`` session ID) and an entry in
+  ``sessions_index.json`` [A1-002, D5];
+- with an explicit root (tests, sessions saved before Rootline 1.0): ``<root>/<SESSION_ID>/``.
+
+Both are found by session ID.
 
 Every write is its own committed transaction, so a crash loses at most the write in progress. A
 folder that still has ``session.lock`` at start-up (and isn't open in this process) is
@@ -21,6 +28,11 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import Any
+
+from rootline_common import paths as rl_paths
+from rootline_common.errors import DataRootNotSet
+from rootline_common.session import Session as RootlineSession
+from rootline_common.session import close_stale
 
 from oscilloscope.drivers.errors import OscilloscopeError
 from oscilloscope.models.instrument import InstrumentInfo
@@ -46,6 +58,10 @@ LOGGER = logging.getLogger(__name__)
 
 DB_NAME = "session.db"
 LOCK_NAME = "session.lock"
+TOOL_CODE = "SCOPE"
+# How an Oscilloscope session ends, as a Rootline status (and reason when not completed).
+ROOTLINE_END = {"COMPLETED": ("completed", None), "STOPPED": ("aborted", "stopped before the end"),
+                "ABORTED": ("aborted", "aborted"), "RECOVERED": ("aborted", "recovered after an interruption")}
 
 
 class SessionError(OscilloscopeError):
@@ -80,10 +96,11 @@ class Session:
     """An open, writable session. Safe to use from several threads."""
 
     def __init__(self, store: SessionStore, session_id: str, folder: Path, conn: sqlite3.Connection,
-                 status: SessionStatus, origin: SessionOrigin) -> None:
+                 status: SessionStatus, origin: SessionOrigin, rootline: RootlineSession | None = None) -> None:
         self._store = store
         self.session_id = session_id
         self.folder = folder
+        self.rootline = rootline          # session.json + index, when the store is in Rootline mode
         self._conn: sqlite3.Connection | None = conn
         self._lock = threading.Lock()
         self._status = status
@@ -232,14 +249,23 @@ class Session:
             self._conn = None
         (self.folder / LOCK_NAME).unlink(missing_ok=True)
         self._store._forget(self.session_id)
+        if self.rootline is not None:
+            rl_status, reason = ROOTLINE_END[status.value]
+            try:
+                if rl_status == "completed":
+                    self.rootline.finish("completed", {"oscStatus": status.value})
+                else:
+                    self.rootline.abort(reason or status.value)
+            except OSError as exc:
+                LOGGER.error("Session %s: session.json could not be updated: %s", self.session_id, exc)
 
 
 class SessionReader:
     """Read-only view of a stored session (history, reports, comparison)."""
 
-    def __init__(self, folder: Path) -> None:
+    def __init__(self, folder: Path, session_id: str | None = None) -> None:
         self.folder = folder
-        self.session_id = folder.name
+        self.session_id = session_id or folder.name       # Rootline folders are named by stem, not ID
         self._conn = _connect(folder / DB_NAME)
         self._conn.execute("PRAGMA query_only=ON")
 
@@ -288,31 +314,65 @@ class SessionReader:
         return self.folder / row["file_path"], row["sha256"]
 
 
-class SessionStore:
-    """All sessions under one data root."""
+def _rootline_session_id(folder: Path) -> str | None:
+    """The OSC session ID recorded in a Rootline session folder's session.json (notes.sessionId)."""
+    try:
+        doc = json.loads((folder / "session.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    sid = doc.get("notes", {}).get("sessionId") if isinstance(doc, dict) else None
+    return sid if isinstance(sid, str) and SESSION_ID_RE.match(sid) else None
 
-    def __init__(self, root: Path) -> None:
-        self.root = root
+
+class SessionStore:
+    """All sessions under one root: the data folder's SCOPE folder (``rootline=True``) or ``root``."""
+
+    def __init__(self, root: Path | None = None, *, rootline: bool = False) -> None:
+        if root is None and not rootline:
+            raise ValueError("give a root, or rootline=True")
+        self._root = root
+        self.rootline = rootline
         self._open: set[str] = set()
         self._open_lock = threading.Lock()
 
+    @property
+    def root(self) -> Path | None:
+        """Where sessions are listed from. Rootline mode: {dataRoot}\\SCOPE, or None while no data folder is set."""
+        if not self.rootline:
+            return self._root
+        try:
+            return rl_paths.data_root() / TOOL_CODE
+        except DataRootNotSet:
+            return None
+
     def create(self, *, operator: str, app_version: str, module_version: str, origin: SessionOrigin,
-               moment: datetime | None = None) -> Session:
-        """Start a new session folder with its database and lock file."""
+               moment: datetime | None = None, device: str = "NA") -> Session:
+        """Start a new session folder with its database and lock file. Rootline mode raises
+        DataRootNotSet / DataRootUnavailable without writing anything when the data folder can't be used."""
         if not operator.strip():
             raise ValueError("operator name is required")
-        moment = moment or now()
-        self.root.mkdir(parents=True, exist_ok=True)
-        for _ in range(5):
+        rootline: RootlineSession | None = None
+        if self.rootline:
+            rootline = RootlineSession.start(TOOL_CODE, device, operator=operator.strip(),
+                                             meta={"origin": origin.value})
+            moment = moment or rootline.start_time          # one clock read for the folder and the ID
             session_id = new_session_id(moment)
-            folder = self.root / session_id
-            try:
-                folder.mkdir()
-                break
-            except FileExistsError:
-                continue
+            folder = rootline.dir
+            rootline.add_note("sessionId", session_id)
         else:
-            raise SessionError("Could not allocate a unique session ID")
+            moment = moment or now()
+            assert self._root is not None
+            self._root.mkdir(parents=True, exist_ok=True)
+            for _ in range(5):
+                session_id = new_session_id(moment)
+                folder = self._root / session_id
+                try:
+                    folder.mkdir()
+                    break
+                except FileExistsError:
+                    continue
+            else:
+                raise SessionError("Could not allocate a unique session ID")
         for sub in ("waveforms", "screenshots", "reports"):
             (folder / sub).mkdir()
         (folder / LOCK_NAME).write_text(json.dumps({"pid": os.getpid(), "started": iso(moment)}), encoding="utf-8")
@@ -325,32 +385,43 @@ class SessionStore:
         with self._open_lock:
             self._open.add(session_id)
         LOGGER.info("Session %s created in %s", session_id, folder)
-        return Session(self, session_id, folder, conn, SessionStatus.NEW, origin)
+        return Session(self, session_id, folder, conn, SessionStatus.NEW, origin, rootline)
 
     def _forget(self, session_id: str) -> None:
         with self._open_lock:
             self._open.discard(session_id)
 
+    def _folders(self) -> dict[str, Path]:
+        """Session ID -> folder, for both layouts."""
+        root = self.root
+        if root is None or not root.is_dir():
+            return {}
+        found = {p.name: p for p in root.iterdir() if SESSION_ID_RE.match(p.name) and (p / DB_NAME).is_file()}
+        for db in root.glob(f"*/*/{DB_NAME}"):              # Rootline: <YYYY-MM>/<stem>/session.db
+            sid = _rootline_session_id(db.parent)
+            if sid:
+                found[sid] = db.parent
+        return found
+
     def _folder(self, session_id: str) -> Path:
         if not SESSION_ID_RE.match(session_id):
             raise SessionError(f"Not a session ID: {session_id!r}")
-        folder = self.root / session_id
-        if not (folder / DB_NAME).is_file():
+        folder = self._folders().get(session_id)
+        if folder is None:
             raise SessionError(f"Session {session_id} not found")
         return folder
 
     def session_ids(self) -> list[str]:
         """All stored sessions, newest first."""
-        if not self.root.is_dir():
-            return []
-        ids = [p.name for p in self.root.iterdir() if SESSION_ID_RE.match(p.name) and (p / DB_NAME).is_file()]
-        return sorted(ids, reverse=True)
+        return sorted(self._folders(), reverse=True)
 
     def incomplete(self) -> list[str]:
         """Sessions left open by a crash (lock file present, not open in this process)."""
         with self._open_lock:
             open_here = set(self._open)
-        return [sid for sid in self.session_ids() if (self.root / sid / LOCK_NAME).exists() and sid not in open_here]
+        folders = self._folders()
+        return sorted((sid for sid, f in folders.items() if (f / LOCK_NAME).exists() and sid not in open_here),
+                      reverse=True)
 
     def _finish_incomplete(self, session_id: str, status: SessionStatus, message: str) -> None:
         if session_id not in self.incomplete():
@@ -369,6 +440,8 @@ class SessionStore:
         finally:
             conn.close()
         (folder / LOCK_NAME).unlink(missing_ok=True)
+        rl_status, reason = ROOTLINE_END[status.value]
+        close_stale(folder, rl_status, reason or message)    # Rootline layout: session.json + index too
 
     def recover(self, session_id: str) -> None:
         """Keep everything written before the crash and mark the session RECOVERED."""
@@ -379,7 +452,7 @@ class SessionStore:
         self._finish_incomplete(session_id, SessionStatus.ABORTED, "Incomplete session closed as aborted")
 
     def open_readonly(self, session_id: str) -> SessionReader:
-        return SessionReader(self._folder(session_id))
+        return SessionReader(self._folder(session_id), session_id)
 
     def summaries(self) -> list[SessionSummary]:
         """One line per session for the history table."""

@@ -4,21 +4,18 @@ from __future__ import annotations
 import atexit
 import logging
 import sys
-from logging.handlers import RotatingFileHandler
+
+from rootline_common import applog, lifecycle, runinfo
 
 from oscilloscope import __version__, paths
 
 
 def main() -> int:
-    handlers: list[logging.Handler] = [logging.StreamHandler()]
     try:
-        paths.LOG_DIR.mkdir(parents=True, exist_ok=True)
-        handlers.append(RotatingFileHandler(paths.LOG_DIR / "oscilloscope.log", maxBytes=2_000_000, backupCount=3,
-                                            encoding="utf-8"))
+        applog.setup(paths.CODE)            # %LOCALAPPDATA%\Rootline\Logs\SCOPE.log, not the program folder
     except OSError as exc:
-        print(f"File logging disabled: {exc}", file=sys.stderr)
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)-7s %(name)s: %(message)s",
-                        handlers=handlers)
+        logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)-7s %(name)s: %(message)s")
+        logging.getLogger("oscilloscope").error("File logging disabled: %s", exc)
 
     from PySide6.QtWidgets import QApplication
 
@@ -39,10 +36,14 @@ def main() -> int:
     from oscilloscope.ui.window import OscilloscopeWindow
 
     window = OscilloscopeWindow()
-    atexit.register(window.shutdown)
     atexit.register(lambda: VisaBackend.release())
+    lifecycle.install_shutdown(window.emergency_stop)   # logoff / shutdown / console closed: ABORTED
     window.showMaximized()
-    return app.exec()
+    runinfo.register(paths.CODE)
+    try:
+        return app.exec()
+    finally:
+        runinfo.unregister(paths.CODE)
 
 
 if __name__ == "__main__":
