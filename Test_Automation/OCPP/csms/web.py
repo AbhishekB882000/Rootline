@@ -10,7 +10,9 @@ from pathlib import Path
 from typing import Callable
 
 from flask import Flask, jsonify, render_template, request
+from rootline_common import netsel
 from rootline_common import platform as rl_platform
+from rootline_common import secretstore
 from rootline_common import ui as rl_ui
 from rootline_common import web as rl_web
 from rootline_common.errors import DataRootNotSet, DataRootUnavailable, RootlineError
@@ -22,7 +24,7 @@ from csms.oca import report
 from csms.oca.cases import TEST_CASES
 from csms.oca.engine import Runner
 from csms.oca.settings import NUMBERS, RATE_UNITS, TEXTS, OcaSettings
-from csms.server import VERSIONS
+from csms.server import PASSWORD_SECRET, VERSIONS
 
 APP_DIR = Path(__file__).resolve().parent
 LOGGER = logging.getLogger("csms")
@@ -38,6 +40,14 @@ def lan_addresses() -> list[str]:
         pass  # reviewed: no local addresses: only 127.0.0.1 is shown
     # 127.x is this PC only; 169.254.x is an adapter with no network (no DHCP answer).
     return sorted(a for a in addresses if not a.startswith(("127.", "169.254.")))
+
+
+def charger_addresses(server) -> list[str]:
+    """The addresses a charger can use: the bench adapter it listens on, or every LAN
+    address when it listens on all networks."""
+    if server.all_networks:
+        return lan_addresses()
+    return [a for a in server.listening if not a.startswith("127.")]
 
 
 def create_app(store, server, on_exit: Callable[[], None] | None = None) -> Flask:
@@ -76,7 +86,12 @@ def create_app(store, server, on_exit: Callable[[], None] | None = None) -> Flas
                 **store.overview(),
                 "server": {
                     "port": server.port,
-                    "addresses": lan_addresses(),
+                    "addresses": charger_addresses(server),
+                    "all_networks": server.all_networks,
+                    "bind_problem": server.bind_problem,
+                    "allowed_ids": store.setting("allowed_ids"),
+                    "accept_any_id": store.setting("accept_any_id"),
+                    "require_password": store.setting("require_password"),
                     "protocols": list(VERSIONS),
                     "restart_needed": store.setting("ws_port") != port_setting_at_start,
                 },
@@ -294,11 +309,33 @@ def create_app(store, server, on_exit: Callable[[], None] | None = None) -> Flas
             return jsonify(ok=False, error="Unknown command"), 404
         return jsonify(found)
 
+    def network_choice() -> dict:
+        """The bench adapter choice (config.json, shared with EVAC) and the adapters."""
+        try:
+            chosen = netsel.network_settings()
+            problem = None
+        except RootlineError as error:
+            chosen, problem = {"csmsAdapterIp": None, "allowAllInterfaces": False}, str(error)
+        return {
+            "adapter_ip": chosen["csmsAdapterIp"],
+            "allow_all": chosen["allowAllInterfaces"],
+            "adapters": [
+                {**a, "label": netsel.describe(a)} for a in netsel.list_adapters()
+            ],
+            "problem": problem,
+        }
+
     @app.get("/api/settings")
     def get_settings():
+        try:
+            has_password = secretstore.has(PASSWORD_SECRET)
+        except RootlineError:
+            has_password = False
         return jsonify(
             {
                 "values": store.settings(),
+                "has_password": has_password,
+                "network": network_choice(),
                 "choices": {
                     "boot_status": state.BOOT_STATUSES,
                     "tag_status": state.TAG_STATUSES,
@@ -310,10 +347,46 @@ def create_app(store, server, on_exit: Callable[[], None] | None = None) -> Flas
 
     @app.post("/api/settings")
     def post_settings():
-        bad = store.update_settings(body())
+        values = body()
+        # The password goes to secrets.json; it is never in the settings file or a log.
+        password = values.pop("password", None)
+        if password is not None and not isinstance(password, str):
+            return jsonify(ok=False, error="Invalid: password"), 400
+        if values.get("require_password") and not password:
+            try:
+                has_password = secretstore.has(PASSWORD_SECRET)
+            except RootlineError as error:
+                return jsonify(ok=False, error=str(error)), 400
+            if not has_password:
+                return (
+                    jsonify(ok=False, error="Enter a password to require one"),
+                    400,
+                )
+        bad = store.update_settings(values)
         if bad:
             return jsonify(ok=False, error=f"Invalid: {', '.join(bad)}"), 400
+        if password:
+            secretstore.put(PASSWORD_SECRET, password)
+        if {"allowed_ids", "accept_any_id", "require_password"} & set(values) or password:
+            server.announce()
         return jsonify(ok=True)
+
+    @app.post("/api/network-settings")
+    def post_network():
+        """{"adapter_ip": "192.168.1.20" | null, "allow_all": bool}: where chargers
+        connect. Saved in config.json and applied at once (chargers reconnect)."""
+        data = body()
+        adapter_ip, allow_all = data.get("adapter_ip"), data.get("allow_all")
+        if not isinstance(allow_all, bool) or not (
+            adapter_ip is None or isinstance(adapter_ip, str)
+        ):
+            return jsonify(ok=False, error="adapter_ip must be text, allow_all true or false"), 400
+        known = {a["ip"] for a in netsel.list_adapters()}
+        if adapter_ip and adapter_ip not in known:
+            return jsonify(ok=False, error=f"{adapter_ip} is not an adapter of this PC"), 400
+        netsel.save_network(adapter_ip, allow_all)
+        server.rebind()
+        return jsonify(ok=True, network=network_choice())
 
     @app.post("/api/logs/open")
     def open_logs():

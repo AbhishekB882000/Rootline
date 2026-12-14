@@ -36,6 +36,8 @@
   <p class="banner" id="logging-banner" hidden></p>
   <p class="banner" id="restart-banner" hidden></p>
   <p class="banner" id="public-banner" hidden></p>
+  <p class="banner banner-critical" id="network-banner" hidden></p>
+  <p class="banner" id="any-id-banner" hidden></p>
 
   <div class="layout">
     <aside class="sidebar">
@@ -375,6 +377,17 @@
         <label>Tag for Remote Start <input id="set-default_id_tag" maxlength="20"></label>
         <label>Port for charge points (after a restart) <input id="set-ws_port" type="number" min="1" max="65535"></label>
       </div>
+      <h3 class="overline">Who can connect</h3>
+      <div class="settings-grid">
+        <label>Bench network adapter <select id="set-adapter"></select></label>
+        <label>Allowed charger IDs (comma-separated) <input id="set-allowed_ids" placeholder="CP001, CP002" autocomplete="off" spellcheck="false"></label>
+      </div>
+      <p class="meta">Chargers connect only through this adapter. Charger IDs that aren't in the list are refused before they connect.</p>
+      <label class="check"><input type="checkbox" id="set-allow_all"> Allow all networks</label>
+      <p class="error" id="allow-all-warning" hidden>Listening on ALL networks: any device on any network this PC is on can reach the CSMS. Untick this when the test is done.</p>
+      <label class="check"><input type="checkbox" id="set-accept_any_id"> Accept any charger ID (lab use)</label>
+      <label class="check"><input type="checkbox" id="set-require_password"> Require password (OCPP security profile 1)</label>
+      <label class="stack" id="password-field" hidden>Password <input id="set-password" type="password" autocomplete="new-password" placeholder="unchanged"></label>
       <h3 class="overline">Tag list</h3>
       <div id="tag-rows"></div>
       <button class="btn btn-secondary btn-small" id="add-tag" type="button">Add tag</button>

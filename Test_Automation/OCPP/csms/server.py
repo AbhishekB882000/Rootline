@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import binascii
+import hmac
 import http
 import logging
 import re
@@ -14,6 +15,9 @@ import time
 import websockets
 from websockets.exceptions import ConnectionClosed
 from websockets.legacy.server import WebSocketServerProtocol
+from rootline_common import netsel
+from rootline_common import secretstore
+from rootline_common.errors import RootlineError
 
 from csms.stations import Station16, Station201
 from csms.tracing import TracedConnection
@@ -80,6 +84,47 @@ def public_refusal(station_id: str | None, allowed: list[str]) -> str | None:
             f"{station_id!r} is not in the IDs allowed on the public address "
             f"({', '.join(allowed)})"
         )
+    return None
+
+
+PASSWORD_SECRET = "ocpp.basicPassword"  # in %APPDATA%\\Rootline\\secrets.json, never in settings
+
+
+def id_refusal(station_id: str | None, allowed: list[str], accept_any: bool) -> str | None:
+    """Why a charger ID is refused at the handshake, or None [B5-003].
+
+    Only the chargers under test may connect: the IDs in Settings > Allowed charger IDs,
+    or any ID when "Accept any charger ID (lab use)" is ticked."""
+    if accept_any:
+        return None
+    if not allowed:
+        return (
+            f"{station_id!r} refused: no charger IDs are allowed yet. Add it under "
+            "Settings > Allowed charger IDs, or tick Accept any charger ID (lab use)"
+        )
+    if station_id not in allowed:
+        return (
+            f"{station_id!r} is not an allowed charger ID ({', '.join(allowed)}). "
+            "Add it under Settings > Allowed charger IDs"
+        )
+    return None
+
+
+def password_refusal(headers, station_id: str | None, password: str | None) -> str | None:
+    """OCPP security profile 1: HTTP Basic with user = charge point ID. None = accepted."""
+    if not password:
+        return (
+            "Require password is on but no password is set. Set it under Settings, "
+            "or turn Require password off"
+        )
+    sent = _basic_auth(headers)
+    if sent is None:
+        return "No password sent (OCPP security profile 1 is required)"
+    user, given = sent
+    if user != station_id:
+        return f"Basic auth user {user!r} is not the charge point ID {station_id!r}"
+    if not hmac.compare_digest(given, password.encode("utf-8")):
+        return "Wrong password"
     return None
 
 
@@ -166,9 +211,21 @@ class LoggedProtocol(WebSocketServerProtocol):
     async def process_request(self, path, request_headers):
         where, _ = self._where_who()
         remote = self._peer[0] if self._peer else "unknown"
-        if station_id_from(path, remote, where == "Public") in self._csms.blocked:
+        public = where == "Public"
+        station_id = station_id_from(path, remote, public)
+        if station_id in self._csms.blocked:
             text = b"An OCA test is keeping this charger offline\n"
             return http.HTTPStatus.SERVICE_UNAVAILABLE, [], text
+        # The charger ID and password are checked here, before the WebSocket opens, so a
+        # refused charger gets nothing and nothing is written to a session [B5-003].
+        refused = self._csms.handshake_refusal(station_id, request_headers)
+        if refused:
+            status, reason = refused
+            who = f"the public address ({self._csms.tunnel.relay})" if public and self._csms.tunnel else remote
+            self._csms.refuse(where, station_id, who, path, reason)
+            headers = [("WWW-Authenticate", 'Basic realm="OCPP"')] if status == 401 else []
+            text = b"Unknown charge point ID\n" if status == 404 else b"Unauthorized\n"
+            return http.HTTPStatus(status), headers, text
         return await super().process_request(path, request_headers)
 
     def write_http_response(self, status, headers, body=None) -> None:
@@ -227,10 +284,17 @@ def _close_reason(error: ConnectionClosed) -> str:
 
 
 class CsmsServer:
-    def __init__(self, store, host="0.0.0.0", port=DEFAULT_PORT, tunnel=None):
-        """``tunnel``: the PublicTunnel, if any (its connections are told apart)."""
+    def __init__(self, store, host=None, port=DEFAULT_PORT, tunnel=None):
+        """``host``: None = the bench adapter from the CSMS network settings, plus
+        127.0.0.1 for the public address relay (netsel.csms_bind) [B5-003]. Tests pass
+        127.0.0.1. ``tunnel``: the PublicTunnel, if any (its connections are told apart)."""
         self.store = store
         self.host = host
+        # What it listens on now, and why chargers on the bench network can't reach it
+        # (no adapter chosen, or that adapter is down), shown on the screen.
+        self.listening: list[str] = []
+        self.bind_problem: str | None = None
+        self._rebind: asyncio.Event | None = None
         self.port = port
         self.tunnel = tunnel
         self._loop = asyncio.new_event_loop()
@@ -277,6 +341,78 @@ class CsmsServer:
     def unblock(self, station_id: str) -> None:
         self.blocked.discard(station_id)
 
+    # Who may connect, and where it listens [B5-003]
+
+    def handshake_refusal(self, station_id, headers) -> tuple[int, str] | None:
+        """(HTTP status, reason) when the charger must be refused before the WebSocket
+        opens, else None. A missing or malformed ID is left to _refusal, which says why."""
+        if not station_id:
+            return None
+        reason = id_refusal(
+            station_id,
+            self.store.setting("allowed_ids"),
+            self.store.setting("accept_any_id"),
+        )
+        if reason:
+            return 404, reason
+        if self.store.setting("require_password"):
+            try:
+                password = secretstore.get(PASSWORD_SECRET)
+            except RootlineError as error:
+                return 401, str(error)
+            reason = password_refusal(headers, station_id, password)
+            if reason:
+                return 401, reason
+        return None
+
+    def refuse(self, where, station_id, remote, path, reason) -> None:
+        LOGGER.warning("refused charger id %s from %s: %s", station_id, remote, reason)
+        self.store.refused(remote, path[:200], reason)
+        self.net(where, f"refused charger id {station_id} from {remote}: {reason}", "problem")
+
+    def _hosts(self) -> list[str]:
+        """Where to listen; sets bind_problem when the bench network can't be used."""
+        self.bind_problem = None
+        if self.host is not None:
+            return [self.host]
+        try:
+            return netsel.bind_hosts(netsel.csms_bind())
+        except RootlineError as error:
+            # Still opened on this PC, so the screen, the public address and a simulator
+            # work; the screen says why chargers on the bench network can't connect.
+            self.bind_problem = str(error)
+            return [netsel.LOOPBACK]
+
+    @property
+    def all_networks(self) -> bool:
+        return netsel.ALL_NETWORKS in self.listening
+
+    def listen_line(self) -> str:
+        accept_any = self.store.setting("accept_any_id")
+        return netsel.listen_line(
+            self.listening,
+            self.port,
+            allow_list=None if accept_any else self.store.setting("allowed_ids"),
+            auth="basic" if self.store.setting("require_password") else "none",
+        )
+
+    def announce(self) -> None:
+        """The listening line, in the CSMS log and the network log."""
+        line = self.listen_line()
+        LOGGER.info(line)
+        self.net("Local", line, "ok")
+        if self.all_networks:
+            LOGGER.warning(netsel.ALL_NETWORKS_WARNING)
+            self.net("Local", netsel.ALL_NETWORKS_WARNING, "problem")
+        if self.bind_problem:
+            self.net("Local", f"Chargers on the bench network can't connect: {self.bind_problem}", "problem")
+
+    def rebind(self) -> None:
+        """Listen again with the current network settings. Open connections are closed;
+        chargers reconnect by themselves."""
+        if self._rebind is not None and self._thread.is_alive():
+            self._loop.call_soon_threadsafe(self._rebind.set)
+
     def _run(self) -> None:
         asyncio.set_event_loop(self._loop)
         try:
@@ -284,32 +420,59 @@ class CsmsServer:
         finally:
             self._loop.close()
 
+    async def _listen(self, hosts: list[str]):
+        if self.port == 0 and len(hosts) > 1:  # one port for every address
+            probe = await websockets.serve(lambda ws: None, hosts[0], 0)  # reviewed-bind: netsel.csms_bind
+            self.port = probe.sockets[0].getsockname()[1]
+            probe.close()
+            await probe.wait_closed()
+        return await websockets.serve(  # reviewed-bind: netsel.csms_bind
+            self._on_connect,
+            hosts if len(hosts) > 1 else hosts[0],
+            self.port,
+            subprotocols=list(STATION_CLASSES),
+            max_size=MAX_MESSAGE_SIZE,
+            ping_interval=PING_INTERVAL_S,
+            ping_timeout=PING_TIMEOUT_S,
+            open_timeout=OPEN_TIMEOUT_S,
+            create_protocol=lambda *args, **kwargs: LoggedProtocol(
+                self, *args, **kwargs
+            ),
+        )
+
     async def _serve(self) -> None:
         self._stop = asyncio.Event()
-        try:
-            server = await websockets.serve(
-                self._on_connect,
-                self.host,
-                self.port,
-                subprotocols=list(STATION_CLASSES),
-                max_size=MAX_MESSAGE_SIZE,
-                ping_interval=PING_INTERVAL_S,
-                ping_timeout=PING_TIMEOUT_S,
-                open_timeout=OPEN_TIMEOUT_S,
-                create_protocol=lambda *args, **kwargs: LoggedProtocol(
-                    self, *args, **kwargs
-                ),
-            )
-        except OSError as error:
-            self._startup_error = error
-            self._ready.set()
-            return
-        self.port = server.sockets[0].getsockname()[1]
-        self.net("Local", f"Listening for charge points on port {self.port}", "ok")
-        self._ready.set()
-        await self._stop.wait()
-        server.close()
-        await server.wait_closed()
+        self._rebind = asyncio.Event()
+        first = True
+        while True:
+            hosts = self._hosts()
+            try:
+                server = await self._listen(hosts)
+            except OSError as error:
+                if first:
+                    self._startup_error = error
+                    self._ready.set()
+                    return
+                # A new adapter that can't be used: back to this PC only, and say why.
+                self.bind_problem = f"Can't listen on {', '.join(hosts)}: {error}"
+                hosts = [netsel.LOOPBACK]
+                server = await self._listen(hosts)
+            self.listening = hosts
+            self.port = server.sockets[0].getsockname()[1]
+            self.announce()
+            if first:
+                self._ready.set()
+                first = False
+            stop = asyncio.ensure_future(self._stop.wait())
+            rebind = asyncio.ensure_future(self._rebind.wait())
+            await asyncio.wait({stop, rebind}, return_when=asyncio.FIRST_COMPLETED)
+            for waiter in (stop, rebind):
+                waiter.cancel()
+            self._rebind.clear()
+            server.close()
+            await server.wait_closed()
+            if self._stop.is_set():
+                return
 
     def net(self, where: str, text: str, level: str = "info") -> None:
         """A line for the network log. It must never break a connection."""

@@ -72,6 +72,12 @@ DEFAULT_SETTINGS = {
     "public_enabled": False,  # turned on from the screen; reopened at the next start
     "public_port": 0,  # the last port the relay gave, asked for again (0 = any)
     "public_ids": [],  # only these IDs may connect through it (empty = any)
+    # Who may connect at all [B5-003]: the chargers under test. An empty list refuses
+    # every charger unless accept_any_id is ticked (lab use, shown in amber).
+    "allowed_ids": [],
+    "accept_any_id": False,
+    # OCPP security profile 1 (HTTP Basic); the password is in secrets.json, not here.
+    "require_password": False,
 }
 MAX_PUBLIC_IDS = 20
 _VISIBLE_ASCII = re.compile(r"^[\x21-\x7e]{1,48}$")
@@ -120,6 +126,9 @@ def _bad_setting(name, value) -> bool:
         "public_enabled": lambda v: not isinstance(v, bool),
         "public_port": lambda v: not (v == 0 or _is_int(v, 1024, 65535)),
         "public_ids": _bad_public_ids,
+        "allowed_ids": _bad_public_ids,
+        "accept_any_id": lambda v: not isinstance(v, bool),
+        "require_password": lambda v: not isinstance(v, bool),
     }
     try:
         return checks[name](value)

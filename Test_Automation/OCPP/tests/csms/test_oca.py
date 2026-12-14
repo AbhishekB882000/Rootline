@@ -71,7 +71,7 @@ class Bench:
 
     def __init__(self, folder, wrong=(), features=None, connectors=1, refuse=()):
         self.store = Store(folder / "state")
-        self.store.update_settings({"response_timeout": 3})
+        self.store.update_settings({"response_timeout": 3, "accept_any_id": True})
         self.server = CsmsServer(self.store, host="127.0.0.1", port=0)
         self.server.start()
         self.web = create_app(self.store, self.server).test_client()

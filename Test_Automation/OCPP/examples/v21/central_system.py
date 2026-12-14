@@ -1,6 +1,6 @@
 """A minimal OCPP 2.1 CSMS (experimental).
 
-Listens on 0.0.0.0:9000 unless CSMS_HOST / CSMS_PORT are set.
+Listens on 127.0.0.1:9000 (this PC only) unless CSMS_HOST / CSMS_PORT are set.
 
 There is no authentication: use it on a test network only.
 """
@@ -64,7 +64,7 @@ async def on_connect(websocket):
 async def main():
     server = await websockets.serve(
         on_connect,
-        os.environ.get("CSMS_HOST", "0.0.0.0"),
+        os.environ.get("CSMS_HOST", "127.0.0.1"),
         int(os.environ.get("CSMS_PORT", "9000")),
         subprotocols=["ocpp2.1"],
         max_size=1_048_576,  # 1 MB; see "Security" in README.md

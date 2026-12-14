@@ -59,6 +59,8 @@ summary { cursor: pointer; font-weight: 500; color: var(--teal-text); }
 .top-btn:hover { background: var(--topbar-hover); }
 #public-pill { background: var(--topbar-hover); }
 .banner { margin: 0; padding: 8px 20px; color: var(--warning); background: var(--warning-bg); border-bottom: 1px solid var(--border); }
+.banner-critical { color: var(--critical); background: var(--critical-bg); font-weight: 600; }
+#settings-form > .check { display: flex; margin: 6px 0; }
 
 .btn {
   display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 32px; padding: 5px 12px;

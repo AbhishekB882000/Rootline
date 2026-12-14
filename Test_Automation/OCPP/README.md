@@ -167,7 +167,7 @@ Install first with `.venv\Scripts\python.exe -m pip install -e .` (the demo's fi
 | `examples\v201\central_system.py` / `charge_point.py` | OCPP 2.0.1 |
 | `examples\v21\central_system.py` / `charge_point.py` | OCPP 2.1 |
 
-Central systems listen on `0.0.0.0:9000` and charge points connect to `localhost:9000`. Set `CSMS_HOST` and `CSMS_PORT` to change either.
+Central systems listen on `127.0.0.1:9000` (this PC only) and charge points connect to `localhost:9000`. Set `CSMS_HOST` and `CSMS_PORT` to change either; a charger on the bench network needs `CSMS_HOST` set to this PC's bench adapter address.
 
 ## Test
 

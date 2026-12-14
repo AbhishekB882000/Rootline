@@ -31,7 +31,7 @@ class Rig:
     def __init__(self, folder, port=0):
         self.folder = folder
         self.store = Store(folder / "state")
-        self.store.update_settings({"response_timeout": 1})
+        self.store.update_settings({"response_timeout": 1, "accept_any_id": True})
         self.server = CsmsServer(self.store, host="127.0.0.1", port=port)
         self.server.start()
         self.web = create_app(self.store, self.server).test_client()
@@ -1069,3 +1069,55 @@ class TestScreenRoutes:
         response = rig.web.post("/api/logs/open", json={})
         assert response.status_code == 412
         assert response.get_json()["code"] == "data_root_not_set"
+
+
+class TestWhoCanConnect:
+    """P5 5.2 / 5.3: only the chargers under test, optionally with a password [B5-003]."""
+
+    @staticmethod
+    async def refused_status(rig, station_id, **kwargs):
+        with pytest.raises(websockets.exceptions.InvalidStatusCode) as caught:
+            await websockets.connect(
+                f"ws://127.0.0.1:{rig.server.port}/{station_id}",
+                subprotocols=["ocpp1.6"],
+                **kwargs,
+            )
+        return caught.value.status_code
+
+    async def test_an_unknown_charger_id_is_refused_at_the_handshake(self, rig):
+        rig.store.update_settings({"accept_any_id": False, "allowed_ids": ["CP1"]})
+        assert await self.refused_status(rig, "CP9") == 404
+        assert not rig.store.station("CP9")
+        assert "CP9" not in rig.store.last_sessions
+        async with rig.connect("CP1") as ws:
+            assert (await ask(ws, "Heartbeat", {}))[0] == 3
+
+    async def test_an_empty_list_refuses_everyone_unless_any_id_is_ticked(self, rig):
+        rig.store.update_settings({"accept_any_id": False, "allowed_ids": []})
+        assert await self.refused_status(rig, "CP1") == 404
+        rig.store.update_settings({"accept_any_id": True})
+        async with rig.connect("CP1") as ws:
+            assert (await ask(ws, "Heartbeat", {}))[0] == 3
+
+    async def test_security_profile_1_checks_the_basic_password(self, rig, cfg_dir):
+        from rootline_common import secretstore
+
+        secretstore.put(server_module.PASSWORD_SECRET, "s3cret-key")
+        rig.store.update_settings({"require_password": True})
+
+        def basic(user, password):
+            token = base64.b64encode(f"{user}:{password}".encode()).decode()
+            return {"Authorization": f"Basic {token}"}
+
+        assert await self.refused_status(rig, "CP1") == 401
+        assert await self.refused_status(rig, "CP1", extra_headers=basic("CP1", "wrong")) == 401
+        assert await self.refused_status(rig, "CP1", extra_headers=basic("CP2", "s3cret-key")) == 401
+        async with rig.connect("CP1", extra_headers=basic("CP1", "s3cret-key")) as ws:
+            assert (await ask(ws, "Heartbeat", {}))[0] == 3
+        assert "s3cret-key" not in rig.log("CP1", "ocpp_messages.log")
+
+    def test_the_startup_line_names_address_allow_list_and_auth(self, rig):
+        rig.store.update_settings({"accept_any_id": False, "allowed_ids": ["CP1", "CP2"]})
+        line = rig.server.listen_line()
+        assert line.startswith(f"CSMS listening on ws://127.0.0.1:{rig.server.port}")
+        assert "allow-list=[CP1, CP2]" in line and line.endswith("auth=none")

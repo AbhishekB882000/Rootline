@@ -200,6 +200,7 @@ function renderOverview(overview) {
   $("restart-banner").hidden = !server.restart_needed;
   $("restart-banner").textContent = "The port setting has changed. Restart the CSMS to use it. "
     + `Charge points still connect on port ${server.port}.`;
+  renderListenWarnings(server);
   renderPublic(overview.public);
   pickStation(stations);
   renderConnect(server, refused);
@@ -1643,6 +1644,20 @@ function tagRow(tag = "", status = "Accepted") {
   return row;
 }
 
+// Where chargers can connect from [B5-003]: red when every network is open, amber when any
+// charger ID is accepted or the bench adapter can't be used.
+function renderListenWarnings(server) {
+  $("network-banner").hidden = !server.all_networks && !server.bind_problem;
+  $("network-banner").textContent = server.all_networks
+    ? "Listening on ALL networks: any device on any network this PC is on can reach the CSMS. Untick 'Allow all networks' in Settings when the test is done."
+    : `Chargers can't connect: ${server.bind_problem || ""}`;
+  const anyId = server.accept_any_id || !(server.allowed_ids || []).length;
+  $("any-id-banner").hidden = !anyId;
+  $("any-id-banner").textContent = server.accept_any_id
+    ? "Any charger ID is accepted (lab use). Add the chargers under test in Settings to refuse the rest."
+    : "No charger IDs are allowed yet, so every charger is refused. Add the chargers under test in Settings.";
+}
+
 async function loadSettings() {
   settings = await api("/api/settings");
   $("charge-tag").value = settings.values.default_id_tag;
@@ -1658,6 +1673,21 @@ async function openSettings() {
     $(`set-${name}`).value = values[name];
   }
   $("tag-rows").replaceChildren(...Object.entries(values.id_tags).map(([tag, status]) => tagRow(tag, status)));
+  const net = settings.network;
+  const adapters = net.adapters.map((a) => new Option(a.label, a.ip));
+  if (net.adapter_ip && !net.adapters.some((a) => a.ip === net.adapter_ip)) {
+    adapters.push(new Option(`${net.adapter_ip} (not on this PC now)`, net.adapter_ip));
+  }
+  $("set-adapter").replaceChildren(new Option("- choose -", ""), ...adapters);
+  $("set-adapter").value = net.adapter_ip || "";
+  $("set-allow_all").checked = net.allow_all;
+  $("allow-all-warning").hidden = !net.allow_all;
+  $("set-allowed_ids").value = values.allowed_ids.join(", ");
+  $("set-accept_any_id").checked = values.accept_any_id;
+  $("set-require_password").checked = values.require_password;
+  $("password-field").hidden = !values.require_password;
+  $("set-password").value = "";
+  $("set-password").placeholder = settings.has_password ? "unchanged" : "required";
   $("settings-error").hidden = true;
   $("settings-dialog").showModal();
 }
@@ -1677,7 +1707,22 @@ async function saveSettings() {
     response_timeout: Number($("set-response_timeout").value),
     ws_port: Number($("set-ws_port").value),
     id_tags,
+    allowed_ids: $("set-allowed_ids").value.split(",").map((id) => id.trim()).filter(Boolean),
+    accept_any_id: $("set-accept_any_id").checked,
+    require_password: $("set-require_password").checked,
   };
+  if ($("set-password").value) values.password = $("set-password").value;
+  const net = settings.network;
+  const adapterIp = $("set-adapter").value || null;
+  const allowAll = $("set-allow_all").checked;
+  if (adapterIp !== (net.adapter_ip || null) || allowAll !== net.allow_all) {
+    const saved = await api("/api/network-settings", { adapter_ip: adapterIp, allow_all: allowAll });
+    if (!saved.ok) {
+      $("settings-error").textContent = saved.error;
+      $("settings-error").hidden = false;
+      return;
+    }
+  }
   const result = await api("/api/settings", values);
   if (result.ok) {
     await loadSettings();
@@ -1786,6 +1831,8 @@ $("pick-data-root").addEventListener("click", async () => {
 $("open-settings").addEventListener("click", openSettings);
 $("settings-cancel").addEventListener("click", () => $("settings-dialog").close());
 $("settings-save").addEventListener("click", saveSettings);
+$("set-allow_all").addEventListener("change", () => { $("allow-all-warning").hidden = !$("set-allow_all").checked; });
+$("set-require_password").addEventListener("change", () => { $("password-field").hidden = !$("set-require_password").checked; });
 $("add-tag").addEventListener("click", () => $("tag-rows").append(tagRow()));
 
 loadSettings().catch(() => {});

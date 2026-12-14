@@ -257,7 +257,7 @@ def test_public_settings_are_checked(tmp_path):
 async def test_a_charger_through_the_public_address(relay, tmp_path):
     """The whole path: charger -> relay -> tunnel -> CSMS, with the ID check."""
     store = Store(tmp_path / "state")
-    store.update_settings({"public_ids": ["CP001"]})
+    store.update_settings({"public_ids": ["CP001"], "accept_any_id": True})
     server = CsmsServer(store, host=LOCALHOST, port=0)
     server.start()
     tunnel = _tunnel(server.port, relay)
@@ -345,7 +345,7 @@ def test_network_events_are_kept_and_written(tmp_path, caplog):
 
 async def _csms_with_tunnel(relay, tmp_path, **kwargs):
     store = Store(tmp_path / "state")
-    store.update_settings({"public_ids": ["CP001"]})
+    store.update_settings({"public_ids": ["CP001"], "accept_any_id": True})
     server = CsmsServer(store, host=LOCALHOST, port=0)
     server.start()
     tunnel = _tunnel(server.port, relay, on_event=store.net_event, **kwargs)
@@ -420,10 +420,11 @@ async def test_a_quiet_public_address_says_so(relay, tmp_path):
 
 async def test_local_connections_are_logged(tmp_path):
     store = Store(tmp_path / "state")
+    store.update_settings({"accept_any_id": True})
     server = CsmsServer(store, host=LOCALHOST, port=0)
     server.start()
     try:
-        assert _any(_texts(store, "ok"), "Listening for charge points")
+        assert _any(_texts(store, "ok"), "CSMS listening on ws://")
         # Not HTTP at all
         reader, writer = await asyncio.open_connection(LOCALHOST, server.port)
         writer.write(b"\x16\x03\x01\x00\x05hello\r\n\r\n")
