@@ -3,6 +3,7 @@ against one with single faults that they must find."""
 
 import asyncio
 import contextlib
+import os
 
 import pytest
 
@@ -146,7 +147,10 @@ class TestCatalogue:
 
 async def test_a_charger_that_follows_the_documents_passes(tmp_path):
     """Every case that can run here, each with its own CSMS and charger."""
-    limit = asyncio.Semaphore(12)
+    # At most one case per CPU. The times are real but short (deviation 1 s);
+    # 12 benches at once on a 4-core CI runner lag the event loop by more
+    # than that, and a random case fails.
+    limit = asyncio.Semaphore(min(12, os.cpu_count() or 4))
 
     async def one(case_id):
         async with limit:
