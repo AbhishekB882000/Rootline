@@ -88,7 +88,7 @@ export class AgentError extends Error {
 /** The agent isn't answering on this PC (network error or timeout). */
 export class AgentNotRunning extends AgentError {
   constructor() {
-    super(0, { error: 'not_running', fix: "Start 'Rootline Agent' (Rootline-Agent.bat in the Rootline folder), then click Retry." }, 'Rootline agent not running on this PC.')
+    super(0, { error: 'not_running', fix: 'Click "Start agent", or open Rootline Agent from the Start menu.' }, 'Rootline agent not running on this PC.')
     this.name = 'AgentNotRunning'
   }
 }

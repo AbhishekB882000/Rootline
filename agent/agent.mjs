@@ -321,15 +321,20 @@ export function createAgent(opts) {
  * `npm run dev` (server/toolLauncher.ts): run the agent inside the Vite process with the same code,
  * or reuse an agent that is already answering on the configured port (Rootline.bat starts one).
  */
+/** True if a Rootline agent already answers on the port (this PC, any user's session on it). */
+export async function agentRunning(p) {
+  try {
+    const r = await fetch(`http://127.0.0.1:${p}/v1/health`, { signal: AbortSignal.timeout(1000) })
+    return (await r.json())?.agent === 'rootline'
+  } catch {
+    return false
+  }
+}
+
 export async function startInProcess() {
   const configDir = defaultConfigDir()
   const p = agentPort(await loadConfig(configDir))
-  try {
-    const r = await fetch(`http://127.0.0.1:${p}/v1/health`, { signal: AbortSignal.timeout(1000) })
-    if ((await r.json())?.agent === 'rootline') return { state: 'reused', port: p, close: async () => {} }
-  } catch {
-    /* none running: start one below */
-  }
+  if (await agentRunning(p)) return { state: 'reused', port: p, close: async () => {} }
   const agentJson = await loadAgentJson(configDir, { agentDir: AGENT_DIR, askFolder: (t) => pickFolderWindows(t) })
   const agent = createAgent({ configDir, agentJson })
   try {
@@ -382,6 +387,12 @@ export async function main(argv = process.argv.slice(2)) {
     await agent.listen(p, agentJson.bind)
   } catch (err) {
     if (err.code === 'EADDRINUSE') {
+      // Started again (the portal's Start agent link, autostart, a second double-click): the one that
+      // is running already does the job, so leave quietly instead of stopping with an error.
+      if (await agentRunning(p)) {
+        console.log(`Rootline Agent is already running on port ${p}.`)
+        return null
+      }
       throw new AgentError(1, 'port_busy', `Port ${p} is used by ${await portOwner(p)}. Close it, or set "ports.agent" in %APPDATA%\\Rootline\\config.json and VITE_LOCAL_AGENT_URL in the portal.`)
     }
     throw err
@@ -398,7 +409,7 @@ export async function main(argv = process.argv.slice(2)) {
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  main().catch((err) => {
+  main().then((agent) => agent === null && process.exit(0)).catch((err) => {
     console.error(err instanceof AgentError ? `${err.message}${err.fix ? `\n${err.fix}` : ''}` : `Rootline Agent could not start: ${err?.stack ?? err}`)
     process.exit(1)
   })

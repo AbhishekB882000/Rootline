@@ -4,6 +4,14 @@ All notable changes to Rootline. The format follows [Keep a Changelog](https://k
 
 Finding IDs (A…, B…) refer to `docs/review/01_Review_Report.md`. Each phase's details are in `docs/implementation/reports/`.
 
+## [Unreleased]
+
+### Added
+- **Start agent** in the portal. When the agent is installed but not running, the Retry button becomes **Start agent** (also in "Connect this PC"): it starts the agent on this PC and reconnects. The browser asks "Open Rootline Agent?" the first time. The installer registers a per-user `rootline-agent://` link for this; the link can only start the agent (nothing in it is passed on) and pairing still needs the code. Agents installed with an earlier installer need this installer once.
+
+### Changed
+- An agent started while another Rootline agent already runs on its port (the Start agent link, autostart, a second double-click) now says so and exits quietly, instead of stopping with "Port … is used by node.exe".
+
 ## [1.0.0-rc.5] - 2026-12-15
 
 ### Fixed

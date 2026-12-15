@@ -110,7 +110,7 @@ describe('read-only mode', () => {
     agent.running = false
     await initStore()
     expect(getSyncState().mode).toBe('readonly')
-    expect(getSyncState().reason).toContain('Rootline agent not running on this PC')
+    expect(getSyncState().reason).toContain('The Rootline Agent is not running on this PC')
     const before = db.tasks.length
     await expect(newTask('x')).rejects.toBeInstanceOf(WriteBlockedError)
     expect(db.tasks.length).toBe(before)

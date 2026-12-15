@@ -1,28 +1,34 @@
 import { useState } from 'react'
-import { Link2, RefreshCw } from 'lucide-react'
+import { Link2, Play, RefreshCw } from 'lucide-react'
 import { AGENT_DOWNLOAD_URL } from '@/config'
 import { Badge } from '@/components/ui/Badge'
 import { Button } from '@/components/ui/Button'
+import { NOT_STARTED_MESSAGE, startLocalAgent } from '@/services/startAgent'
 import { initStore } from '@/services/storeSync'
 import { chipFor, launchBlockedMessage } from './agentState'
 import { useSync } from './hooks'
 import { PairDialog } from './PairDialog'
 
-/** The connection chip with what to do next: Retry, Connect this PC, or the update link. */
+/** The connection chip with what to do next: Start agent, Retry, Connect this PC, or the update link. */
 export function AgentChip() {
   const { agent } = useSync()
   const [pairing, setPairing] = useState(false)
   const [busy, setBusy] = useState(false)
+  const [notStarted, setNotStarted] = useState(false)
   const chip = chipFor(agent)
+  const start = agent.kind === 'not_running'
+  // Not running: start it (the installer's rootline-agent:// link), wait for it, then reconnect.
   const retry = async () => {
     setBusy(true)
+    setNotStarted(false)
     try {
+      if (start && !(await startLocalAgent())) setNotStarted(true)
       await initStore()
     } finally {
       setBusy(false)
     }
   }
-  const message = launchBlockedMessage(agent)
+  const message = notStarted && start ? NOT_STARTED_MESSAGE : launchBlockedMessage(agent)
   return (
     <div className="mb-3 flex flex-wrap items-center gap-2 rounded-md border border-border bg-surface px-3 py-2" data-testid="agent-chip">
       <Badge tone={chip.tone}>{chip.label}</Badge>
@@ -40,9 +46,9 @@ export function AgentChip() {
           </Button>
         )}
         {agent.kind !== 'connected' && agent.kind !== 'unchecked' && (
-          <Button size="sm" onClick={retry} disabled={busy}>
-            <RefreshCw className={busy ? 'size-3.5 animate-spin' : 'size-3.5'} aria-hidden />
-            Retry
+          <Button size="sm" variant={start ? 'primary' : undefined} onClick={retry} disabled={busy}>
+            {start && !busy ? <Play className="size-3.5" aria-hidden /> : <RefreshCw className={busy ? 'size-3.5 animate-spin' : 'size-3.5'} aria-hidden />}
+            {start ? (busy ? 'Starting…' : 'Start agent') : 'Retry'}
           </Button>
         )}
       </span>

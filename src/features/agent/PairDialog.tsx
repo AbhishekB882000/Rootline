@@ -1,7 +1,8 @@
-import { useEffect, useState } from 'react'
-import { Loader2 } from 'lucide-react'
+import { useCallback, useEffect, useState } from 'react'
+import { Loader2, Play } from 'lucide-react'
 import { AGENT_DOWNLOAD_URL } from '@/config'
 import { agentClient } from '@/services/agentClient'
+import { NOT_STARTED_MESSAGE, startLocalAgent } from '@/services/startAgent'
 import { initStore } from '@/services/storeSync'
 import { Modal } from '@/components/ui/Modal'
 import { Button } from '@/components/ui/Button'
@@ -14,21 +15,43 @@ export function PairDialog({ onClose }: { onClose: () => void }) {
   const [busy, setBusy] = useState(false)
   const [started, setStarted] = useState(false)
   const [notRunning, setNotRunning] = useState(false)
+  const [starting, setStarting] = useState(false)
 
-  useEffect(() => {
-    let cancelled = false
-    agentClient
+  const begin = useCallback((isCancelled: () => boolean) => {
+    return agentClient
       .pairStart()
-      .then(() => !cancelled && setStarted(true))
+      .then(() => {
+        if (isCancelled()) return
+        setError('')
+        setStarted(true)
+        setNotRunning(false)
+      })
       .catch((err: Error & { fix?: string; code?: string }) => {
-        if (cancelled) return
+        if (isCancelled()) return
         setError(`${err.message} ${err.fix ?? ''}`.trim())
         setNotRunning(err.code === 'not_running')
       })
+  }, [])
+
+  useEffect(() => {
+    let cancelled = false
+    void begin(() => cancelled)
     return () => {
       cancelled = true
     }
-  }, [])
+  }, [begin])
+
+  // The agent isn't running: start it through the installer's link, then ask it for a code.
+  const startAgent = async () => {
+    setStarting(true)
+    setError('')
+    try {
+      if (await startLocalAgent()) await begin(() => false)
+      else setError(NOT_STARTED_MESSAGE)
+    } finally {
+      setStarting(false)
+    }
+  }
 
   const finish = async () => {
     setBusy(true)
@@ -82,6 +105,12 @@ export function PairDialog({ onClose }: { onClose: () => void }) {
         <p role="alert" className="mt-2 text-2xs text-danger-ink">
           {error}
         </p>
+      )}
+      {notRunning && (
+        <Button size="sm" variant="primary" className="mt-2" onClick={startAgent} disabled={starting}>
+          {starting ? <Loader2 className="size-3.5 animate-spin" aria-hidden /> : <Play className="size-3.5" aria-hidden />}
+          {starting ? 'Starting…' : 'Start agent'}
+        </Button>
       )}
       {notRunning && (
         <p className="mt-2 text-2xs text-fg-muted">

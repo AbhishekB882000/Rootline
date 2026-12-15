@@ -92,7 +92,7 @@ Settings live in `%APPDATA%\Rootline\config.json`. To move a PC's records into t
 
 | You see | Do this |
 |---|---|
-| "Rootline agent not running on this PC" | Start `agent\Rootline-Agent.bat` (or `Rootline.bat`), then click **Retry**. |
+| "The Rootline Agent is not running on this PC" | Click **Start agent** (installed agent; allow "Open Rootline Agent?" the first time), or start `agent\Rootline-Agent.bat` (or `Rootline.bat`), then click **Retry**. |
 | "Port 5173 is used by …" | Close the other Rootline window or the program named, or set `ports.portal` in `%APPDATA%\Rootline\config.json`. |
 | The agent window says port 47800 is in use | Another agent is already running (look for its window), or another program has the port: close the program named. Keep the agent on 47800: the portal looks for it there. |
 | The hosted portal can't reach the agent, or "blocked by the browser" | Allow the local-network access prompt (site settings → Local network access), then **Retry**. Use Chrome or Edge, not Safari. |

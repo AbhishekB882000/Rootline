@@ -21,7 +21,7 @@ Go to **Test Automation** and click **Launch** on a tool you have hardware for. 
 
 ## If something goes wrong
 
-See **Troubleshooting** in the [README](../README.md#troubleshooting). The most common one: "Rootline agent not running on this PC". Start **Rootline Agent** from the Start menu (or `agent\Rootline-Agent.bat`) and click **Retry**. "Read-only: ... not signed in": reload the page and sign in again.
+See **Troubleshooting** in the [README](../README.md#troubleshooting). The most common one: "The Rootline Agent is not running on this PC". Click **Start agent** in the portal (allow "Open Rootline Agent?" the first time), or start **Rootline Agent** from the Start menu and click **Retry**. "Read-only: ... not signed in": reload the page and sign in again.
 
 ## Updating
 

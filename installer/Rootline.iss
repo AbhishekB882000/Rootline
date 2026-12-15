@@ -58,6 +58,16 @@ Name: "{userprograms}\Rootline\Rootline portal"; Filename: "{#HostedUrl}"
 Name: "{userprograms}\Rootline\Rootline (offline, this PC only)"; Filename: "{app}\Rootline.bat"; WorkingDir: "{app}"
 Name: "{userprograms}\Rootline\Uninstall Rootline Agent"; Filename: "{uninstallexe}"
 
+[Registry]
+// The portal's "Start agent" button opens rootline-agent://start; the browser asks once, then Windows
+// runs this. It only starts the agent (minimized; "cmd /c", so a second start that finds the agent
+// running closes its window); the link text is not passed on, and pairing still
+// needs the code. Per user (HKCU), removed on uninstall.
+Root: HKCU; Subkey: "Software\Classes\rootline-agent"; ValueType: string; ValueName: ""; ValueData: "URL:Rootline Agent"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\rootline-agent"; ValueType: string; ValueName: "URL Protocol"; ValueData: ""
+Root: HKCU; Subkey: "Software\Classes\rootline-agent\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{app}\runtime\node\node.exe,0"
+Root: HKCU; Subkey: "Software\Classes\rootline-agent\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{sys}\cmd.exe"" /c start ""Rootline Agent"" /min ""{sys}\cmd.exe"" /c ""{app}\agent\Rootline-Agent.bat"""
+
 [Run]
 Filename: "{tmp}\python-3.12-setup.exe"; Parameters: "/quiet InstallAllUsers=0 PrependPath=1 Include_launcher=1 InstallLauncherAllUsers=0 Include_test=0 Include_doc=0 Shortcuts=0"; StatusMsg: "Installing Python 3.12 for this user (the test tools need it)..."; Check: NeedsPython; Flags: waituntilterminated
 Filename: "{app}\runtime\node\node.exe"; Parameters: """{app}\agent\agent.mjs"" --install-autostart"; WorkingDir: "{app}\agent"; StatusMsg: "Starting the agent when you sign in..."; Tasks: autostart; Flags: runhidden waituntilterminated

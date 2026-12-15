@@ -105,7 +105,7 @@ export function setOnRecordsReplaced(fn: () => void): void {
 
 // ------------------------------------------------------------------ messages
 
-export const NOT_RUNNING_MESSAGE = "Rootline agent not running on this PC. Start 'Rootline Agent' (Rootline-Agent.bat in the Rootline folder), then click Retry."
+export const NOT_RUNNING_MESSAGE = 'The Rootline Agent is not running on this PC. Click "Start agent" (or open Rootline Agent from the Start menu).'
 export const BLOCKED_MESSAGE = "This browser blocked access to the agent on this PC. Use Chrome, Edge or Firefox and allow 'local network access' when asked."
 
 export function agentStateMessage(a: AgentState): string {
