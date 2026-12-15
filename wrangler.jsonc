@@ -1,7 +1,8 @@
 // The hosted portal on Cloudflare Workers: the built portal (static assets, dist-hosted/) and the
 // shared records API (worker/index.ts, /api/v1/*) with the records in one Durable Object.
-// Deployed by the release workflow (.github/workflows/release.yml) after approval in the
-// "production" environment, or by hand with `npx wrangler deploy` after a hosted build.
+// Deployed by the Cloudflare Git build on every push to main (build command:
+// `npx vite build --mode hosted --outDir dist-hosted`, deploy: `npx wrangler deploy`), by the
+// release workflow (.github/workflows/release.yml), or by hand after a hosted build.
 {
   "name": "rootline",
   "main": "worker/index.ts",
@@ -20,8 +21,8 @@
   "vars": {
     // The Cloudflare Access login (docs/RUNBOOK.md, "Shared records: the login"). Not secrets.
     // While either is empty the records API answers 503 and the portal is read-only.
-    "ACCESS_TEAM_DOMAIN": "",
-    "ACCESS_AUD": ""
+    "ACCESS_TEAM_DOMAIN": "exicom-rootline.cloudflareaccess.com",
+    "ACCESS_AUD": "2d5546c7c7259be352c33d27ae142f7a8436cae9c4c306b245790d9b6eb64b17"
   },
   "observability": { "enabled": true }
 }
