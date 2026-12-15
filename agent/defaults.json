@@ -1,4 +1,4 @@
 {
-  "note": "Copied into %APPDATA%\\Rootline\\agent.json on the agent's first run. Set hostedOrigin to the hosted portal's https origin before the release (P8 8.2); null = only the local portal can connect.",
-  "hostedOrigin": null
+  "note": "Copied into %APPDATA%\\Rootline\\agent.json on the agent's first run. hostedOrigin is the hosted portal's https origin, the one web page besides the local portal that may pair with the agent; null = only the local portal can connect. An existing agent.json keeps its own value: change it there too.",
+  "hostedOrigin": "https://rootline.abhishekbhatia0987.workers.dev"
 }
