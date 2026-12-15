@@ -47,8 +47,18 @@ export const MIN_AGENT_API = 1
 /** The oldest agent release this portal works with. */
 export const MIN_AGENT_VERSION: string = env.VITE_MIN_AGENT_VERSION || '1.0.0-rc.1'
 
-/** Where to download the agent installer (the release page). Set by the release build; empty = no link. */
-export const AGENT_DOWNLOAD_URL: string = env.VITE_AGENT_DOWNLOAD_URL || ''
+/**
+ * The agent installer link. A GitHub releases page (https://github.com/<owner>/<repo>/releases)
+ * becomes the direct download of the installer of this portal's own version, so the portal and the
+ * agent it hands out always match; any other URL is used as given. Empty = no link.
+ */
+export function installerUrl(url: string, version: string): string {
+  const page = /^(https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/releases)\/?$/.exec(url.trim())
+  if (!page || version === '0.0.0-dev') return url.trim()
+  return `${page[1]}/download/v${version}/Rootline-Setup-${version}.exe`
+}
+
+export const AGENT_DOWNLOAD_URL: string = installerUrl(env.VITE_AGENT_DOWNLOAD_URL || '', APP_VERSION)
 
 /** Every localStorage key the portal uses, in one place. */
 export const STORAGE_KEYS = {

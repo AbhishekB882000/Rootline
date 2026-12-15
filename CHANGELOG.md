@@ -4,6 +4,11 @@ All notable changes to Rootline. The format follows [Keep a Changelog](https://k
 
 Finding IDs (A…, B…) refer to `docs/review/01_Review_Report.md`. Each phase's details are in `docs/implementation/reports/`.
 
+## [Unreleased]
+
+### Changed
+- "Install the Rootline Agent" downloads the installer directly (`Rootline-Setup-<version>.exe` of the portal's own version) instead of opening the GitHub releases page, when `VITE_AGENT_DOWNLOAD_URL` is a GitHub releases page. Publish a release's draft before people use the portal built from it: until then the link answers 404.
+
 ## [1.0.0-rc.6] - 2026-12-15
 
 ### Added
