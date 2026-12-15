@@ -69,6 +69,10 @@ set "STEP=find Python 3.12"
 set "PY="
 py -3.12 -c "import tkinter" >nul 2>nul && set "PY=py -3.12"
 if not defined PY python -c "import sys, tkinter; sys.exit(sys.version_info[:2] != (3, 12))" >nul 2>nul && set "PY=python"
+rem Where the Rootline installer puts Python for this user. Not on PATH yet for an agent that was
+rem started before the install finished.
+set "USERPY=%LOCALAPPDATA%\Programs\Python\Python312\python.exe"
+if not defined PY if exist "%USERPY%" "%USERPY%" -c "import tkinter" >nul 2>nul && set "PY="%USERPY%""
 if not defined PY (
   echo Rootline needs Python 3.12. Install it from python.org ^(tick 'Add to PATH'^), then run this again.
   exit /b 1

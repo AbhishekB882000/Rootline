@@ -1,5 +1,5 @@
-# Release on a v* tag (P7 7.4) [B7-002, B7-003]. One tag builds the zip AND the hosted portal,
-# so their versions always match. The GitHub Release stays a draft until Phase 8 signs it off;
+# Release on a v* tag (P7 7.4) [B7-002, B7-003]. One tag builds the zip, the agent installer AND
+# the hosted portal (with its shared records API, worker/), so their versions always match. The GitHub Release stays a draft until Phase 8 signs it off;
 # the production deploy waits for a reviewer in the "production" environment.
 name: Release
 
@@ -60,6 +60,12 @@ jobs:
             --notes-file release/NOTES.md
       - name: Release zip (git archive + dist + verified portable Node) and its content check
         run: python scripts/build_release_zip.py --out release
+      - name: Agent installer (Inno Setup; the Python 3.12 installer is checked by SHA256 and signature)
+        shell: pwsh
+        run: |
+          $iscc = Get-Command ISCC -ErrorAction SilentlyContinue
+          if (-not $iscc -and -not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) { choco install innosetup -y --no-progress }
+          python scripts/build_installer.py --zip "release/Rootline_v${{ steps.version.outputs.version }}.zip" --out release
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release
@@ -81,7 +87,7 @@ jobs:
         with:
           name: release
           path: release
-      - name: Draft GitHub Release with the zip and SHA256SUMS.txt
+      - name: Draft GitHub Release with the installer, the zip and SHA256SUMS.txt
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.build.outputs.version }}
@@ -89,7 +95,7 @@ jobs:
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft \
             --title "Rootline $VERSION" --notes-file release/NOTES.md \
             $( [[ "$VERSION" == *-* ]] && echo --prerelease ) \
-            "release/Rootline_v$VERSION.zip" release/SHA256SUMS.txt
+            "release/Rootline-Setup-$VERSION.exe" "release/Rootline_v$VERSION.zip" release/SHA256SUMS.txt
 
   deploy-hosted:
     needs: build
@@ -106,4 +112,6 @@ jobs:
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          # Wrangler 4: run_worker_first with route patterns and the SQLite Durable Object (wrangler.jsonc).
+          wranglerVersion: "4.173.1"
           command: deploy

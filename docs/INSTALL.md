@@ -1,16 +1,19 @@
 # Installing Rootline on a test PC
 
-For engineers setting up Rootline on a bench PC. About 10 minutes, plus a few minutes the first time each tool starts.
+For engineers setting up a PC that runs tests. **Only records? You need nothing installed:** open the hosted portal's URL and sign in with your work email.
 
-You need Windows 10 or 11, Chrome or Edge, and internet access for the first run. No admin rights.
+A PC that runs the test tools needs the Rootline Agent. You need Windows 10 or 11, Chrome or Edge, and internet access for the first run. No admin rights.
 
-1. **Install Python 3.12** from [python.org](https://www.python.org/downloads/). In the installer, tick **Add python.exe to PATH**. You don't need Node.js: it is in the zip.
-2. **Download `Rootline_vX.Y.Z.zip`** from the project's GitHub Releases page. Unzip it anywhere you can write, for example `D:\Rootline`. Not `C:\Program Files`.
-3. **Double-click `Rootline.bat`** in the unzipped folder. The Rootline Agent window opens first, then the local portal in your browser (`http://localhost:5173`). Keep the agent window open while you work.
-4. **Choose your data folder** when the portal asks ("Set the data folder before running any test."). Use a folder on a drive that stays connected, for example `D:\RootlineData`. A network share works but is slower. Results, logs, portal records and the audit log all go there. The first Windows user to connect on this PC becomes its Rootline admin; only an admin can set the data folder.
-5. **To use the hosted portal:** open the hosted URL, log in with your company account, click **Connect this PC**, and type the 6-digit code shown in the agent window. If the browser asks to allow access to devices on your local network, click **Allow**. The top bar then shows "Connected to <PC name> · agent vX.Y.Z".
-6. **If you used Rootline before:** when the portal shows "Records found in this browser", click **Copy** (or **Merge** if this PC already has records). Do this in each browser and at each address you used before (`localhost` and the hosted URL). The browser copy is kept aside, never deleted.
-7. **Old tool folders are not moved.** Results, logs and sessions from earlier zips (`logs`, `Results`, `sessions` and so on inside the old tool folders) stay where they were. Copy anything you need into your data folder, then delete the old unzipped copy.
+1. **Download `Rootline-Setup-<version>.exe`** from the project's GitHub Releases page (or the **Install the Rootline Agent** link in the portal), and run it. If Windows shows "Windows protected your PC", click **More info** → **Run anyway** (the installer is not code-signed yet).
+2. **Click through the installer.** It installs into `%LOCALAPPDATA%\Programs\Rootline` for your Windows user only, and installs Python 3.12 for you if it is missing. Leave **Start the Rootline Agent when I sign in** ticked. At the end it starts the agent (a minimised **Rootline Agent** window) and opens the portal.
+3. **Sign in** to the portal with your work email (Cloudflare Access sends a code by email, or uses your company login).
+4. **Connect this PC:** on the **Tools** page (or the user menu), click **Connect this PC** and type the 6-digit code shown in the Rootline Agent window (click it on the taskbar). If the browser asks to allow access to devices on your local network, click **Allow**. The page then shows "Connected to <PC name> · agent vX.Y.Z".
+5. **Choose your data folder** in Settings → Data folder → **Change…**. Use a folder on a drive that stays connected, for example `D:\RootlineData`. The tools' results and logs and the audit log go there. The first Windows user to connect on this PC is its admin; only an admin can set the data folder.
+6. **If this PC kept records before** (an older Rootline, or the offline portal): user menu → **Copy records from this PC…**. They are merged into the shared records: matched by id, the newer one kept, nothing deleted. Records saved in the browser before 1.0 are offered for copying when the portal first loads.
+
+**Without the installer** (IT rules, or a portable copy): download `Rootline_vX.Y.Z.zip` from the same release, unzip it anywhere you can write (not `C:\Program Files`), install [Python 3.12](https://www.python.org/downloads/) (tick **Add python.exe to PATH**), then run `agent\Rootline-Agent.bat` (add `--install-autostart` to start it at sign-in). `Rootline.bat` also starts the offline portal on `http://localhost:5173`, which keeps its own records on this PC.
+
+**Old tool folders are not moved.** Results, logs and sessions from earlier zips (`logs`, `Results`, `sessions` and so on inside the old tool folders) stay where they were. Copy anything you need into your data folder, then delete the old copy.
 
 ## Check it works
 
@@ -18,8 +21,12 @@ Go to **Test Automation** and click **Launch** on a tool you have hardware for. 
 
 ## If something goes wrong
 
-See **Troubleshooting** in the [README](../README.md#troubleshooting). The most common one: "Rootline agent not running on this PC". Start `agent\Rootline-Agent.bat` (or `Rootline.bat`) and click **Retry**.
+See **Troubleshooting** in the [README](../README.md#troubleshooting). The most common one: "Rootline agent not running on this PC". Start **Rootline Agent** from the Start menu (or `agent\Rootline-Agent.bat`) and click **Retry**. "Read-only: ... not signed in": reload the page and sign in again.
 
 ## Updating
 
-Download the new zip and unzip it next to the old one, then run the new `Rootline.bat`. Your settings (`%APPDATA%\Rootline`) and your data folder are not inside the zip, so they carry over. Delete the old folder once the new one works. When the portal shows "Update needed", the agent on this PC is older than the portal needs, and updating this way fixes it.
+Run the new `Rootline-Setup-<version>.exe`: it stops the agent, replaces the files and starts it again. Your settings (`%APPDATA%\Rootline`), your data folder and the shared records are not touched. When the portal shows "Update needed", the agent on this PC is older than the portal needs, and updating this way fixes it.
+
+## Uninstalling
+
+Settings → Apps → **Rootline Agent** → Uninstall. It stops the agent, removes the sign-in start and the tools' Python environments. Your settings (`%APPDATA%\Rootline`), your data folder and Python 3.12 stay.
