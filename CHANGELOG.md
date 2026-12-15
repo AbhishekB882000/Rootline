@@ -4,6 +4,11 @@ All notable changes to Rootline. The format follows [Keep a Changelog](https://k
 
 Finding IDs (A…, B…) refer to `docs/review/01_Review_Report.md`. Each phase's details are in `docs/implementation/reports/`.
 
+## [1.0.0-rc.5] - 2026-12-15
+
+### Fixed
+- The agent installer no longer offers "Install for all users". Choosing it asked for an administrator, and when the admin was another Windows account the agent was installed into that account's profile and started only when that account signed in, so the portal kept saying "Agent not running". It now always installs for the person running it, without admin rights. If you chose "all users" with 1.0.0-rc.4: uninstall Rootline Agent (Settings → Apps), then run this installer.
+
 ## [1.0.0-rc.4] - 2026-12-15
 
 The first release with the agent installer attached (the release builds of 1.0.0-rc.2 and rc.3 failed at the installer step).

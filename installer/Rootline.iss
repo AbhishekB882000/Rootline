@@ -24,8 +24,10 @@ DefaultDirName={localappdata}\Programs\Rootline
 DisableDirPage=auto
 DisableProgramGroupPage=yes
 DefaultGroupName=Rootline
+; Always for the user running it: no "install for all users" choice. That needs an admin, and
+; elevating as another account (e.g. the PC's admin) installed into THAT account's profile and
+; autostart, so the agent never ran for the person who installed it.
 PrivilegesRequired=lowest
-PrivilegesRequiredOverridesAllowed=dialog
 OutputDir={#OutputDir}
 OutputBaseFilename=Rootline-Setup-{#AppVersion}
 Compression=lzma2/max
