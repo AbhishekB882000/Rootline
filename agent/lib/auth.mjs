@@ -19,6 +19,14 @@ export const sha256 = (s) => createHash('sha256').update(s).digest('hex')
  *   windowsUser: string, audit: Function, showCode: (code: string, expiresAt: Date) => void,
  *   now?: () => number }} opts
  */
+/**
+ * CI smoke test only (P7 7.2): a fixed pairing code from ROOTLINE_AGENT_TEST_CODE, honoured only
+ * when NODE_ENV=test. A release never sets NODE_ENV, so codes stay random there.
+ */
+export function testCode(env = process.env) {
+  return env.NODE_ENV === 'test' && /^\d{6}$/.test(env.ROOTLINE_AGENT_TEST_CODE ?? '') ? env.ROOTLINE_AGENT_TEST_CODE : null
+}
+
 export function createAuth({ agentJson, saveAgentJson, configDir, windowsUser, audit, showCode, now = Date.now }) {
   let pending = null // { code, expires }
   let wrong = 0
@@ -45,7 +53,7 @@ export function createAuth({ agentJson, saveAgentJson, configDir, windowsUser, a
   async function pairStart() {
     rateLimit('start')
     checkLock()
-    const code = String(randomInt(0, 1_000_000)).padStart(6, '0')
+    const code = testCode() ?? String(randomInt(0, 1_000_000)).padStart(6, '0')
     pending = { code, expires: now() + CODE_TTL_MS }
     showCode(code, new Date(pending.expires))
     return { expiresInS: CODE_TTL_MS / 1000 }

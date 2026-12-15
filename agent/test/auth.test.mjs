@@ -151,3 +151,11 @@ test('a damaged roles.json grants the least (viewer)', async () => {
     await x.done()
   }
 })
+
+test('the fixed pairing code is honoured only with NODE_ENV=test', async () => {
+  const { testCode } = await import('../lib/auth.mjs')
+  assert.equal(testCode({ NODE_ENV: 'test', ROOTLINE_AGENT_TEST_CODE: '123456' }), '123456')
+  assert.equal(testCode({ ROOTLINE_AGENT_TEST_CODE: '123456' }), null)
+  assert.equal(testCode({ NODE_ENV: 'production', ROOTLINE_AGENT_TEST_CODE: '123456' }), null)
+  assert.equal(testCode({ NODE_ENV: 'test', ROOTLINE_AGENT_TEST_CODE: '12345x' }), null)
+})
