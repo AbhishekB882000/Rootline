@@ -1,20 +1,25 @@
 /**
- * Keeps the record store on disk through the Rootline agent (D3, A5-001):
+ * Keeps the record store saved (D3, A5-001), in one of two places (RECORDS_MODE):
  *
- * - start-up: agent connected and a data folder set → load {dataRoot}\portal\db.json; otherwise
- *   read-only on the last copy this browser saw (or the seed);
- * - first time on a PC: offer to copy the records this browser kept before 1.0, or to merge them;
+ * - cloud (the hosted portal): the shared records, /api/v1/db behind the Cloudflare Access login.
+ *   Signed in → load them; otherwise read-only on the last copy this browser saw. The agent on this
+ *   PC is still used for tools, and only looked for once this browser has connected to one;
+ * - agent (the local portal, `npm run dev`): agent connected and a data folder set → load
+ *   {dataRoot}\portal\db.json; otherwise read-only on the last copy this browser saw (or the seed);
+ *
+ * - first time: offer to copy the records this browser kept before 1.0, or to merge them;
  * - saving: 500 ms after a change, PUT with If-Match; a conflict with another tab or the other
  *   portal is merged when the two touched different records, otherwise the user reloads;
  * - any failure: changes are refused (rolled back) and a banner says why. Nothing is lost silently.
  */
-import { STORAGE_KEYS } from '@/config'
+import { RECORDS_MODE, STORAGE_KEYS } from '@/config'
 import { readStoredText, writeStored } from '@/lib/storage'
 import type { ActivityEvent } from '@/types'
 import {
   agentClient,
   AgentError,
   DbConflict,
+  getToken,
   refreshLnaPermission,
   type AgentState,
   type Role,
@@ -36,6 +41,11 @@ import {
   type WriteBlock,
 } from './db'
 import { applyBundledWorkbook } from './validationExcelService'
+import { cloudClient } from './cloudClient'
+
+/** Where the records are read and saved: the shared records online, or this PC through the agent. */
+const backend = RECORDS_MODE === 'cloud' ? cloudClient : agentClient
+export const CLOUD = RECORDS_MODE === 'cloud'
 
 export type SyncMode = 'loading' | 'disk' | 'readonly' | 'choose' | 'corrupt'
 
@@ -50,7 +60,10 @@ export interface SyncState {
   agent: AgentState
   /** Why records are read-only (mode readonly / corrupt). */
   reason: string
+  /** Who is changing records, and their role for them (cloud: the signed-in email; agent: the Windows user). */
   who: WhoAmI | null
+  /** The Windows user on this PC and their role there (data folder, tools), from the agent. */
+  pc: WhoAmI | null
   saving: boolean
   /** The last save failed: the NOT SAVED banner. */
   saveError: { message: string; fix: string } | null
@@ -66,7 +79,7 @@ const CACHE_KEY = STORAGE_KEYS.dbCache
 const LEGACY_KEY = STORAGE_KEYS.db
 
 let state: SyncState = {
-  mode: 'loading', agent: { kind: 'not_running' }, reason: '', who: null, saving: false, saveError: null, conflict: false, migration: null, backups: [],
+  mode: 'loading', agent: { kind: 'not_running' }, reason: '', who: null, pc: null, saving: false, saveError: null, conflict: false, migration: null, backups: [],
 }
 const listeners = new Set<() => void>()
 
@@ -97,6 +110,8 @@ export const BLOCKED_MESSAGE = "This browser blocked access to the agent on this
 
 export function agentStateMessage(a: AgentState): string {
   switch (a.kind) {
+    case 'unchecked':
+      return 'To launch tools on this PC, install the Rootline Agent, then click "Connect this PC".'
     case 'not_running':
       return NOT_RUNNING_MESSAGE
     case 'not_paired':
@@ -114,14 +129,20 @@ export function agentStateMessage(a: AgentState): string {
 
 // ------------------------------------------------------------------ write gate
 
-const ROLE_BLOCK: WriteBlock = { message: 'You have the viewer role on this PC, so you can’t change records.', fix: 'Ask a Rootline admin on this PC (listed in roles.json).' }
+/** Who to ask about roles, in the words of where the records are kept. */
+export const ASK_ADMIN = CLOUD ? 'Ask a Rootline admin (Settings → People and roles).' : 'Ask a Rootline admin on this PC (listed in roles.json).'
+
+const ROLE_BLOCK: WriteBlock = { message: `You have the viewer role${CLOUD ? '' : ' on this PC'}, so you can’t change records.`, fix: ASK_ADMIN }
+
+/** One line saying where records are kept, for banners and menus. */
+export const RECORDS_WHERE = CLOUD ? 'records are shared online (Rootline sign-in)' : 'records are saved on this PC through the Rootline agent'
 
 function block(): WriteBlock | null {
   switch (state.mode) {
     case 'loading':
       return { message: 'Records are still loading.', fix: 'Wait a moment and try again.' }
     case 'readonly':
-      return { message: `Read-only: records are saved on this PC through the Rootline agent. ${state.reason}`, fix: 'Fix that, then click Retry in the banner.' }
+      return { message: `Read-only: ${RECORDS_WHERE}. ${state.reason}`, fix: 'Fix that, then click Retry in the banner.' }
     case 'choose':
       return { message: 'Decide first what to do with the records found in this browser.', fix: 'Choose Copy or Skip in the dialog.' }
     case 'corrupt':
@@ -166,7 +187,7 @@ export async function flush(): Promise<void> {
   set({ saving: true })
   inFlight = (async () => {
     try {
-      etag = await agentClient.putDb(text, etag ?? '*')
+      etag = await backend.putDb(text, etag ?? '*')
       synced = JSON.parse(text) as Store
       writeStored(CACHE_KEY, text)
       set({ saveError: null })
@@ -176,7 +197,8 @@ export async function flush(): Promise<void> {
       } else {
         latest ??= text // keep it for Retry
         const e = err instanceof AgentError ? err : null
-        set({ saveError: { message: e?.message ?? (err as Error).message, fix: e?.fix || 'Check that the Rootline agent is running and the data folder is reachable, then click Retry.' } })
+        const fallback = CLOUD ? 'Check the internet connection, then click Retry.' : 'Check that the Rootline agent is running and the data folder is reachable, then click Retry.'
+        set({ saveError: { message: e?.message ?? (err as Error).message, fix: e?.fix || fallback } })
       }
     }
   })()
@@ -224,7 +246,7 @@ export function applyChanges(disk: Partial<Store>, local: Partial<Store>, change
 
 async function resolveConflict(text: string): Promise<void> {
   try {
-    const fresh = await agentClient.getDb()
+    const fresh = await backend.getDb()
     if (fresh === 'none' || !isStore(fresh.db)) throw new Error('records file missing')
     const local = JSON.parse(text) as Store
     const base = synced ?? emptyStore()
@@ -278,62 +300,90 @@ function becomeWritable(): void {
   applyBundledWorkbook().catch(() => undefined)
 }
 
+/** The agent on this PC, for tools. Cloud mode looks for it only once this browser has connected to one. */
+async function detectAgent(): Promise<{ agent: AgentState; pc: WhoAmI | null }> {
+  if (CLOUD && !getToken()) return { agent: { kind: 'unchecked' }, pc: null }
+  await refreshLnaPermission()
+  const agent = await agentClient.health()
+  const pc = agent.kind === 'connected' ? await agentClient.whoami().catch(() => null) : null
+  return { agent, pc }
+}
+
 /** Load the records. Safe to call again (Retry, after pairing or choosing the data folder). */
 export async function initStore(): Promise<void> {
   configureSaving(block, onBatch)
   clearTimeout(timer)
   latest = null
   set({ mode: 'loading', saveError: null, conflict: false, migration: null, backups: [] })
-  await refreshLnaPermission()
-  const agent = await agentClient.health()
-  let who: WhoAmI | null = null
-  if (agent.kind === 'connected') who = await agentClient.whoami().catch(() => null)
-  setCurrentUser(who?.windowsUser ?? null)
-  set({ agent, who })
 
-  if (agent.kind === 'connected' && agent.dataRootSet && agent.dataRootOk) {
-    try {
-      const found = await agentClient.getDb()
-      const legacy = readLegacy()
-      if (found === 'none') {
-        etag = null
-        synced = emptyStore()
-        if (legacy && recordCount(legacy) > 0) {
-          loadInto(legacy)
-          set({ mode: 'choose', migration: { kind: 'copy', count: recordCount(legacy) } })
-        } else {
-          loadInto({})
-          becomeWritable()
-        }
-      } else {
-        const data = isStore(found.db) ? found.db : {}
-        etag = found.etag
-        synced = { ...emptyStore(), ...structuredClone(data) } as Store
-        const changed = loadInto(data)
-        writeStored(CACHE_KEY, JSON.stringify(db))
-        becomeWritable()
-        if (legacy && recordCount(legacy) > 0) set({ migration: { kind: 'merge', count: recordCount(legacy) } })
-        if (changed) persist() // built-in tools added or corrected
-      }
-      onRecordsReplaced()
-      return
-    } catch (err) {
-      if (err instanceof AgentError && err.code === 'db_corrupt') {
-        loadInto(readCache() ?? {})
-        const backups = Array.isArray(err.body.backups) ? (err.body.backups as string[]) : []
-        set({ mode: 'corrupt', reason: err.message, backups })
-        onRecordsReplaced()
-        return
-      }
+  if (CLOUD) {
+    const [{ agent, pc }, me] = await Promise.all([detectAgent(), cloudClient.me().catch((err: unknown) => err as Error)])
+    const who: WhoAmI | null = me instanceof Error ? null : { windowsUser: me.user, displayName: me.displayName, role: me.role }
+    setCurrentUser(who?.windowsUser ?? null)
+    set({ agent, who, pc })
+    if (me instanceof Error) {
       loadInto(readCache() ?? readLegacy() ?? {})
-      set({ mode: 'readonly', reason: err instanceof Error ? err.message : String(err) })
+      const fix = me instanceof AgentError && me.fix ? ` ${me.fix}` : ''
+      set({ mode: 'readonly', reason: `${me.message}${fix}` })
       onRecordsReplaced()
       return
     }
+    await loadRecords()
+    return
+  }
+
+  const { agent, pc } = await detectAgent()
+  setCurrentUser(pc?.windowsUser ?? null)
+  set({ agent, who: pc, pc })
+  if (agent.kind === 'connected' && agent.dataRootSet && agent.dataRootOk) {
+    await loadRecords()
+    return
   }
   loadInto(readCache() ?? readLegacy() ?? {})
   set({ mode: 'readonly', reason: agentStateMessage(agent) })
   onRecordsReplaced()
+}
+
+/** Reads the records from the backend into the store (or explains why it can't). */
+async function loadRecords(): Promise<void> {
+  try {
+    const found = await backend.getDb()
+    const legacy = readLegacy()
+    if (found === 'none') {
+      etag = null
+      synced = emptyStore()
+      if (legacy && recordCount(legacy) > 0) {
+        loadInto(legacy)
+        set({ mode: 'choose', migration: { kind: 'copy', count: recordCount(legacy) } })
+      } else {
+        loadInto({})
+        becomeWritable()
+      }
+    } else {
+      const data = isStore(found.db) ? found.db : {}
+      etag = found.etag
+      synced = { ...emptyStore(), ...structuredClone(data) } as Store
+      const changed = loadInto(data)
+      writeStored(CACHE_KEY, JSON.stringify(db))
+      becomeWritable()
+      if (legacy && recordCount(legacy) > 0) set({ migration: { kind: 'merge', count: recordCount(legacy) } })
+      if (changed) persist() // built-in tools added or corrected
+    }
+    onRecordsReplaced()
+    return
+  } catch (err) {
+    if (err instanceof AgentError && err.code === 'db_corrupt') {
+      loadInto(readCache() ?? {})
+      const backups = Array.isArray(err.body.backups) ? (err.body.backups as string[]) : []
+      set({ mode: 'corrupt', reason: err.message, backups })
+      onRecordsReplaced()
+      return
+    }
+    loadInto(readCache() ?? readLegacy() ?? {})
+    const fix = err instanceof AgentError && err.fix ? ` ${err.fix}` : ''
+    set({ mode: 'readonly', reason: err instanceof Error ? `${err.message}${fix}` : String(err) })
+    onRecordsReplaced()
+  }
 }
 
 const today = () => new Date().toISOString().slice(0, 10)
@@ -416,6 +466,32 @@ export async function migrateMerge(): Promise<number> {
   return imported.length
 }
 
+/**
+ * Cloud mode: "Copy records from this PC". The records this PC kept in its data folder (before the
+ * shared records, or from the local portal) join the shared records, merged like an import: matched
+ * by id, the newer one kept, nothing deleted. Returns how many were added or updated.
+ */
+export async function copyFromPc(): Promise<number> {
+  if (!CLOUD) throw new Error('Records are already kept on this PC.')
+  const b = block()
+  if (b) throw new Error(`${b.message} ${b.fix}`)
+  const found = await agentClient.getDb()
+  if (found === 'none' || !isStore(found.db)) return 0
+  const { merged, imported } = mergeStores(db, found.db)
+  if (!imported.length) return 0
+  loadInto(merged)
+  const at = nowIso()
+  for (const { key, id } of imported) {
+    const type = ENTITY_OF[key]
+    if (type) db.activity.push({ id: nextId('act'), at, actor: CURRENT_USER, entity: { type, id }, action: 'imported', summary: `Copied from the records on PC ${state.agent.kind === 'connected' ? state.agent.host : ''}`.trim() })
+  }
+  latest = JSON.stringify(db)
+  await flush()
+  onRecordsReplaced()
+  if (state.saveError) throw new Error(`NOT SAVED: ${state.saveError.message}`)
+  return imported.length
+}
+
 /** "Keep separate": don't merge; the browser's old records are kept aside. */
 export function migrateDismiss(): void {
   retireLegacy('skipped')
@@ -429,7 +505,7 @@ export function migrateDismiss(): void {
 export async function refreshIfChanged(): Promise<boolean> {
   if (state.mode !== 'disk' || latest !== null || inFlight || state.saveError || state.conflict) return false
   try {
-    const fresh = await agentClient.getDb()
+    const fresh = await backend.getDb()
     if (fresh === 'none' || fresh.etag === etag || !isStore(fresh.db) || latest !== null || inFlight) return false
     etag = fresh.etag
     synced = { ...emptyStore(), ...structuredClone(fresh.db) } as Store
@@ -444,7 +520,7 @@ export async function refreshIfChanged(): Promise<boolean> {
 
 /** Admin: restore the records file from a backup, then load it. */
 export async function restoreFromBackup(from: string): Promise<void> {
-  await agentClient.restoreDb(from)
+  await backend.restoreDb(from)
   await initStore()
 }
 
@@ -455,5 +531,5 @@ export function resetSyncForTests(): void {
   latest = null
   inFlight = null
   clearTimeout(timer)
-  state = { mode: 'loading', agent: { kind: 'not_running' }, reason: '', who: null, saving: false, saveError: null, conflict: false, migration: null, backups: [] }
+  state = { mode: 'loading', agent: { kind: 'not_running' }, reason: '', who: null, pc: null, saving: false, saveError: null, conflict: false, migration: null, backups: [] }
 }

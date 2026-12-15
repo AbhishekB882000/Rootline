@@ -9,23 +9,24 @@ import { Fact } from '@/components/ui/Fact'
 import { Badge } from '@/components/ui/Badge'
 import { downloadBackup } from '@/lib/backup'
 import { agentClient } from '@/services/agentClient'
-import { initStore } from '@/services/storeSync'
+import { CLOUD, initStore } from '@/services/storeSync'
 import { chipFor } from '@/features/agent/agentState'
 import { PairDialog } from '@/features/agent/PairDialog'
-import { useIsAdmin, useSync } from '@/features/agent/hooks'
+import { useIsPcAdmin, useSync } from '@/features/agent/hooks'
+import { CloudBackupsPanel, PeoplePanel } from './CloudPanels'
 
 const MODE_TEXT = {
   loading: 'Loading…',
-  disk: 'Saved on this PC (data folder) through the Rootline agent',
+  disk: CLOUD ? 'Shared online: everyone signed in sees the same records' : 'Saved on this PC (data folder) through the Rootline agent',
   readonly: 'Read-only',
   choose: 'Waiting for your choice (records found in this browser)',
   corrupt: 'Damaged records file: restore needed',
 } as const
 
-/** This PC: the agent connection, who you are, the data folder, the records. */
+/** This PC: the agent connection, who you are, the data folder, the records (and, shared: people and backups). */
 export default function SettingsPage() {
   const s = useSync()
-  const admin = useIsAdmin()
+  const admin = useIsPcAdmin()
   const client = useQueryClient()
   const connected = s.agent.kind === 'connected'
   const { data: root, refetch } = useQuery({ queryKey: ['agent', 'data-root'], queryFn: () => agentClient.dataRoot(), enabled: connected })
@@ -63,18 +64,18 @@ export default function SettingsPage() {
 
   return (
     <>
-      <PageHeader title="Settings" meta="This PC's Rootline agent, the data folder and your records" />
+      <PageHeader title="Settings" meta={CLOUD ? 'The shared records, and this PC’s Rootline agent and data folder' : "This PC's Rootline agent, the data folder and your records"} />
       {error && (
         <p role="alert" className="mb-3 rounded-md border border-danger bg-danger-soft px-3 py-2 text-xs text-danger-ink">
           {error}
         </p>
       )}
       <div className="grid gap-3 lg:grid-cols-2">
-        <Panel title="This PC" info="The Rootline agent launches tools and keeps your records on this PC">
+        <Panel title="This PC" info={CLOUD ? 'The Rootline agent launches tools on this PC and saves their test data in the data folder' : 'The Rootline agent launches tools and keeps your records on this PC'}>
           <div className="mb-3 flex flex-wrap items-center gap-2">
             <Badge tone={chip.tone}>{chip.label}</Badge>
             <span className="ml-auto flex gap-2">
-              {s.agent.kind === 'not_paired' && (
+              {(s.agent.kind === 'not_paired' || s.agent.kind === 'unchecked') && (
                 <Button size="sm" variant="primary" onClick={() => setPairing(true)}>
                   <Link2 className="size-3.5" aria-hidden />
                   Connect this PC
@@ -86,7 +87,7 @@ export default function SettingsPage() {
                   Unpair
                 </Button>
               )}
-              {!connected && (
+              {!connected && s.agent.kind !== 'unchecked' && (
                 <Button size="sm" disabled={busy !== ''} onClick={act('retry', initStore)}>
                   <RefreshCw className="size-3.5" aria-hidden />
                   Retry
@@ -97,12 +98,12 @@ export default function SettingsPage() {
           <dl className="grid grid-cols-2 gap-3">
             <Fact label="Portal version">v{APP_VERSION}</Fact>
             <Fact label="Agent version">{'version' in s.agent ? `v${s.agent.version}` : s.agent.kind === 'too_old' ? `v${s.agent.have}` : '—'}</Fact>
-            <Fact label="Windows user">{s.who?.windowsUser ?? '—'}</Fact>
-            <Fact label="Role on this PC">{s.who?.role ?? '—'}</Fact>
+            <Fact label="Windows user">{s.pc?.windowsUser ?? '—'}</Fact>
+            <Fact label="Role on this PC">{s.pc?.role ?? '—'}</Fact>
           </dl>
         </Panel>
 
-        <Panel title="Data folder" info="All test data and the portal's records are saved here">
+        <Panel title="Data folder" info={CLOUD ? 'Test data from the tools is saved here, on this PC' : "All test data and the portal's records are saved here"}>
           <dl className="grid gap-3">
             <Fact label="Folder">
               <span className="break-all font-mono text-2xs">{root?.path ?? (connected ? 'Not set' : '—')}</span>
@@ -133,8 +134,12 @@ export default function SettingsPage() {
               Export backup (JSON)
             </Button>
           </div>
-          <p className="mt-2 text-2xs text-fg-muted">The agent also keeps the last 3 saves and one backup a day for 14 days in the data folder (portal folder).</p>
+          <p className="mt-2 text-2xs text-fg-muted">
+            {CLOUD ? 'The last 3 saves and one backup a day for 14 days are kept with the shared records (Backups).' : 'The agent also keeps the last 3 saves and one backup a day for 14 days in the data folder (portal folder).'}
+          </p>
         </Panel>
+        {CLOUD && <CloudBackupsPanel />}
+        {CLOUD && <PeoplePanel />}
       </div>
       {pairing && <PairDialog onClose={() => setPairing(false)} />}
     </>

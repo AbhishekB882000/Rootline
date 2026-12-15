@@ -6,7 +6,7 @@ import { defineConfig } from 'vitest/config'
 export default defineConfig({
   test: {
     environment: 'node',
-    include: ['src/**/*.test.ts'],
+    include: ['src/**/*.test.ts', 'worker/**/*.test.ts'],
   },
   define: { __APP_VERSION__: JSON.stringify('0.0.0-test') },
   resolve: { alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) } },

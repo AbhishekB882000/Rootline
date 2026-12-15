@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Loader2 } from 'lucide-react'
+import { AGENT_DOWNLOAD_URL } from '@/config'
 import { agentClient } from '@/services/agentClient'
 import { initStore } from '@/services/storeSync'
 import { Modal } from '@/components/ui/Modal'
@@ -12,13 +13,18 @@ export function PairDialog({ onClose }: { onClose: () => void }) {
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [started, setStarted] = useState(false)
+  const [notRunning, setNotRunning] = useState(false)
 
   useEffect(() => {
     let cancelled = false
     agentClient
       .pairStart()
       .then(() => !cancelled && setStarted(true))
-      .catch((err: Error & { fix?: string }) => !cancelled && setError(`${err.message} ${err.fix ?? ''}`.trim()))
+      .catch((err: Error & { fix?: string; code?: string }) => {
+        if (cancelled) return
+        setError(`${err.message} ${err.fix ?? ''}`.trim())
+        setNotRunning(err.code === 'not_running')
+      })
     return () => {
       cancelled = true
     }
@@ -75,6 +81,19 @@ export function PairDialog({ onClose }: { onClose: () => void }) {
       {error && (
         <p role="alert" className="mt-2 text-2xs text-danger-ink">
           {error}
+        </p>
+      )}
+      {notRunning && (
+        <p className="mt-2 text-2xs text-fg-muted">
+          No Rootline Agent on this PC yet?{' '}
+          {AGENT_DOWNLOAD_URL ? (
+            <a href={AGENT_DOWNLOAD_URL} target="_blank" rel="noopener noreferrer" className="font-medium text-accent-strong hover:underline">
+              Download the installer
+            </a>
+          ) : (
+            'Ask your Rootline admin for the installer'
+          )}
+          , run it, then open this dialog again. You only need the agent to launch tools; records work without it.
         </p>
       )}
     </Modal>

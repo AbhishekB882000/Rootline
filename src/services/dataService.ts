@@ -1,5 +1,5 @@
 import { assertWritable, db, displayName, isStore, loadInto, persist, replaceStore, respond, saveUser, STORE_KEYS, type Store } from './db'
-import { mergeStores, role } from './storeSync'
+import { ASK_ADMIN, mergeStores, role } from './storeSync'
 
 export interface DataStats {
   records: number
@@ -9,12 +9,12 @@ export interface DataStats {
 
 export type ImportMode = 'merge' | 'replace'
 
-/** Only an admin on this PC may replace or erase all records (checked by the agent's roles.json). */
+/** Only a records admin may replace or erase all records (the agent's roles.json, or the shared records' roles). */
 function requireAdmin(what: string): void {
-  if (role() !== 'admin') throw new Error(`${what} needs the admin role on this PC. Ask a Rootline admin (listed in roles.json).`)
+  if (role() !== 'admin') throw new Error(`${what} needs the admin role. ${ASK_ADMIN}`)
 }
 
-/** Backup, import and erase. The records themselves live on this PC's disk, through the agent. */
+/** Backup, import and erase. The records themselves are saved by storeSync (shared online, or this PC). */
 export const dataService = {
   stats(): Promise<DataStats> {
     const records = STORE_KEYS.filter((k) => k !== 'activity').reduce((n, k) => n + db[k].length, 0)

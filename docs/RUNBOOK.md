@@ -1,6 +1,20 @@
 # Rootline runbook
 
-For the project owner and whoever looks after Rootline releases: how to roll back, and what to check each week.
+For the project owner and whoever looks after Rootline releases: the shared records' login, how to roll back, and what to check each week.
+
+## Shared records: the login (do this once)
+
+The hosted portal keeps everyone's records online (a Durable Object of the `rootline` Worker, behind `/api/v1`). Until the Cloudflare Access login is set up, that API answers 503 `login_not_set_up` and the hosted portal is read-only for everyone: records are never open to anyone with the link.
+
+1. **Turn on Access for the Worker.** Cloudflare dashboard → Workers & Pages → `rootline` → Settings → Domains & Routes → `workers.dev` → **Enable Cloudflare Access** (on a custom domain: Zero Trust → Access → Applications → Add → Self-hosted, for that hostname). If Zero Trust asks for a team name and plan, pick a team name and the Free plan (up to 50 users).
+2. **Say who may sign in.** Edit the Access application's policy: Action **Allow**, Include → **Emails ending in** `@yourcompany.com` (or **Emails** for named people). Login method: **One-time PIN** works with any email; add your company's identity provider later if you have one.
+3. **Copy two values.** The dialog that appears when you enable Access shows them: `TEAM_DOMAIN` (e.g. `https://myteam.cloudflareaccess.com`) and `POLICY_AUD` (a long hex string, the application's AUD tag). Later you find them in Zero Trust → Access → Applications → the application → Additional settings.
+4. **Put them in `wrangler.jsonc`** (`vars.ACCESS_TEAM_DOMAIN` = the team domain, with or without `https://`; `vars.ACCESS_AUD` = the AUD tag; they are not secrets), commit, and deploy (a release tag, or `npx wrangler deploy` after a hosted build). The Worker checks every request's Access token against them: the signature, this application's audience and the expiry.
+5. **Sign in first.** The first person to sign in becomes the records admin. Open the portal, then Settings → **People and roles** to name other admins and viewers; everyone else who can sign in is a tester.
+
+To check: open `https://<portal>/api/v1/me` in a private window. Without signing in Access shows its login page; signed in, it shows your email and role.
+
+People who used Rootline before the shared records: each opens the hosted portal on their bench PC, connects the agent (**Connect this PC**), and chooses **Copy records from this PC…** in the user menu. Records are merged by id, the newer one is kept, nothing is deleted. Records in a browser's storage from before 1.0 are offered for copying on first load, as before.
 
 ## Rollback
 
@@ -8,7 +22,8 @@ For the project owner and whoever looks after Rootline releases: how to roll bac
 |---|---|
 | Hosted portal | Cloudflare dashboard → Workers & Pages → `rootline` → Deployments → roll back to the previous version. Or, in GitHub Actions, open the Release run of the previous tag and re-run its `deploy-hosted` job (it needs approval for the `production` environment; this works while that run's artifacts are kept, 90 days by default). Local portals are not affected. |
 | Agent or tools on a PC | Unzip the previous release zip next to the current one and run its `Rootline.bat`. Settings (`%APPDATA%\Rootline`) and the data folder are outside the zip, so they are not touched. If the previous agent is older than the hosted portal's `MIN_AGENT_VERSION`, roll the hosted portal back too, or use the local portal from the old zip. |
-| Portal records | The agent keeps `db.json.bak1`–`bak3` (the last three saves) and `backup-YYYY-MM-DD.json` (one a day, 14 kept) in `{dataRoot}\portal\`. When `db.json` can't be read, the portal shows a recovery dialog listing them, and an admin clicks **Restore** on one (it calls `POST /v1/db/restore`); the damaged file is kept as `db.json.corrupt-<time>`. To go back to an older copy while `db.json` is still readable, close the portals, rename `db.json` aside and copy the backup in its place as `db.json`. |
+| Shared records (hosted portal) | Settings → **Backups** lists `bak1`–`bak3` (the last three saves) and `backup-YYYY-MM-DD` (the first save of each day, 14 kept). An admin clicks **Restore**: the records go back to that save for everyone, and what was there becomes `bak1`, so a restore can itself be undone. Rolling the Worker back (above) does not change the records. |
+| Records on a PC (local portal) | The agent keeps `db.json.bak1`–`bak3` (the last three saves) and `backup-YYYY-MM-DD.json` (one a day, 14 kept) in `{dataRoot}\portal\`. When `db.json` can't be read, the portal shows a recovery dialog listing them, and an admin clicks **Restore** on one (it calls `POST /v1/db/restore`); the damaged file is kept as `db.json.corrupt-<time>`. To go back to an older copy while `db.json` is still readable, close the portals, rename `db.json` aside and copy the backup in its place as `db.json`. |
 | Settings after a schema change | Each `schemaVersion` bump must come with an older-reader test (the old version ignores keys it doesn't know). If a new version wrote something the old one can't read, restore `%APPDATA%\Rootline\config.json.bak`. |
 
 After any rollback, write what happened and why in the release's GitHub issue, and add a `release-blocker` label until the fix is released.
@@ -31,4 +46,4 @@ Also count `launch` lines with `result` other than `ok`: they are tools that fai
 
 ## Planning the next release
 
-From the future-risk register in the review: R4 (a shared team database, which also gives proper per-person login in place of per-Windows-account roles), R6 (local-first writing with sync to network shares), R1 (a "new tool" template and checklist built on `tools.json` and `rootline_common`). The agent's own update check (reading `agent/latest.json`) is also still to do.
+From the future-risk register in the review: R4 is done for the hosted portal (shared records with a per-person Access login; the local portal still keeps records on its PC), R6 (local-first writing with sync to network shares), R1 (a "new tool" template and checklist built on `tools.json` and `rootline_common`). The agent's own update check (reading `agent/latest.json`) is also still to do.

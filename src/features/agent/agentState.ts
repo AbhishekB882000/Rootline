@@ -4,6 +4,8 @@ import { BLOCKED_MESSAGE, NOT_RUNNING_MESSAGE } from '@/services/storeSync'
 
 export function chipFor(a: AgentState): { tone: Tone; label: string } {
   switch (a.kind) {
+    case 'unchecked':
+      return { tone: 'neutral', label: 'No agent connected' }
     case 'not_running':
       return { tone: 'neutral', label: 'Agent not running' }
     case 'not_paired':
@@ -20,6 +22,8 @@ export function chipFor(a: AgentState): { tone: Tone; label: string } {
 /** Why Launch is disabled in this agent state, or null when it can be used. */
 export function launchBlockedMessage(a: AgentState): string | null {
   switch (a.kind) {
+    case 'unchecked':
+      return 'To launch tools on this PC, install the Rootline Agent, then click "Connect this PC".'
     case 'not_running':
       return NOT_RUNNING_MESSAGE
     case 'not_paired':

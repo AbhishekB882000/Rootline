@@ -1,7 +1,27 @@
-// The hosted portal on Cloudflare Workers (static assets). Deployed only by the release
-// workflow (.github/workflows/release.yml), after approval in the "production" environment.
+// The hosted portal on Cloudflare Workers: the built portal (static assets, dist-hosted/) and the
+// shared records API (worker/index.ts, /api/v1/*) with the records in one Durable Object.
+// Deployed by the release workflow (.github/workflows/release.yml) after approval in the
+// "production" environment, or by hand with `npx wrangler deploy` after a hosted build.
 {
   "name": "rootline",
+  "main": "worker/index.ts",
   "compatibility_date": "2026-12-01",
-  "assets": { "directory": "./dist-hosted", "not_found_handling": "single-page-application" }
+  "assets": {
+    "directory": "./dist-hosted",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    // Only the API runs the Worker; every page and file is served straight from the assets.
+    "run_worker_first": ["/api/*"]
+  },
+  "durable_objects": {
+    "bindings": [{ "name": "RECORDS", "class_name": "RecordsStore" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["RecordsStore"] }],
+  "vars": {
+    // The Cloudflare Access login (docs/RUNBOOK.md, "Shared records: the login"). Not secrets.
+    // While either is empty the records API answers 503 and the portal is read-only.
+    "ACCESS_TEAM_DOMAIN": "",
+    "ACCESS_AUD": ""
+  },
+  "observability": { "enabled": true }
 }

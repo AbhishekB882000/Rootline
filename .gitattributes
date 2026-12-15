@@ -30,6 +30,8 @@ archive/** export-ignore
 agent/test export-ignore
 agent/test/** export-ignore
 src/**/*.test.ts export-ignore
+worker/**/*.test.ts export-ignore
+worker/testing.ts export-ignore
 Test_Automation/**/tests export-ignore
 Test_Automation/**/tests/** export-ignore
 docs/review export-ignore

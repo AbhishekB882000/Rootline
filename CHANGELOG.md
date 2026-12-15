@@ -4,6 +4,16 @@ All notable changes to Rootline. The format follows [Keep a Changelog](https://k
 
 Finding IDs (A…, B…) refer to `docs/review/01_Review_Report.md`. Each phase's details are in `docs/implementation/reports/`.
 
+## [Unreleased]
+
+### Added
+- Shared records on the hosted portal: tasks, issues, test plans and the rest are kept online (`worker/`: a Durable Object behind `/api/v1` on the `rootline` Worker) with the same ETag saving, conflict merge and backups (last 3 saves, 14 daily) as on a PC. Only the URL is needed to use records; nothing is installed. The API is off (503) until the Cloudflare Access login is set up, and checks every request's Access token (signature, audience, expiry). Roles for the shared records (first sign-in is admin; Settings → People and roles), admin restore in Settings → Backups, and **Copy records from this PC…** to merge a PC's records in.
+- `Rootline-Setup-<version>.exe`: a per-user installer (no admin rights) for PCs that run tests. It installs the agent, tools, local portal and portable Node, installs Python 3.12 for the user if missing (python.org installer, pinned SHA256 and signature checked at build time), starts the agent at sign-in and opens the portal. Built by `scripts/build_installer.py` (Inno Setup) and attached to each release.
+
+### Changed
+- The hosted portal does not look for an agent on `127.0.0.1` until the browser has paired with one, so people who only use records get no local-network prompt. "Connect this PC" and the Tools page link to the installer.
+- The local portal (`http://localhost:5173`) still keeps its records on its PC, for working offline.
+
 ## [1.0.0-rc.1] - 2026-12-15
 
 The release candidate for 1.0.0: the review's correction plan, Phases 0 to 7. Phase 8 (deploy and fresh-machine acceptance) signs it off; 1.0.0 is then tagged from the same code with only this heading and `VERSION` changed.

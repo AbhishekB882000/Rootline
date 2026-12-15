@@ -8,18 +8,35 @@
 
 declare const __APP_VERSION__: string | undefined
 
-type Env = Partial<Record<'VITE_LOCAL_AGENT_URL' | 'VITE_DEPLOY_MODE' | 'VITE_MIN_AGENT_VERSION' | 'VITE_AGENT_DOWNLOAD_URL', string>>
-const env: Env = (import.meta as { env?: Env }).env ?? {}
+type Env = Partial<Record<'VITE_LOCAL_AGENT_URL' | 'VITE_DEPLOY_MODE' | 'VITE_MIN_AGENT_VERSION' | 'VITE_AGENT_DOWNLOAD_URL' | 'VITE_RECORDS', string>>
+// `import.meta.env` written out in full, so Vite (build) and Vitest (vi.stubEnv) both replace it;
+// under tsx it is undefined.
+const meta = import.meta.env as (Env & { PROD?: boolean }) | undefined
+const env: Env = meta ?? {}
+const PROD_BUILD = meta?.PROD === true
 
 /** The portal's version, e.g. `1.0.0-rc.1`. */
 export const APP_VERSION: string = typeof __APP_VERSION__ === 'string' ? __APP_VERSION__ : '0.0.0-dev'
 
 /**
- * `hosted`: the build served from the shared URL, which reaches tools and records through the
- * local agent only. `local`: the same build served by `serve.mjs` on the engineer's PC.
+ * `hosted`: the build served from the shared URL (Cloudflare): shared records online, tools through
+ * the agent on each PC. `local`: the same build served by `serve.mjs` on the engineer's PC.
  */
 export type DeployMode = 'hosted' | 'local'
 export const DEPLOY_MODE: DeployMode = env.VITE_DEPLOY_MODE === 'local' ? 'local' : 'hosted'
+
+/**
+ * Where records are kept. `cloud`: the shared records of the hosted portal (/api/v1, a Durable
+ * Object behind the Cloudflare Access login), the same for everyone. `agent`: this PC's data folder
+ * through the agent ({dataRoot}\portal\db.json): the local portal, and `npm run dev`.
+ * VITE_RECORDS overrides; otherwise a production hosted build uses cloud.
+ */
+export type RecordsMode = 'cloud' | 'agent'
+export const RECORDS_MODE: RecordsMode =
+  env.VITE_RECORDS === 'cloud' ? 'cloud' : env.VITE_RECORDS === 'agent' ? 'agent' : PROD_BUILD && DEPLOY_MODE === 'hosted' ? 'cloud' : 'agent'
+
+/** The shared records API, on the hosted portal's own origin. */
+export const RECORDS_API = '/api/v1'
 
 /** The Rootline agent on this PC: the portal's only local API (D1). */
 export const AGENT_URL: string = (env.VITE_LOCAL_AGENT_URL || 'http://127.0.0.1:47800').replace(/\/+$/, '')
@@ -30,7 +47,7 @@ export const MIN_AGENT_API = 1
 /** The oldest agent release this portal works with. */
 export const MIN_AGENT_VERSION: string = env.VITE_MIN_AGENT_VERSION || '1.0.0-rc.1'
 
-/** Where to download a newer agent (the release page). Set by the release build; empty = no link. */
+/** Where to download the agent installer (the release page). Set by the release build; empty = no link. */
 export const AGENT_DOWNLOAD_URL: string = env.VITE_AGENT_DOWNLOAD_URL || ''
 
 /** Every localStorage key the portal uses, in one place. */

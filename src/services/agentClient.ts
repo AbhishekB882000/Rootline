@@ -7,6 +7,8 @@ import { AGENT_URL, MIN_AGENT_API, MIN_AGENT_VERSION, STORAGE_KEYS } from '@/con
 import { readStoredText, writeStored } from '@/lib/storage'
 
 export type AgentState =
+  /** Not looked for: this browser never connected to an agent (hosted portal, shared records). */
+  | { kind: 'unchecked' }
   | { kind: 'not_running' }
   | { kind: 'not_paired'; host: string; version: string }
   | { kind: 'too_old'; have: string; need: string }

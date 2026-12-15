@@ -6,7 +6,7 @@ import { Button } from '@/components/ui/Button'
 import { downloadBackup } from '@/lib/backup'
 import { cn } from '@/lib/cn'
 import { agentClient } from '@/services/agentClient'
-import { flush, initStore } from '@/services/storeSync'
+import { flush, initStore, RECORDS_WHERE } from '@/services/storeSync'
 import { useSync } from '@/features/agent/hooks'
 
 /** One banner. It stays while its condition is true; there is no close button (B9-001). */
@@ -113,7 +113,7 @@ export function PersistentBanners() {
             </>
           }
         >
-          Read-only: records are saved on this PC through the Rootline agent. {s.reason}
+          Read-only: {RECORDS_WHERE}. {s.reason}
         </PersistentBanner>
       )}
     </>

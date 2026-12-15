@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState, type ChangeEvent } from 'react'
 import { Link, useNavigate } from 'react-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { ChevronDown, Download, HardDrive, Link2, Pencil, Settings, Trash2, Unlink, Upload } from 'lucide-react'
+import { ChevronDown, CloudUpload, Download, HardDrive, Link2, Pencil, Settings, Trash2, Unlink, Upload } from 'lucide-react'
 import { APP_VERSION } from '@/config'
 import { CURRENT_USER, dataService } from '@/services'
 import { agentClient } from '@/services/agentClient'
-import { initStore } from '@/services/storeSync'
+import { CLOUD, copyFromPc, initStore } from '@/services/storeSync'
 import { Button } from '@/components/ui/Button'
 import { Modal } from '@/components/ui/Modal'
 import { Field, TextInput } from '@/components/ui/form'
@@ -16,7 +16,10 @@ import { PairDialog } from '@/features/agent/PairDialog'
 const initials = (name: string) =>
   (name.trim().split(/\s+/).length > 1 ? name.trim().split(/\s+/).map((w) => w[0]).join('') : name.trim().replace(/^.*\\/, '')).slice(0, 2).toUpperCase()
 
-/** User button: who you are on this PC, the agent connection, and the records menu. */
+/** Where "all records" are, for confirmations. */
+const ALL_RECORDS = CLOUD ? 'ALL shared records (everyone’s)' : 'ALL records on this PC'
+
+/** User button: who you are, the agent connection on this PC, and the records menu. */
 export function UserMenu() {
   const navigate = useNavigate()
   const client = useQueryClient()
@@ -63,7 +66,7 @@ export function UserMenu() {
 
   const runImport = async (mode: 'merge' | 'replace') => {
     if (!importing) return
-    if (mode === 'replace' && !window.confirm(`Replace ALL records on this PC with "${importing.name}"? Export a backup first if you need the current records.`)) return
+    if (mode === 'replace' && !window.confirm(`Replace ${ALL_RECORDS} with "${importing.name}"? Export a backup first if you need the current records.`)) return
     try {
       const s = await dataService.importJson(importing.text, mode)
       setMessage(`${mode === 'merge' ? 'Merged' : 'Imported'} ${importing.name}: ${s.records} records now.`)
@@ -93,6 +96,19 @@ export function UserMenu() {
     setRenaming(false)
   }
 
+  const copyPc = async () => {
+    setOpen(false)
+    const host = sync.agent.kind === 'connected' ? sync.agent.host : 'this PC'
+    if (!window.confirm(`Copy the records kept on ${host} into the shared records? They are merged: matched by id, the newer one is kept, nothing is deleted.`)) return
+    try {
+      const n = await copyFromPc()
+      setMessage(n ? `Copied ${n} records from ${host}.` : `Nothing new to copy from ${host}.`)
+      refreshAll()
+    } catch (err) {
+      setMessage((err as Error).message)
+    }
+  }
+
   const unpair = async () => {
     setOpen(false)
     try {
@@ -105,10 +121,15 @@ export function UserMenu() {
   const item = 'flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left text-xs text-fg hover:bg-surface-2 disabled:cursor-not-allowed disabled:opacity-50'
   const where =
     sync.mode === 'disk'
-      ? 'Records are saved on this PC (data folder) through the Rootline agent'
+      ? CLOUD
+        ? 'Records are shared online'
+        : 'Records are saved on this PC (data folder) through the Rootline agent'
       : sync.mode === 'readonly'
-        ? 'Read-only: the Rootline agent or the data folder is not available'
+        ? CLOUD
+          ? 'Read-only: the shared records can’t be reached or you are not signed in'
+          : 'Read-only: the Rootline agent or the data folder is not available'
         : 'Records are not loaded yet'
+  const canCopyPc = CLOUD && writable && sync.agent.kind === 'connected' && sync.agent.dataRootSet && sync.agent.dataRootOk
 
   return (
     <div ref={ref} className="relative">
@@ -132,15 +153,21 @@ export function UserMenu() {
               {where}
               {stats && ` (${stats.records} records, ${stats.sizeKb} KB)`}.
               <br />
-              Signed in on this PC as <span className="font-medium text-fg">{CURRENT_USER}</span>
+              Signed in {CLOUD ? '' : 'on this PC '}as <span className="font-medium text-fg">{CURRENT_USER}</span>
               {sync.who && ` (${sync.who.role})`}.
+              {CLOUD && sync.pc && (
+                <>
+                  <br />
+                  This PC: {sync.pc.windowsUser} ({sync.pc.role}).
+                </>
+              )}
             </p>
           </div>
           <Link to="/settings" role="menuitem" className={item} onClick={() => setOpen(false)}>
             <Settings className="size-3.5 text-fg-muted" aria-hidden />
             Settings
           </Link>
-          {sync.agent.kind === 'not_paired' && (
+          {(sync.agent.kind === 'not_paired' || sync.agent.kind === 'unchecked') && (
             <button type="button" role="menuitem" className={item} onClick={() => { setPairing(true); setOpen(false) }}>
               <Link2 className="size-3.5 text-fg-muted" aria-hidden />
               This PC: Connect
@@ -150,6 +177,12 @@ export function UserMenu() {
             <button type="button" role="menuitem" className={item} onClick={unpair}>
               <Unlink className="size-3.5 text-fg-muted" aria-hidden />
               This PC: Unpair
+            </button>
+          )}
+          {canCopyPc && (
+            <button type="button" role="menuitem" className={item} onClick={copyPc} title="Merge the records this PC kept in its data folder into the shared records">
+              <CloudUpload className="size-3.5 text-fg-muted" aria-hidden />
+              Copy records from this PC…
             </button>
           )}
           <button type="button" role="menuitem" className={item} onClick={() => { setRenaming(true); setOpen(false) }}>
@@ -184,7 +217,7 @@ export function UserMenu() {
       {importing && (
         <Modal
           title={`Import ${importing.name}`}
-          description="Merge adds the file's records to the records on this PC: records are matched by id and the newer one is kept. Nothing is deleted."
+          description={`Merge adds the file's records to ${CLOUD ? 'the shared records' : 'the records on this PC'}: records are matched by id and the newer one is kept. Nothing is deleted.`}
           onClose={() => setImporting(null)}
           footer={
             <>
@@ -192,7 +225,7 @@ export function UserMenu() {
                 Cancel
               </Button>
               {admin && (
-                <Button size="sm" className="text-danger-ink" onClick={() => void runImport('replace')} title="Admin only: deletes every record on this PC first">
+                <Button size="sm" className="text-danger-ink" onClick={() => void runImport('replace')} title={`Admin only: deletes ${ALL_RECORDS} first`}>
                   Replace all…
                 </Button>
               )}
@@ -202,14 +235,14 @@ export function UserMenu() {
             </>
           }
         >
-          <p className="text-xs text-fg-muted">{admin ? 'Replace all (admin) deletes every record on this PC and loads the file instead.' : 'Only a Rootline admin can replace all records.'}</p>
+          <p className="text-xs text-fg-muted">{admin ? `Replace all (admin) deletes ${ALL_RECORDS} and loads the file instead.` : 'Only a Rootline admin can replace all records.'}</p>
         </Modal>
       )}
 
       {renaming && (
         <Modal
           title="Change display name"
-          description={`Shown in this menu. Records always name your Windows user (${CURRENT_USER}).`}
+          description={`Shown in this menu. Records always name your ${CLOUD ? 'sign-in' : 'Windows user'} (${CURRENT_USER}).`}
           onClose={() => setRenaming(false)}
           footer={
             <>
@@ -231,7 +264,9 @@ export function UserMenu() {
       {erasing && (
         <Modal
           title="Erase all data"
-          description="Deletes every task, issue, plan, case, knowledge entry, tool and activity on this PC. The agent keeps the last saves in the data folder, but treat this as final."
+          description={CLOUD
+            ? 'Deletes every task, issue, plan, case, knowledge entry, tool and activity in the shared records, for everyone. The last saves are kept as backups, but treat this as final.'
+            : 'Deletes every task, issue, plan, case, knowledge entry, tool and activity on this PC. The agent keeps the last saves in the data folder, but treat this as final.'}
           onClose={() => setErasing(false)}
           footer={
             <>

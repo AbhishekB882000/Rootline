@@ -3,33 +3,41 @@
 Validation Engineering Portal for EV chargers, plus the test tools that launch from it (listed below) and an OCPP protocol library.
 
 ```
- Browser (Chrome / Edge)                 This PC
+ Cloudflare (hosted URL, behind the Access login)
+ ┌──────────────────────────────────────────┐
+ │ Worker `rootline`: the portal's pages,   │
+ │ /api/v1 shared records (Durable Object)  │
+ └───────────────────▲──────────────────────┘
+                     │ HTTPS, signed in
+ Browser (Chrome / Edge)                 This PC (only PCs that run tests)
  ┌──────────────────────────┐   HTTP    ┌──────────────────────────┐   starts   ┌──────────────────┐
  │ Portal                   │ ────────► │ Rootline agent           │ ─────────► │ Test tools       │
  │ hosted URL, or           │ 127.0.0.1 │ 127.0.0.1:47800          │            │ (Python, Node)   │
  │ http://localhost:5173    │  :47800   │ pairing, roles, launch,  │            └────────┬─────────┘
- └──────────────────────────┘           │ records, audit log       │                     │ results, logs
+ └──────────────────────────┘           │ audit log                │                     │ results, logs
                                         └────────────┬─────────────┘                     ▼
-                                                     │ db.json        ┌──────────────────────────────┐
+                                                     │                ┌──────────────────────────────┐
                                                      └──────────────► │ Data folder ({dataRoot})     │
-                                                                      │ portal\db.json, <tool>\…,   │
-                                                                      │ audit.log                    │
+                                                                      │ <tool>\…, audit.log,         │
+                                                                      │ portal\db.json (local portal)│
                                                                       └──────────────────────────────┘
 ```
 
-The agent is the portal's only local API. It runs on the PC with the bench hardware and only starts the tools listed in `Test_Automation\tools.json`. Records, results and logs stay on that PC, in its data folder.
+**Records** (tasks, issues, test plans and so on): on the hosted portal they are shared online, the same for everyone who signs in; only the URL is needed. The local portal (`http://localhost:5173`, for working offline) keeps its own records on its PC.
+
+**Tools** run on the PC with the bench hardware, through the agent: the portal's only local API. It only starts the tools listed in `Test_Automation\tools.json`. Results and logs stay on that PC, in its data folder.
 
 ## Requirements
 
 Windows 10 or 11, with internet access for the first run.
 
-- **Portal and agent:** nothing to install. The release zip includes Node.js (`runtime\node\node.exe`). A developer checkout needs [Node.js](https://nodejs.org) 22 LTS, 22.12 or newer.
-- **Test tools:** [Python](https://www.python.org/downloads/) 3.12 (tick "Add python.exe to PATH").
+- **Records only:** a browser and the hosted URL. Nothing to install.
+- **Running tools on a PC:** `Rootline-Setup-<version>.exe` from the release installs the agent, the tools, Node.js and, if missing, Python 3.12, for the current Windows user without admin rights. A developer checkout needs [Node.js](https://nodejs.org) 22 LTS (22.12 or newer) and [Python](https://www.python.org/downloads/) 3.12.
 - **Browser:** Chrome or Edge. Safari is not supported: it blocks a web page from calling the agent on `127.0.0.1`.
 
 ## Install
 
-See [docs/INSTALL.md](docs/INSTALL.md): seven steps, from the zip to a launched tool.
+See [docs/INSTALL.md](docs/INSTALL.md): run the installer, connect the PC, launch a tool. Setting up the hosted portal's login once: [docs/RUNBOOK.md](docs/RUNBOOK.md#shared-records-the-login-do-this-once).
 
 <!-- tools:start -->
 <!-- Generated from Test_Automation/tools.json by scripts/gen-readme-tools.mjs. Do not edit by hand. -->
@@ -66,17 +74,19 @@ To use the hosted portal, open its URL, click **Connect this PC**, and type the 
 
 ## Roles
 
-Each Windows account has one role on each PC: **viewer** (read only), **tester** (run tools, edit records) or **admin** (also data folder, restore and roles). The first Windows user to pair with the agent on a PC becomes its admin. Roles are kept in `%APPDATA%\Rootline\roles.json`; an admin edits that file to add people. A damaged `roles.json` gives everyone viewer.
+**Shared records (hosted portal):** everyone who can sign in (Cloudflare Access decides who) is a **tester**; Settings → **People and roles** lists the **admins** and **viewers**. The first person to sign in becomes admin.
+
+**On each PC (data folder, local portal):** each Windows account has one role on each PC: **viewer** (read only), **tester** (run tools, edit records) or **admin** (also data folder, restore and roles). The first Windows user to pair with the agent on a PC becomes its admin. Roles are kept in `%APPDATA%\Rootline\roles.json`; an admin edits that file to add people. A damaged `roles.json` gives everyone viewer.
 
 ## Data folder
 
 On the first run an admin sets the data folder (`dataRoot`), for example `D:\RootlineData`. Everything Rootline writes goes there:
 
-- `portal\db.json`: portal records (tasks, issues, test plans and so on), with backups `db.json.bak1`–`bak3` and a daily copy for 14 days;
+- `portal\db.json`: the local portal's records, with backups `db.json.bak1`–`bak3` and a daily copy for 14 days (the hosted portal keeps its shared records online, with the same backups, in Settings → **Backups**);
 - one folder per tool for its results and logs;
 - `audit.log`: who paired, launched, stopped or restored what.
 
-Settings live in `%APPDATA%\Rootline\config.json`. To share records with another PC, use **Export backup** in the user menu; the other person uses **Import backup** (it merges by default).
+Settings live in `%APPDATA%\Rootline\config.json`. To move a PC's records into the shared records, open the hosted portal on that PC, connect it, and choose **Copy records from this PC…** in the user menu.
 
 ## Troubleshooting
 

@@ -27,19 +27,19 @@ export function AgentChip() {
     <div className="mb-3 flex flex-wrap items-center gap-2 rounded-md border border-border bg-surface px-3 py-2" data-testid="agent-chip">
       <Badge tone={chip.tone}>{chip.label}</Badge>
       {message && <span className="text-2xs text-fg-muted">{message}</span>}
-      {agent.kind === 'too_old' && AGENT_DOWNLOAD_URL && (
+      {(agent.kind === 'too_old' || agent.kind === 'not_running' || agent.kind === 'unchecked') && AGENT_DOWNLOAD_URL && (
         <a href={AGENT_DOWNLOAD_URL} target="_blank" rel="noopener noreferrer" className="text-2xs font-medium text-accent-strong hover:underline">
-          Download the agent
+          {agent.kind === 'too_old' ? 'Download the agent' : 'Install the Rootline Agent'}
         </a>
       )}
       <span className="ml-auto flex items-center gap-2">
-        {agent.kind === 'not_paired' && (
+        {(agent.kind === 'not_paired' || agent.kind === 'unchecked') && (
           <Button size="sm" variant="primary" onClick={() => setPairing(true)}>
             <Link2 className="size-3.5" aria-hidden />
             Connect this PC
           </Button>
         )}
-        {agent.kind !== 'connected' && (
+        {agent.kind !== 'connected' && agent.kind !== 'unchecked' && (
           <Button size="sm" onClick={retry} disabled={busy}>
             <RefreshCw className={busy ? 'size-3.5 animate-spin' : 'size-3.5'} aria-hidden />
             Retry

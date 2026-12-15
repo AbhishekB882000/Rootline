@@ -4,10 +4,11 @@ import { Loader2 } from 'lucide-react'
 import { Modal } from '@/components/ui/Modal'
 import { Button } from '@/components/ui/Button'
 import { agentClient } from '@/services/agentClient'
-import { initStore, migrateCopy, migrateDismiss, migrateMerge, migrateSkip, restoreFromBackup } from '@/services/storeSync'
-import { useIsAdmin, useSync } from './hooks'
+import { ASK_ADMIN, CLOUD, initStore, migrateCopy, migrateDismiss, migrateMerge, migrateSkip, restoreFromBackup } from '@/services/storeSync'
+import { useIsAdmin, useIsPcAdmin, useSync } from './hooks'
 
-const ASK_ADMIN = 'Ask a Rootline admin on this PC (listed in roles.json).'
+/** "this PC's Rootline data folder" or "the shared Rootline records". */
+const TARGET = CLOUD ? 'the shared Rootline records' : "this PC's Rootline data folder"
 const noClose = () => {}
 
 function useAction() {
@@ -38,7 +39,7 @@ function ErrorLine({ text }: { text: string }) {
 
 /** First run on a PC: no data folder yet. Nothing can be recorded until it is set. */
 function DataRootGate() {
-  const admin = useIsAdmin()
+  const admin = useIsPcAdmin()
   const { busy, error, run } = useAction()
   const client = useQueryClient()
   const choose = run(async () => {
@@ -87,7 +88,7 @@ function CopyDialog({ count }: { count: number }) {
         </>
       }
     >
-      <p className="text-xs text-fg">Found {count} records saved in this browser. Copy them to this PC's Rootline data folder?</p>
+      <p className="text-xs text-fg">Found {count} records saved in this browser. Copy them to {TARGET}?</p>
       <p className="mt-1 text-2xs text-fg-muted">Skip starts with no records. The browser copy is kept aside either way, never deleted.</p>
       <ErrorLine text={error} />
     </Modal>
@@ -115,7 +116,7 @@ function MergeDialog({ count }: { count: number }) {
       }
     >
       <p className="text-xs text-fg">
-        This PC already has records, and this browser also kept {count} records from before. Merge them? Records are matched by id; when both have the same record, the newer one is kept. Each merged record is noted in its activity.
+        {CLOUD ? 'There are shared records already' : 'This PC already has records'}, and this browser also kept {count} records from before. Merge them? Records are matched by id; when both have the same record, the newer one is kept. Each merged record is noted in its activity.
       </p>
       <ErrorLine text={error} />
     </Modal>
@@ -126,9 +127,9 @@ function CorruptDialog({ backups, reason }: { backups: string[]; reason: string 
   const admin = useIsAdmin()
   const { busy, error, run } = useAction()
   return (
-    <Modal title="The records file on this PC is damaged" description={reason} onClose={noClose}>
+    <Modal title={CLOUD ? 'The shared records are damaged' : 'The records file on this PC is damaged'} description={reason} onClose={noClose}>
       <p className="text-xs text-fg">Nothing was loaded or changed. Restore the records from a backup:</p>
-      {!backups.length && <p className="mt-2 text-xs text-fg-muted">No backups were found in the data folder's portal folder.</p>}
+      {!backups.length && <p className="mt-2 text-xs text-fg-muted">{CLOUD ? 'No backups were found.' : "No backups were found in the data folder's portal folder."}</p>}
       <ul className="mt-2 space-y-1">
         {backups.map((b) => (
           <li key={b} className="flex items-center justify-between gap-2 rounded-sm border border-border px-2 py-1">
@@ -149,7 +150,8 @@ function CorruptDialog({ backups, reason }: { backups: string[]; reason: string 
 export function StoreDialogs() {
   const s = useSync()
   if (s.mode === 'corrupt') return <CorruptDialog backups={s.backups} reason={s.reason} />
-  if (s.agent.kind === 'connected' && !s.agent.dataRootSet) return <DataRootGate />
+  // Shared records don't need a data folder: tools say so when they need one (Settings sets it).
+  if (!CLOUD && s.agent.kind === 'connected' && !s.agent.dataRootSet) return <DataRootGate />
   if (s.mode === 'choose' && s.migration?.kind === 'copy') return <CopyDialog count={s.migration.count} />
   if (s.mode === 'disk' && s.migration?.kind === 'merge') return <MergeDialog count={s.migration.count} />
   return null
