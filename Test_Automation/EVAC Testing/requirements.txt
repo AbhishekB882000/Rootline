@@ -4,7 +4,7 @@ PyYAML>=6.0,<7
 Flask>=3.0,<4
 # Mock OCPP 1.6J CSMS (raw OCPP-J framing over websockets) and its test CA
 websockets>=12,<16
-cryptography>=42,<47
+cryptography>=51.0.1,<52
 # Instrument drivers (each one is optional at run time: a missing package makes that
 # driver fall back to its manual implementation, or the test is marked NOT RUN)
 pyserial>=3.5,<4
