@@ -2,6 +2,9 @@
 node_modules
 dist
 dist-ssr
+# the hosted portal build (vite --mode hosted) and wrangler dev state
+dist-hosted/
+.wrangler/
 *.local
 *.tsbuildinfo
 .vite
