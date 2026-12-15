@@ -212,6 +212,16 @@ class Report(unittest.TestCase):
 
 
 class Tab(unittest.TestCase):
+    def setUp(self) -> None:
+        # Start opens a Rootline session: a temp config with a data root, so the test never asks
+        # for a folder (that dialog would block) and never touches the real %APPDATA%\Rootline.
+        from rootline_common import testing
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        ctx = testing.temp_rootline(tmp.name)
+        ctx.__enter__()
+        self.addCleanup(ctx.__exit__, None, None, None)
+
     def test_tab_runs_and_stops(self) -> None:
         from PySide6.QtTest import QTest
         from PySide6.QtWidgets import QApplication, QMessageBox
