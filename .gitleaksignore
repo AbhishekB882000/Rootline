@@ -1,0 +1,3 @@
+# Findings reviewed as not secret (gitleaks reads this file).
+# The Cloudflare Access AUD tag in wrangler.jsonc: public, it is in every Access token.
+a5a5753fc400be71352fa38c2a6ead66780ef0d1:wrangler.jsonc:generic-api-key:25

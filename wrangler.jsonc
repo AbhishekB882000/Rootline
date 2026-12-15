@@ -19,10 +19,11 @@
   },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["RecordsStore"] }],
   "vars": {
-    // The Cloudflare Access login (docs/RUNBOOK.md, "Shared records: the login"). Not secrets.
+    // The Cloudflare Access login (docs/RUNBOOK.md, "Shared records: the login"). Not secrets: the
+    // AUD tag is in every Access token the browser holds (hence gitleaks:allow below).
     // While either is empty the records API answers 503 and the portal is read-only.
     "ACCESS_TEAM_DOMAIN": "exicom-rootline.cloudflareaccess.com",
-    "ACCESS_AUD": "2d5546c7c7259be352c33d27ae142f7a8436cae9c4c306b245790d9b6eb64b17"
+    "ACCESS_AUD": "2d5546c7c7259be352c33d27ae142f7a8436cae9c4c306b245790d9b6eb64b17" // gitleaks:allow
   },
   "observability": { "enabled": true }
 }
