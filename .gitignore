@@ -92,7 +92,6 @@ Test_Automation/**/*_settings.json
 Test_Automation/**/*.migrated
 Test_Automation/**/profiles.json
 Test_Automation/**/config/*_installed.json
-Test_Automation/**/config/sync_map.json
 Test_Automation/**/data/*.json
 !Test_Automation/**/data/*.defaults.json
 # Shared inputs that live in data/ and stay tracked (not per-PC state):

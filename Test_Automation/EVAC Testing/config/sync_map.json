@@ -1,0 +1,422 @@
+{
+  "_comment": "TC_02 cross-interface map: which BLE item, OCPP message field and RMS packet key carry the same fact, how to normalise each before comparing, and the agreement tolerance. Sources: ref = what EVAC configured or measured (IO card state, scope), ble = BLE item, ocpp = mock CSMS (boot.<field> = BootNotification, conn.<x> = the WebSocket connection, status = StatusNotification, meter.<measurand> = MeterValues), rms = '<packet type>:<key>' (status, sysinfo.conf, cfg.conf). 'expect' lists the sources that must carry the value: a value missing there is a gap; other sources are shown when present. Tolerances here are agreement bands between interfaces, not test limits. Edit this file to correct a mapping; no code change is needed. 'norm_<source>' overrides norm for one source; 'when_ref': compare only when the reference has a value; 'at_end': link rows read at the end of the test, once every interface had time to connect.",
+  "status_map": {
+    "ble": {
+      "AVAILABLE": "AVAILABLE",
+      "GUN_CONNECTED": "PREPARING",
+      "PREPARING": "PREPARING",
+      "CHARGING": "CHARGING",
+      "EVSE_SUSPENDED": "SUSPENDED_EVSE",
+      "EV_SUSPENDED": "SUSPENDED_EV",
+      "FINISHING": "FINISHING",
+      "FAULT": "FAULTED",
+      "UNAVAILABLE": "UNAVAILABLE",
+      "BOOTING": "UNAVAILABLE",
+      "RESERVED": "RESERVED"
+    },
+    "ocpp": {
+      "Available": "AVAILABLE",
+      "Preparing": "PREPARING",
+      "Charging": "CHARGING",
+      "SuspendedEV": "SUSPENDED_EV",
+      "SuspendedEVSE": "SUSPENDED_EVSE",
+      "Finishing": "FINISHING",
+      "Faulted": "FAULTED",
+      "Unavailable": "UNAVAILABLE",
+      "Reserved": "RESERVED"
+    },
+    "rms": {
+      "0": "AVAILABLE",
+      "1": "PREPARING",
+      "2": "PREPARING",
+      "3": "CHARGING",
+      "4": "FAULTED",
+      "5": "FINISHING",
+      "6": "SUSPENDED_EVSE",
+      "7": "SUSPENDED_EV",
+      "8": "UNAVAILABLE",
+      "9": "UNAVAILABLE",
+      "10": "RESERVED"
+    }
+  },
+  "cp_map": {
+    "ble": {
+      "A1": "A",
+      "A2": "A",
+      "B1": "B",
+      "B2": "B",
+      "C1": "C",
+      "C2": "C",
+      "D1": "D",
+      "D2": "D",
+      "E": "E",
+      "F": "F"
+    },
+    "rms": {
+      "0": "A",
+      "1": "B",
+      "2": "C",
+      "3": "D",
+      "4": "E",
+      "5": "F"
+    }
+  },
+  "identity": [
+    {
+      "key": "serial",
+      "label": "Charger serial number",
+      "ble": "serial_no",
+      "ocpp": "boot.chargePointSerialNumber",
+      "rms": "sysinfo.conf:53.1.1",
+      "norm": "text",
+      "expect": [
+        "ble",
+        "ocpp",
+        "rms"
+      ]
+    },
+    {
+      "key": "client_id",
+      "label": "RMS client ID (serial|MAC)",
+      "ref": "client_id",
+      "ble": "client_id",
+      "rms": "topic:client_id",
+      "norm": "client_id",
+      "expect": [
+        "ble",
+        "rms"
+      ]
+    },
+    {
+      "key": "mac",
+      "label": "MAC address",
+      "ble": "mac",
+      "rms": "sysinfo.conf:53.1.12",
+      "norm": "mac",
+      "expect": [
+        "ble",
+        "rms"
+      ]
+    },
+    {
+      "key": "fw",
+      "label": "Firmware version",
+      "ble": "fw_version",
+      "ocpp": "boot.firmwareVersion",
+      "rms": "sysinfo.conf:53.1.2",
+      "norm": "fw",
+      "expect": [
+        "ble",
+        "ocpp",
+        "rms"
+      ]
+    },
+    {
+      "key": "bl",
+      "label": "Bootloader version",
+      "ble": "bl_version",
+      "rms": "sysinfo.conf:53.1.6",
+      "norm": "fw",
+      "expect": [
+        "ble",
+        "rms"
+      ]
+    },
+    {
+      "key": "rated_a",
+      "label": "Rated current (A)",
+      "ble": "rated_current",
+      "rms": "sysinfo.conf:53.2.2",
+      "norm": "num",
+      "tol_abs": 0.5,
+      "expect": [
+        "ble",
+        "rms"
+      ]
+    },
+    {
+      "key": "cpid",
+      "label": "OCPP charge point ID",
+      "ref": "ocpp_cpid",
+      "ble": "ocpp_cpid",
+      "ocpp": "conn.cp_id",
+      "rms": "cfg.conf:52.3.3.1",
+      "norm": "text",
+      "expect": [
+        "ble",
+        "ocpp",
+        "rms"
+      ]
+    },
+    {
+      "key": "ocpp_host",
+      "label": "OCPP server address",
+      "ref": "ocpp_host",
+      "ble": "ocpp_server",
+      "ocpp": "conn.host",
+      "rms": "cfg.conf:52.3.1.1",
+      "norm": "host",
+      "expect": [
+        "ble",
+        "ocpp",
+        "rms"
+      ]
+    },
+    {
+      "key": "ocpp_port",
+      "label": "OCPP server port",
+      "ref": "ocpp_port",
+      "ble": "ocpp_port",
+      "ocpp": "conn.port",
+      "rms": "cfg.conf:52.3.1.2",
+      "norm": "num",
+      "expect": [
+        "ble",
+        "ocpp",
+        "rms"
+      ]
+    },
+    {
+      "key": "ocpp_path",
+      "label": "OCPP handshake path",
+      "ref": "ocpp_path",
+      "ble": "ocpp_path",
+      "ocpp": "conn.path",
+      "rms": "cfg.conf:52.3.1.3",
+      "norm": "path",
+      "expect": [
+        "ble",
+        "ocpp",
+        "rms"
+      ]
+    },
+    {
+      "key": "rms_url",
+      "label": "RMS broker URL",
+      "ref": "rms_url",
+      "ble": "rms_url",
+      "rms": "cfg.conf:52.3.4.2",
+      "norm": "host",
+      "expect": [
+        "ble",
+        "rms"
+      ]
+    },
+    {
+      "key": "rms_port",
+      "label": "RMS broker port",
+      "ref": "rms_port",
+      "ble": "rms_port",
+      "rms": "cfg.conf:52.3.4.3",
+      "norm": "num",
+      "expect": [
+        "ble",
+        "rms"
+      ]
+    },
+    {
+      "key": "rms_enabled",
+      "label": "RMS enabled",
+      "ref": "rms_enabled",
+      "ble": "rms_enabled",
+      "rms": "cfg.conf:52.3.4.1",
+      "norm": "bool",
+      "expect": [
+        "ble",
+        "rms"
+      ]
+    },
+    {
+      "key": "wifi_link",
+      "net_modes": [
+        "wifi"
+      ],
+      "label": "Wi-Fi connected",
+      "ref": "wifi_link",
+      "ble": "wifi_status",
+      "rms": "status:51.2.3",
+      "norm": "bool",
+      "expect": [
+        "ble",
+        "rms"
+      ],
+      "at_end": true
+    },
+    {
+      "key": "ocpp_link",
+      "label": "OCPP (CSMS) connected",
+      "ref": "ocpp_link",
+      "ble": "ocpp_status",
+      "ocpp": "conn.connected",
+      "rms": "status:51.2.1",
+      "norm": "bool",
+      "expect": [
+        "ble",
+        "ocpp",
+        "rms"
+      ],
+      "at_end": true
+    },
+    {
+      "key": "rms_link",
+      "label": "RMS connected",
+      "ref": "rms_link",
+      "ble": "rms_online",
+      "rms": "topic:online",
+      "norm": "bool",
+      "expect": [
+        "ble",
+        "rms"
+      ],
+      "at_end": true
+    },
+    {
+      "key": "cell_link",
+      "net_modes": [
+        "sim"
+      ],
+      "label": "Cellular (SIM) connected",
+      "rms": "status:51.2.4",
+      "norm": "bool",
+      "expect": [],
+      "note": "net_mode sim: the link OCPP and RMS use (compared). net_mode wifi: shown only; when the SIM link comes up the charger moves its connections to cellular (bench 2026-12-10)",
+      "at_end": true,
+      "ble": "gsm_status",
+      "ref": "cell_link"
+    }
+  ],
+  "state": [
+    {
+      "key": "status",
+      "label": "Connector status",
+      "ble": "charger_state",
+      "ocpp": "status",
+      "rms": "status:51.4.2.3.1",
+      "norm": "status",
+      "note": "RMS 51.4.2.3.1 (user, 2026-12-11): 0 Available (A1, 12 V), 1 Plugged (B1, 9 V), 2 Preparing (B2, 9 V PWM before start), 3 Charging (C2, 6 V PWM), 4 Fault (F, -12 V), 5 Finishing (after a stop, held ~5 s: the snapshot waits for the next state), 6 EVSE Suspended (C1, 6 V), 7 EV Suspended (B2, 9 V PWM after start), 8 Booting, 9 Unavailable, 10 Reserved",
+      "expect": [
+        "ble",
+        "ocpp",
+        "rms"
+      ]
+    },
+    {
+      "key": "cp",
+      "label": "CP state",
+      "ref": "ev_state",
+      "ble": "cp_state",
+      "rms": "status:51.4.2.4",
+      "norm": "cp",
+      "expect": [
+        "ble",
+        "rms"
+      ],
+      "norm_rms": "cp_volts",
+      "note": "RMS has no CP-state field: the state is read from the positive PWM voltage 51.4.2.4 (A >10.5 V, B 7.5-10.5, C 4.5-7.5, D 1.5-4.5, E/F below)"
+    },
+    {
+      "key": "duty",
+      "label": "PWM duty (%)",
+      "ref": "scope_duty",
+      "ble": "duty",
+      "rms": "status:51.4.2.6",
+      "norm": "num",
+      "tol_abs": 1.0,
+      "expect": [
+        "ble",
+        "rms"
+      ],
+      "when_ref": true,
+      "note": "compared only while the scope sees PWM: with PWM off, BLE keeps the set duty and RMS sends 100"
+    },
+    {
+      "key": "cp_pos",
+      "label": "CP positive PWM voltage (V)",
+      "ref": "scope_top",
+      "rms": "status:51.4.2.4",
+      "norm": "num",
+      "tol_abs": 0.6,
+      "expect": [
+        "rms"
+      ]
+    },
+    {
+      "key": "cp_neg",
+      "label": "CP negative PWM voltage (V)",
+      "ref": "scope_base",
+      "rms": "status:51.4.2.5",
+      "norm": "num",
+      "magnitude": true,
+      "tol_pct": 1.0,
+      "when_ref": true,
+      "expect": [
+        "rms"
+      ],
+      "note": "compared only while the scope sees PWM (the negative half exists only then); RMS sends the size of the negative level (12.07 for -12 V), so the sizes are compared, within 1 % (user, 2026-12-11)"
+    },
+    {
+      "key": "voltage",
+      "label": "L1 voltage (V)",
+      "ble": "voltage_l1",
+      "ocpp": "meter.Voltage",
+      "rms": "status:51.1.1",
+      "norm": "num",
+      "tol_pct": 2.0,
+      "tol_abs": 3.0,
+      "expect": [
+        "ble",
+        "rms"
+      ]
+    },
+    {
+      "key": "current",
+      "label": "L1 current (A)",
+      "ble": "current_l1",
+      "ocpp": "meter.Current.Import",
+      "rms": "status:51.1.5",
+      "norm": "num",
+      "tol_abs": 0.5,
+      "expect": [
+        "ble",
+        "rms"
+      ]
+    },
+    {
+      "key": "energy",
+      "label": "Total energy (kWh)",
+      "ble": "total_energy",
+      "ocpp": "meter.Energy.Active.Import.Register",
+      "rms": "status:51.1.11",
+      "norm": "num",
+      "tol_abs": 0.02,
+      "expect": [
+        "ble",
+        "rms"
+      ]
+    },
+    {
+      "key": "alarms",
+      "label": "Active alarms",
+      "ble": "alarms",
+      "ocpp": "status_error",
+      "rms": "status:alarms",
+      "norm": "alarms",
+      "expect": [
+        "ble",
+        "rms"
+      ],
+      "note": "RMS 51.3 = 51.3.1 (low word) and 51.3.2 (high word), the BLE alarm bits"
+    }
+  ],
+  "session": {
+    "energy_tol_kwh": 0.02,
+    "clock_tol_s": 60,
+    "ocpp_status_grace_s": 4.0,
+    "rms_reply_s": 15.0,
+    "ocpp_quiet_s": 10,
+    "ocpp_quiet_max_s": 90,
+    "settle_max_s": 8.0,
+    "finishing_hold_s": 5.0,
+    "ev_settle_s": 3.0
+  }
+}
