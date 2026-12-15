@@ -41,6 +41,8 @@ def main(argv: list[str] | None = None) -> int:
         p = Path(args.notes_file)
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_text(notes + "\n", encoding="utf-8")
+    # UTF-8 whatever the console: a Windows runner's cp1252 can't print "→" and would fail the release.
+    sys.stdout.reconfigure(encoding="utf-8")
     sys.stdout.write(notes + "\n")
     return 0
 

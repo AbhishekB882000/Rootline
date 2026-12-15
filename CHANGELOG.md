@@ -4,7 +4,9 @@ All notable changes to Rootline. The format follows [Keep a Changelog](https://k
 
 Finding IDs (A…, B…) refer to `docs/review/01_Review_Report.md`. Each phase's details are in `docs/implementation/reports/`.
 
-## [Unreleased]
+## [1.0.0-rc.2] - 2026-12-15
+
+The hosted portal keeps records online for everyone (only the URL and a company login are needed), and PCs that run tests get the agent from a one-click installer.
 
 ### Added
 - Shared records on the hosted portal: tasks, issues, test plans and the rest are kept online (`worker/`: a Durable Object behind `/api/v1` on the `rootline` Worker) with the same ETag saving, conflict merge and backups (last 3 saves, 14 daily) as on a PC. Only the URL is needed to use records; nothing is installed. The API is off (503) until the Cloudflare Access login is set up, and checks every request's Access token (signature, audience, expiry). Roles for the shared records (first sign-in is admin; Settings → People and roles), admin restore in Settings → Backups, and **Copy records from this PC…** to merge a PC's records in.

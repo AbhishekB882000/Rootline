@@ -99,6 +99,10 @@ jobs:
 
   deploy-hosted:
     needs: build
+    # The hosted portal normally deploys from the Cloudflare Git build on each push to main.
+    # Set the repository variable DEPLOY_FROM_RELEASE=true (and the CLOUDFLARE_* secrets) to
+    # deploy from releases instead; then turn off the Git build.
+    if: vars.DEPLOY_FROM_RELEASE == 'true'
     runs-on: ubuntu-latest
     # A person approves each production deploy (environment protection rules in GitHub).
     environment: production
