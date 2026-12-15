@@ -63,7 +63,11 @@ def python_installer(cache: Path) -> Path:
     return exe
 
 
-def find_iscc() -> Path:
+def find_iscc(given: Path | None = None) -> Path:
+    if given:
+        if not given.is_file():
+            raise SystemExit(f"ISCC.exe not found at {given}")
+        return given
     found = shutil.which("ISCC") or shutil.which("iscc")
     candidates = [Path(found)] if found else []
     for base in (os.environ.get("ProgramFiles(x86)"), os.environ.get("ProgramFiles"),
@@ -90,11 +94,12 @@ def hosted_url() -> str:
     return url
 
 
-def build(zip_path: Path, out_dir: Path, cache: Path) -> Path:
+def build(zip_path: Path, out_dir: Path, cache: Path, iscc_path: Path | None = None) -> Path:
     version = (ROOT / "VERSION").read_text(encoding="utf-8").strip()
     out_dir.mkdir(parents=True, exist_ok=True)
     py = python_installer(cache)
-    iscc = find_iscc()
+    iscc = find_iscc(iscc_path)
+    print(f"Inno Setup: {iscc}")
     with tempfile.TemporaryDirectory(prefix="rootline-setup-") as tmp:
         with zipfile.ZipFile(zip_path) as z:
             z.extractall(tmp)
@@ -126,8 +131,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--out", default="release", type=Path)
     ap.add_argument("--cache", default=Path(tempfile.gettempdir()) / "rootline-installer-cache", type=Path,
                     help="where the Python installer is kept between builds")
+    ap.add_argument("--iscc", type=Path, help="ISCC.exe to use (default: PATH, then the usual Inno Setup 6 folders)")
     args = ap.parse_args(argv)
-    build(args.zip, args.out, args.cache)
+    build(args.zip, args.out, args.cache, args.iscc)
     return 0
 
 

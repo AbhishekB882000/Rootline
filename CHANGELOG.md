@@ -4,6 +4,13 @@ All notable changes to Rootline. The format follows [Keep a Changelog](https://k
 
 Finding IDs (A…, B…) refer to `docs/review/01_Review_Report.md`. Each phase's details are in `docs/implementation/reports/`.
 
+## [1.0.0-rc.3] - 2026-12-15
+
+The first release with the agent installer attached (1.0.0-rc.2's release build failed before it).
+
+### Fixed
+- The release build installs the Inno Setup it is tested with (6.7.3, pinned SHA256) instead of relying on the runner image or Chocolatey, which now installs Inno Setup 7.
+
 ## [1.0.0-rc.2] - 2026-12-15
 
 The hosted portal keeps records online for everyone (only the URL and a company login are needed), and PCs that run tests get the agent from a one-click installer.

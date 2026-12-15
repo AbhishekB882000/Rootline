@@ -63,9 +63,16 @@ jobs:
       - name: Agent installer (Inno Setup; the Python 3.12 installer is checked by SHA256 and signature)
         shell: pwsh
         run: |
-          $iscc = Get-Command ISCC -ErrorAction SilentlyContinue
-          if (-not $iscc -and -not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) { choco install innosetup -y --no-progress }
-          python scripts/build_installer.py --zip "release/Rootline_v${{ steps.version.outputs.version }}.zip" --out release
+          # The exact Inno Setup the installer script is tested with: not whatever the runner image
+          # or Chocolatey has (the image may have none, Chocolatey now installs Inno Setup 7).
+          $v = '6.7.3'
+          $setup = Join-Path $env:RUNNER_TEMP "innosetup-$v.exe"
+          Invoke-WebRequest "https://github.com/jrsoftware/issrc/releases/download/is-$($v.Replace('.', '_'))/innosetup-$v.exe" -OutFile $setup
+          $hash = (Get-FileHash $setup -Algorithm SHA256).Hash
+          if ($hash -ne '9c73c3bae7ed48d44112a0f48e66742c00090bdb5bef71d9d3c056c66e97b732') { throw "innosetup-$v.exe: SHA256 $hash is not the pinned one" }
+          $dir = Join-Path $env:RUNNER_TEMP 'InnoSetup'
+          Start-Process $setup -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/SP-', '/CURRENTUSER', '/PORTABLE=1', "/DIR=$dir" -Wait
+          python scripts/build_installer.py --zip "release/Rootline_v${{ steps.version.outputs.version }}.zip" --out release --iscc (Join-Path $dir 'ISCC.exe')
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release
