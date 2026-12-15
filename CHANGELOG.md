@@ -1,0 +1,37 @@
+# Changelog
+
+All notable changes to Rootline. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/). The version comes from the root `VERSION` file; a release is a commit of `VERSION` and this file, then the tag `vX.Y.Z` (see `CONTRIBUTING.md`).
+
+Finding IDs (A…, B…) refer to `docs/review/01_Review_Report.md`. Each phase's details are in `docs/implementation/reports/`.
+
+## [1.0.0-rc.1] - 2026-12-15
+
+The release candidate for 1.0.0: the review's correction plan, Phases 0 to 7. Phase 8 (deploy and fresh-machine acceptance) signs it off; 1.0.0 is then tagged from the same code with only this heading and `VERSION` changed.
+
+### Security (Phase 0: urgent secrets and security hotfixes)
+- Keys and certificates out of the repository and the zip; pre-commit gitleaks; EVAC upload path sanitised; local-only web APIs. A1-001, A2-003, B5-001, B5-002, B5-004, B5-005, B7-003, B7-004
+
+### Added (Phase 1: shared foundation)
+- `rootline_common`: config (`%APPDATA%\Rootline\config.json`), data root checks, session naming, sessions index, audit, lifecycle, app logs; one launcher for every tool; hashed `requirements.lock` per tool; `VERSION`. A1-003, A2-004, A5-001, B1-001, B1-004, B10-001, B6-001, B7-002
+
+### Changed (Phase 2: every tool uses the data root, start-time naming and sessions)
+- No tool writes into its program folder; a session starts at Start/Connect/Record and ends as completed, aborted or failed; data is refused rather than lost without a data folder. A1-001, A1-002, A2-003, A3-001, A3-002, A3-003, A3-004, A3-005, A3-006, A4-001, B3-001, B3-002, B3-003, B3-004, B4-001, B5-004, B5-005, B5-006
+
+### Added (Phase 3: the Rootline agent)
+- One local API on `127.0.0.1:47800`: pairing, roles, manifest-only tool launch and stop, data root, sessions, records on disk with ETags and backups. A2-004, A4-001, A5-001, A5-002, A5-003, B2-002, B2-003, B2-004, B4-003
+
+### Changed (Phase 4: portal, local and hosted)
+- The portal talks only to the agent; records live in `{dataRoot}\portal\db.json`; nothing is lost silently (read-only mode, NOT SAVED banner, conflict merge); the actor is the Windows user; `serve.mjs` release server. A2-002, A5-001, A5-002, A5-003, B2-001, B2-002, B2-004, B7-002, B9-001
+
+### Security (Phase 5: network security and safe defaults)
+- The CSMS servers listen on the chosen bench adapter, refuse unknown charger IDs at the handshake, optional OCPP security profile 1; tunnel URLs carry a per-run token; every other listener is loopback; invalid config gives a readable error everywhere. A1-004, B5-003, B6-001, B6-002
+
+### Fixed (Phase 6: robustness and cleanup)
+- Logging instead of print; no silent `except: pass`; Load_Sim restart cap; Windows-only entry points; tool addresses from config; the AC library fetched on demand. B1-002, B1-003, B10-002, B10-003, B10-004, B3-001, B3-003, B4-002, B9-002
+
+### Added (Phase 7: CI, tests, packaging and release)
+- CI on every push and pull request (secrets, portal, agent, Python suites, dependency audits, clean tree); an end-to-end smoke test; release zip built only by CI with the portable Node runtime and a content check; hosted deploy from the same tag after approval (`wrangler.jsonc`, security headers). B7-001, B7-002, B7-003, B8-001, B8-002
+
+### Security (Phase 7: dependency audits)
+- EVAC: `cryptography` 46.0.7 → 51.0.1 (bundled OpenSSL GHSA-537c-gmf6-5ccf, PYSEC-2026-3552/3553/3554).
+- Portal dev tools: `cross-spawn` 7.1.2 (via `npm audit fix`); `unzipper` pinned to 0.12.5 through `overrides` (Zip Slip; only ExcelJS's Node streaming reader uses it, which the portal doesn't).
