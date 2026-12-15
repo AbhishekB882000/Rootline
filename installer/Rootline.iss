@@ -59,11 +59,8 @@ Name: "{userprograms}\Rootline\Uninstall Rootline Agent"; Filename: "{uninstalle
 [Run]
 Filename: "{tmp}\python-3.12-setup.exe"; Parameters: "/quiet InstallAllUsers=0 PrependPath=1 Include_launcher=1 InstallLauncherAllUsers=0 Include_test=0 Include_doc=0 Shortcuts=0"; StatusMsg: "Installing Python 3.12 for this user (the test tools need it)..."; Check: NeedsPython; Flags: waituntilterminated
 Filename: "{app}\runtime\node\node.exe"; Parameters: """{app}\agent\agent.mjs"" --install-autostart"; WorkingDir: "{app}\agent"; StatusMsg: "Starting the agent when you sign in..."; Tasks: autostart; Flags: runhidden waituntilterminated
-Filename: "{app}\agent\Rootline-Agent.bat"; WorkingDir: "{app}\agent"; Description: "Start the Rootline Agent now"; Flags: postinstall nowait shellexec runminimized
-Filename: "{#HostedUrl}"; Description: "Open the Rootline portal"; Flags: postinstall nowait shellexec
-
-[UninstallRun]
-Filename: "{app}\runtime\node\node.exe"; Parameters: """{app}\agent\agent.mjs"" --remove-autostart"; WorkingDir: "{app}\agent"; RunOnceId: "RemoveAutostart"; Flags: runhidden waituntilterminated
+Filename: "{app}\agent\Rootline-Agent.bat"; WorkingDir: "{app}\agent"; Description: "Start the Rootline Agent now"; Flags: postinstall nowait shellexec runminimized skipifsilent
+Filename: "{#HostedUrl}"; Description: "Open the Rootline portal"; Flags: postinstall nowait shellexec skipifsilent
 
 [Code]
 const
@@ -79,7 +76,7 @@ end;
 var
   PythonChecked, PythonMissing: Boolean;
 
-{ Python 3.12 with tkinter (the tools' launcher looks for the same, see _common\launch_tool.cmd). }
+// Python 3.12 with tkinter (the tools' launcher looks for the same, see _common\launch_tool.cmd).
 function NeedsPython: Boolean;
 var
   Check: String;
@@ -94,8 +91,8 @@ begin
   Result := PythonMissing;
 end;
 
-{ Stops this installation's agent (node.exe from {app}\runtime\node) so its files can be replaced
-  or removed. Only that node.exe: other Node programs on the PC are left alone. }
+// Stops this installation's agent (node.exe from the app's runtime\node folder) so its files can be
+// replaced or removed. Only that node.exe: other Node programs on the PC are left alone.
 procedure StopAgent(const AppDir: String);
 var
   Code: Integer;
@@ -119,12 +116,24 @@ begin
   Result := True;
 end;
 
-{ The tools' Python environments (.venv) and caches are made at first launch, not installed: remove them too. }
+// Removes the "Rootline Agent" sign-in shortcut, but only when it starts this installation's agent
+// (another copy of Rootline on the PC may own it).
+procedure RemoveAutostart(const AppDir: String);
+var
+  Code: Integer;
+begin
+  Exec('powershell.exe', '-NoProfile -NonInteractive -Command "$l = Join-Path ([Environment]::GetFolderPath(''Startup'')) ''Rootline Agent.lnk''; ' +
+    'if (Test-Path -LiteralPath $l) { $t = (New-Object -ComObject WScript.Shell).CreateShortcut($l).TargetPath; ' +
+    'if ($t -like ''' + AddBackslash(AppDir) + '*'') { Remove-Item -LiteralPath $l } }"', '', SW_HIDE, ewWaitUntilTerminated, Code);
+end;
+
+// The tools' Python environments (.venv) and caches are made at first launch, not installed: remove them too.
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
   Find: TFindRec;
   Tools: String;
 begin
+  if CurUninstallStep = usUninstall then RemoveAutostart(ExpandConstant('{app}'));
   if CurUninstallStep <> usPostUninstall then Exit;
   Tools := ExpandConstant('{app}\Test_Automation\');
   if FindFirst(Tools + '*', Find) then
