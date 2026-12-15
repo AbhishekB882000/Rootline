@@ -61,6 +61,7 @@ Missing or wrong token returns 401. An origin that isn't allowed returns 403, wi
 | `POST /v1/data-root/pick` | yes, admin | Opens the native folder dialog on this PC, validates the folder, saves `config.json` atomically, audits old and new (A4-001). Cancel → 204. |
 | `POST /v1/data-root/recheck` | yes | Re-runs the checks and recreates a deleted data folder (audited) |
 | `GET /v1/sessions?limit=2` | yes | Newest entries of `{dataRoot}\sessions_index.json`, newest first; 412 when no data root |
+| `POST /v1/sessions/:id/open` | yes | Opens that session's folder in Explorer on this PC. The id must be in `sessions_index.json` and its folder inside the data root (403 `outside_data_root`, 404 `unknown_session` / `session_folder_missing`). |
 | `GET /v1/db` | yes | `{dataRoot}\portal\db.json` with `ETag: "<sha256>"`; 404 `no_db`; 409 `db_corrupt` with `{backups}` (the file is not touched) |
 | `PUT /v1/db` | yes | `If-Match: <ETag>`, or `*` when there is no `db.json` yet; 428 without it; 412 `db_conflict` with the current ETag. Atomic write, `db.json.bak1`–`bak3`, one `backup-YYYY-MM-DD.json` a day, 14 kept. 10 MB limit (1 MB elsewhere). |
 | `POST /v1/db/restore` | yes, admin | `{from: "bak1".. "bak3" or "backup-YYYY-MM-DD"}`; a damaged `db.json` is kept as `db.json.corrupt-<time>` |
@@ -87,11 +88,11 @@ A refused call gets 403 `role_required` (fix: "Ask a Rootline admin on this PC (
 
 ## 5. Install and run
 
-- **Packaging:** `Rootline-Agent.zip`, built by CI. It contains a portable Node runtime (or a single-file exe built with Node SEA), `agent.mjs`, `tools.json` and `Rootline-Agent.bat`. No admin rights are needed. Unzip it under `%LOCALAPPDATA%\Rootline\agent` or next to `Test_Automation`.
-- **Where the tools are:** `agent.json` has `testAutomationDir`, set on first run with a folder picker and validated (it must contain `tools.json`).
+- **Packaging (as built, Phase 7):** one release zip, `Rootline_vX.Y.Z.zip`, built only by CI from a tag (`.github/workflows/release.yml`, `scripts/build_release_zip.py`). It holds the portal (`dist/`, served by `server/serve.mjs`), the agent (`agent/`), `Test_Automation/` with `tools.json`, and a portable Node runtime in `runtime\node\node.exe`, checked against nodejs.org's published SHA256 at build time. `Rootline.bat` and `agent\Rootline-Agent.bat` use that Node when it is there, otherwise Node 22.12+ from PATH. No admin rights are needed; unzip anywhere the user can write. There is no separate agent zip and no SEA executable.
+- **Where the tools are:** `agent.json` has `testAutomationDir`, `..\Test_Automation` by default (`agent/defaults.json`); if `tools.json` isn't there the agent asks with a folder picker and validates the choice.
 - **Autostart:** optional, off by default. When enabled it adds a shortcut in the user's Startup folder (no admin, no service).
 - **Rootline.bat:** in local mode it starts the agent and then the local portal, so the same agent serves both.
-- **Updates:** the agent checks `GET <hosted>/agent/latest.json` once a day and tells the user. It never updates itself silently.
+- **Updates (as built):** the release publishes `<hosted>/agent/latest.json` (`{version, url, notes}`), but the agent's daily check of it is **not implemented** in 1.0.0; behind Cloudflare Access it couldn't read the file anyway. The update path is the portal: it compares `/v1/health` with `MIN_AGENT_VERSION` and shows "Update needed" with the download link. The agent never updates itself.
 
 ## 6. Portal changes
 

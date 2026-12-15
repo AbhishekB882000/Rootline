@@ -21,11 +21,12 @@ Record every step in the results table at the end: **Pass / Fail + note + screen
 
 ### 1. Get the build
 1. Download the release zip produced by CI from the tag (not a `Package.bat` zip from someone's PC). Unzip it to the path with spaces.
-2. **Check:** the zip contains no `*.key`, `*.pem`, `*_Certs`, `*_settings.json`, `logs`, `Results`, `sessions`, `node_modules` or `.venv`. Command: `tar -tf Rootline_vX.Y.Z.zip | findstr /i "key pem Certs settings.json \logs\ Results sessions node_modules .venv"` must print nothing.
+2. **Check:** the zip's SHA256 matches `SHA256SUMS.txt` from the same release (`certutil -hashfile Rootline_vX.Y.Z.zip SHA256`).
+3. **Check:** the zip contains no `*.key`, `*.pem`, `*_Certs`, per-PC `*_settings.json` (the shipped `*_settings.defaults.json` are fine), `logs`, `Results`, `sessions`, `node_modules` or `.venv`. Command, from the unzipped folder: `python scripts\check_release_content.py --zip ..\Rootline_vX.Y.Z.zip` must end with "0 not allowed". (CI already ran the same check; this repeats it on the downloaded file.)
 
 ### 2. First launch of the portal
-1. Double-click `Rootline.bat`.
-2. **Check:** it reports the Node version it found; it does not run `npm install` (a production build needs no dependencies, or it uses `npm ci` from the lockfile); the browser opens at `http://localhost:5173`.
+1. Double-click `Rootline.bat`. Node is **not** installed on this PC beforehand: the zip brings its own (`runtime\node\node.exe`).
+2. **Check:** it prints "Using Node.js v22.x (…\runtime\node\node.exe)"; it does not run `npm` at all; the Rootline Agent window opens; the browser opens at `http://localhost:5173`.
 3. **Check:** the version shown in the user menu equals the zip's tag.
 4. **Check:** the user shown is this Windows account, not the author's name and not "Engineer".
 
@@ -66,11 +67,11 @@ For **every** tool:
 
 ### 9. Portal data survives (A5-001)
 1. Create a task and an issue in the portal.
-2. Stop `Rootline.bat`. Start any program listening on port 5173 (e.g. `npx http-server -p 5173`). Start `Rootline.bat` again.
-3. **Check:** Rootline refuses to start with "port 5173 is in use by <process>". It does **not** silently open on 5174 with an empty portal.
+2. Close the `Rootline.bat` window (the portal server, `serve.mjs`; the agent keeps running). Start any program listening on port 5173 (e.g. `python -m http.server 5173`). Start `Rootline.bat` again.
+3. **Check:** the portal server refuses to start with "Port 5173 is used by <process> (pid N)". It does **not** silently open on 5174 with an empty portal. (Records come from the agent, not from this server; the agent's own port is checked in step 14.7.)
 4. Free the port and start Rootline. Open `http://127.0.0.1:5173`. **Check:** the same task and issue are visible (data on disk, not tied to the browser origin).
 5. Clear the browser's site data and reload. **Check:** the task and issue are still there.
-6. Corrupt `<dataRoot>\portal\db.json` (delete its last character). Reload. **Check:** a recovery dialog offers the `.bak`, and the corrupt file is kept and not overwritten.
+6. Corrupt `<dataRoot>\portal\db.json` (delete its last character). Reload. **Check:** a recovery dialog lists the backups (`db.json.bak1`–`bak3` and the daily copies) with Restore for an admin; nothing is written meanwhile, and the corrupt file is kept and not overwritten.
 
 ### 10. Only the last two sessions on the website (A5)
 1. Run three short sessions (any tools).
@@ -87,7 +88,7 @@ For **every** tool:
 ### 12. Security spot checks
 1. From another PC on the same network, send `curl -X PUT --data x "http://<test-pc>:9080/C:%5CUsers%5CPublic%5Cpwn.txt"` while an EVAC run with the built-in CSMS is active. **Check:** the request is refused and `C:\Users\Public\pwn.txt` does not exist.
 2. Run `curl -X POST -H "Origin: http://evil.test" http://127.0.0.1:5300/api/run/stop`. **Check:** 403.
-3. Run `curl -X POST -H "Content-Type: application/json" -d "{\"toolId\":\"bluetooth\"}" http://127.0.0.1:5173/api/tools/launch` without the token. **Check:** 403.
+3. Run `curl -X POST -H "Origin: http://localhost:5173" -H "Content-Type: application/json" -d "{}" http://127.0.0.1:47800/v1/tools/bluetooth/launch` (no pairing token). **Check:** 401 `not_paired`. Also `curl -i http://127.0.0.1:5173/api/tools/launch -X POST`: **Check:** 405 (the portal server has no API).
 4. Connect an OCPP client with an ID not on the allow-list. **Check:** refused at the handshake.
 
 ### 13. Clean up
@@ -97,10 +98,10 @@ For **every** tool:
 ### 14. Hosted (deployed) portal
 1. Open the deployed URL in a fresh browser profile.
 2. **Check:** a login (Cloudflare Access or SSO) is required before any page loads.
-3. With the agent **not** running, go to Test Automation. **Check:** Launch is disabled on every tool with "Rootline agent not running on this PC — start Rootline Agent, then Retry". It must **not** read "Launching needs the portal running on this PC (Rootline.bat)" after a click, which is the bug reported on 2026-12-14.
+3. With the agent **not** running, go to Test Automation. **Check:** the chip reads "Agent not running" and Launch is disabled on every tool with "Rootline agent not running on this PC. Start 'Rootline Agent' (Rootline-Agent.bat in the Rootline folder), then click Retry." It must **not** read "Launching needs the portal running on this PC (Rootline.bat)" after a click, which is the bug reported on 2026-12-14.
 4. **Check:** "Usage & details" still opens for each tool.
-5. Install and start the agent as the non-admin test user (04_Local_Agent_Design.md §Install). Pair: click "Connect this PC", type the 6-digit code shown by the agent. **Check:** the browser's local-network permission prompt (Chrome/Edge) appears once and, after allowing it, the page shows "Connected to <PC name>, agent vX.Y.Z".
-6. Click Launch on each of the 12 tools. **Check:** each tool opens on **this** PC; the portal shows it as Running; Stop closes it with no `python.exe` left behind; `%LOCALAPPDATA%\Rootline\agent\audit.log` has one line per launch/stop with the Windows user.
+5. Start the agent as the non-admin test user (`agent\Rootline-Agent.bat` in the unzipped folder, or `Rootline.bat`). Pair: click "Connect this PC", type the 6-digit code shown in the agent window. **Check:** the browser's local-network permission prompt (Chrome/Edge) appears once and, after allowing it, the chip shows "Connected to <PC name> · agent vX.Y.Z".
+6. Click Launch on each of the 12 tools. **Check:** each tool opens on **this** PC; the portal shows it as Running; Stop closes it with no `python.exe` left behind; `<dataRoot>\audit.log` (or `%LOCALAPPDATA%\Rootline\agent\audit.log` while no data folder is set) has one line per launch/stop with the Windows user.
 7. Stop the agent and click Launch. **Check:** "Rootline agent not running on this PC" within 10 s.
 8. Security: from a page on another origin (e.g. `https://example.com` devtools console) run `fetch("http://127.0.0.1:47800/v1/tools/bluetooth/launch",{method:"POST"})`. **Check:** blocked (CORS) and the agent logs a refused origin. With the right origin but no token: 401. From another PC on the LAN: `curl http://<test-pc>:47800/v1/health` fails to connect.
 9. Agent version older than the portal requires: **Check:** the portal shows "Update the Rootline agent (have vA, need ≥ vB)" with the download link, and Launch stays disabled.
