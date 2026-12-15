@@ -21,6 +21,9 @@ ignore = [
 ]
 
 [lint.per-file-ignores]
+# CI and release command-line scripts (Phase 7): printing is their output; long lines as in
+# the tools that are not reformatted yet.
+"scripts/**" = ["E501", "T201"]
 # Style (E, W) was only enforced in OCPP and RMS before Phase 6; in the other tools only
 # pyflakes and the robustness rules apply until they are reformatted (not in this release).
 "Test_Automation/_common/**" = ["E", "W"]

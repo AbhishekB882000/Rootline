@@ -1,0 +1,192 @@
+# CI on every push and pull request (P7 7.1) [B7-001, B8-001, B8-002].
+# Every third-party action is pinned to a full commit SHA (the tag is in the comment).
+name: CI
+
+on:
+  push:
+    branches: ["**"]   # tags run CI through release.yml (workflow_call), not twice
+  pull_request:
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  PYTHON_VERSION: "3.12"
+  RUFF_VERSION: "0.17.7"
+  PIP_AUDIT_VERSION: "2.10.1"
+  PIP_DISABLE_PIP_VERSION_CHECK: "1"
+
+jobs:
+  secrets:
+    name: secrets (gitleaks, full history)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: gitleaks/gitleaks-action@e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e # v3.0.0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # Needed only if the repository belongs to an organisation (free licence from gitleaks.io).
+          GITLEAKS_LICENSE: ${{ secrets.GITLEAKS_LICENSE }}
+
+  portal:
+    name: portal (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - run: npx tsc -b
+      - run: npx eslint .
+      - run: npx vitest run
+      - run: npx vite build
+      - run: npm audit --audit-level=high
+      - name: The old launch message is gone (B2-004)
+        shell: bash
+        run: |
+          if grep -rn "Launching needs the portal running" src; then
+            echo "::error::The old misleading launch message is back"; exit 1
+          fi
+      - run: node scripts/gen-readme-tools.mjs --check
+      - run: npm run check:data
+      # End-to-end smoke test (P7 7.2): agent + serve.mjs + pairing + a dummy tool session.
+      - if: runner.os == 'Windows'
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - if: runner.os == 'Windows'
+        name: Smoke test
+        shell: pwsh
+        run: |
+          python -m pip install --require-hashes -r Test_Automation/_common/requirements.lock
+          python -m pip install --no-deps -e Test_Automation/_common
+          $env:PYTHON = (Get-Command python).Source
+          node scripts/smoke.mjs
+
+  agent:
+    name: agent (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+      # Standard library only: no npm ci needed. Windows-only checks skip themselves on Linux.
+      - run: npm run test:agent
+
+  python-common:
+    name: python-common (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - run: python -m pip install --require-hashes -r Test_Automation/_common/requirements.lock
+      - run: python -m pip install --require-hashes --no-deps -r Test_Automation/_common/requirements-test.lock
+      - run: python -m pip install --no-deps -e Test_Automation/_common
+      - run: python -m pip install "ruff==${{ env.RUFF_VERSION }}"
+      - run: ruff check Test_Automation scripts
+      # Includes test_repo_rules.py (bind rule, reviewed excepts) and test_netsel.py.
+      - run: python -m pytest -q Test_Automation/_common/tests
+
+  python-tools:
+    name: python-tools (${{ matrix.tool }})
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { tool: Bluetooth, dir: "Test_Automation/Bluetooth", run: "python -m unittest discover -s tests" }
+          - { tool: Calibration, dir: "Test_Automation/Calibration", run: "python -m unittest discover -s tests" }
+          - { tool: DLB, dir: "Test_Automation/DLB", run: "python -m unittest discover -s tests -t ." }
+          - { tool: EVAC, dir: "Test_Automation/EVAC Testing", run: "python -m unittest discover -s tests" }
+          - { tool: EV_Simulator, dir: "Test_Automation/EV_Simulator", run: "python -m unittest discover -s tests -t tests" }
+          - { tool: Energy Meter, dir: "Test_Automation/Energy Meter", run: "python -m unittest discover -s tests" }
+          - { tool: Oscilloscope, dir: "Test_Automation/Oscilloscope", run: "python -m unittest discover -s tests" }
+          - { tool: Serial, dir: "Test_Automation/Serial", run: "python -m unittest discover -s tests -t ." }
+          - { tool: RMS, dir: "Test_Automation/RMS", run: "python -m pytest -q -m \"not hardware\"", pytest: true }
+          - { tool: OCPP, dir: "Test_Automation/OCPP", run: "python -m pytest -q -m \"not hardware\"" }
+          - { tool: Thermal_Logger, dir: "Test_Automation/Thermal_Logger", run: "python -m pytest -q -m \"not hardware\"", pytest: true }
+          - { tool: Load_Sim, dir: "Test_Automation/Load_Sim", run: "python load_sim_test.py; if ($LASTEXITCODE) { exit $LASTEXITCODE }; python ev_sim_test.py; if ($LASTEXITCODE) { exit $LASTEXITCODE }; python rootline_session_test.py; if ($LASTEXITCODE) { exit $LASTEXITCODE }; python recovery_test.py" }
+    env:
+      # Tests run headless; GUI toolkits that need a screen use the offscreen platform.
+      QT_QPA_PLATFORM: offscreen
+      ROOTLINE_NO_PAUSE: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - name: Install from the tool's lock
+        shell: pwsh
+        working-directory: ${{ matrix.dir }}
+        run: |
+          python -m pip install --require-hashes -r requirements.lock
+          python -m pip install --no-deps -e ../_common
+          if ("${{ matrix.pytest }}" -eq "true") {
+            python -m pip install --require-hashes --no-deps -r ../_common/requirements-test.lock
+          }
+      - name: Tests (hardware tests deselected)
+        shell: pwsh
+        working-directory: ${{ matrix.dir }}
+        run: ${{ matrix.run }}
+
+  python-audit:
+    name: python-audit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - run: python -m pip install "pip-audit==${{ env.PIP_AUDIT_VERSION }}"
+      - name: pip-audit every lock (fails on a known vulnerability)
+        shell: bash
+        # One accepted advisory, reviewed (Phase 7 report): PYSEC-2026-1845, pytest's tmpdir handling
+        # (CVSS 3.1 local, low impact). pytest is a test-only tool here; the fix (pytest 9) needs
+        # pytest-asyncio 1.x, a breaking change for the OCPP suite. Remove this when OCPP moves.
+        env:
+          IGNORE: --ignore-vuln PYSEC-2026-1845
+        run: |
+          status=0
+          while IFS= read -r -d '' lock; do
+            echo "::group::$lock"
+            pip-audit --require-hashes --disable-pip $IGNORE -r "$lock" || status=1
+            echo "::endgroup::"
+          done < <(find Test_Automation -name requirements.lock -not -path '*/.venv/*' -print0)
+          exit $status
+
+  clean-tree:
+    name: clean-tree
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - run: python -m pip install --require-hashes -r Test_Automation/_common/requirements.lock
+      # No keys, certificates, per-PC settings, tool output or "- Copy" files are tracked, and
+      # tools.json matches shared/tools.schema.json.
+      - run: python scripts/check_release_content.py --git --tools
