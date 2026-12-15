@@ -2,14 +2,18 @@
 title Rootline - Validation Portal
 cd /d "%~dp0"
 
-where node >nul 2>nul
+rem A release zip brings its own Node (runtime\node\node.exe); otherwise Node from PATH.
+set "NODE=node"
+if exist "%~dp0runtime\node\node.exe" set "NODE=%~dp0runtime\node\node.exe"
+"%NODE%" --version >nul 2>nul
 if errorlevel 1 (
   echo Node.js not found. Install Node.js 22 LTS from https://nodejs.org and try again.
   pause
   exit /b 1
 )
+"%NODE%" -p "'Using Node.js ' + process.version + ' (' + process.execPath + ')'"
 
-node -e "const [a,b]=process.versions.node.split('.').map(Number);process.exit(a>22||(a===22&&b>=12)?0:1)"
+"%NODE%" -e "const [a,b]=process.versions.node.split('.').map(Number);process.exit(a>22||(a===22&&b>=12)?0:1)"
 if errorlevel 1 (
   echo This Node.js version is too old. Install Node.js 22.12 or newer from https://nodejs.org and try again.
   pause
@@ -39,7 +43,7 @@ rem Release: the built portal, served as static files on http://localhost:5173 (
 echo Starting Rootline. The dashboard opens in your browser.
 echo Close this window to stop the portal (the agent keeps running in its own window).
 start "" "http://localhost:5173"
-node "%~dp0server\serve.mjs"
+"%NODE%" "%~dp0server\serve.mjs"
 pause
 exit /b
 
@@ -48,7 +52,7 @@ echo Developer mode: no built portal (dist\index.html), running the Vite dev ser
 rem A missing or copied node_modules that doesn't run on this PC is installed again, exactly as
 rem package-lock.json says. Vite runs through node directly: npm's .cmd wrappers break on a folder
 rem name with "&" in it.
-node "node_modules\vite\bin\vite.js" --version >nul 2>nul
+"%NODE%" "node_modules\vite\bin\vite.js" --version >nul 2>nul
 if errorlevel 1 (
   echo Installing dependencies with npm ci. This needs internet and takes a few minutes...
   call npm ci
@@ -58,7 +62,7 @@ if errorlevel 1 (
     exit /b 1
   )
 )
-node "node_modules\vite\bin\vite.js" --open
+"%NODE%" "node_modules\vite\bin\vite.js" --open
 pause
 exit /b
 

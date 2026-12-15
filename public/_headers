@@ -1,0 +1,7 @@
+# Response headers for the hosted portal (Cloudflare Workers static assets) (P7 7.5).
+# connect-src allows the Rootline agent on this PC; fonts come from Google Fonts.
+/*
+  Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob:; connect-src 'self' http://127.0.0.1:47800 http://localhost:47800; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: same-origin
+  X-Frame-Options: DENY

@@ -1,0 +1,7 @@
+// The hosted portal on Cloudflare Workers (static assets). Deployed only by the release
+// workflow (.github/workflows/release.yml), after approval in the "production" environment.
+{
+  "name": "rootline",
+  "compatibility_date": "2026-12-01",
+  "assets": { "directory": "./dist-hosted", "not_found_handling": "single-page-application" }
+}

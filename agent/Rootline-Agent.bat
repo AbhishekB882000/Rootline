@@ -8,6 +8,7 @@ title Rootline Agent
 cd /d "%~dp0"
 
 set "NODE=node"
+if exist "%~dp0..\runtime\node\node.exe" set "NODE=%~dp0..\runtime\node\node.exe"
 if exist "%~dp0node.exe" set "NODE=%~dp0node.exe"
 "%NODE%" -e "const [a,b]=process.versions.node.split('.').map(Number);process.exit(a>22||(a===22&&b>=12)?0:1)" >nul 2>nul
 if errorlevel 1 (

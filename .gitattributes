@@ -17,3 +17,20 @@
 
 # Impeccable's POSIX launcher runs under sh/Git Bash: it must keep LF line endings.
 .claude/skills/impeccable/scripts/impeccable text eol=lf
+
+# Left out of the release zip (git archive) [B7-003]: review and audit papers, development
+# notes, CI, editor settings and test suites. Tools' own simulators and sim assets stay in.
+docs/review/** export-ignore
+docs/implementation/** export-ignore
+pre-deployment-audit/** export-ignore
+AUDIT_PROMPT.md export-ignore
+archive/** export-ignore
+.github/** export-ignore
+.claude/** export-ignore
+agent/test export-ignore
+agent/test/** export-ignore
+src/**/*.test.ts export-ignore
+Test_Automation/**/tests export-ignore
+Test_Automation/**/tests/** export-ignore
+docs/review export-ignore
+docs/implementation export-ignore

@@ -1,4 +1,5 @@
 @echo off
+echo Developer build. Official releases come from GitHub Releases.
 rem Make a zip of this project to give to someone (developer fallback; official releases come from CI).
 rem The zip holds exactly what git tracks at HEAD (git archive), so keys, certificates, per-PC
 rem settings, logs and results can never be in it [B5-001, B7-003]. Records in the portal live on
