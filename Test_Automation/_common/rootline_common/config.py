@@ -8,6 +8,9 @@ import copy
 import json
 import logging
 import os
+import shutil
+import threading
+import time
 from importlib import resources
 from pathlib import Path
 from typing import Any
@@ -60,12 +63,31 @@ def validate(cfg: Any) -> Config:
     return cfg
 
 
+# Windows: while one thread replaces config.json, another thread's open (or the replace itself)
+# fails with a sharing violation for a moment. Retry for up to ~1 s, as session.py does.
+_RETRIES = 50
+_RETRY_S = 0.02
+# One writer at a time in this process, so concurrent saves never share a temp file or lose an update.
+_save_lock = threading.RLock()
+
+
+def _retry(fn: Any) -> Any:
+    for attempt in range(_RETRIES):
+        try:
+            return fn()
+        except PermissionError:
+            if attempt == _RETRIES - 1:
+                raise
+            time.sleep(_RETRY_S)
+    return None  # not reached
+
+
 def load() -> Config:
     """The current config, merged over the defaults. Missing file = defaults (dataRoot None)."""
     p = config_path()
     cfg = default()
     try:
-        raw = p.read_text(encoding="utf-8-sig")
+        raw = _retry(lambda: p.read_text(encoding="utf-8-sig"))
     except FileNotFoundError:
         return cfg
     except OSError as exc:
@@ -85,18 +107,24 @@ def load() -> Config:
 
 
 def save(cfg: Config) -> None:
-    """Atomic: write config.json.tmp, keep one config.json.bak, then replace."""
+    """Atomic: write a temp file, keep one config.json.bak, then replace. config.json is never
+    missing: the .bak is a copy, so a load() in another thread can't see the defaults instead."""
     validate(cfg)
     p = config_path()
     p.parent.mkdir(parents=True, exist_ok=True)
-    tmp = p.with_name(p.name + ".tmp")
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(cfg, f, indent=2, ensure_ascii=False)
-        f.flush()
-        os.fsync(f.fileno())
-    if p.exists():
-        os.replace(p, p.with_name(p.name + ".bak"))
-    os.replace(tmp, p)
+    with _save_lock:
+        tmp = p.with_name(f"{p.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+        try:
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump(cfg, f, indent=2, ensure_ascii=False)
+                f.flush()
+                os.fsync(f.fileno())
+            if p.exists():
+                _retry(lambda: shutil.copyfile(p, p.with_name(p.name + ".bak")))
+            _retry(lambda: os.replace(tmp, p))
+        finally:
+            if tmp.exists():
+                tmp.unlink()
 
 
 def set_data_root(path: os.PathLike[str] | str, actor: str) -> Path:
@@ -124,6 +152,7 @@ def tool_settings(code: str) -> dict[str, Any]:
 
 
 def save_tool_settings(code: str, settings: dict[str, Any]) -> None:
-    cfg = load()
-    cfg.setdefault("tools", {})[code] = copy.deepcopy(settings)
-    save(cfg)
+    with _save_lock:  # load-change-save as one step, so another thread's tool settings aren't lost
+        cfg = load()
+        cfg.setdefault("tools", {})[code] = copy.deepcopy(settings)
+        save(cfg)

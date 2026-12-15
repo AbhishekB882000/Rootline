@@ -120,6 +120,47 @@ def test_save_is_atomic_and_keeps_bak(cfg_dir):
     assert not list(cfg_dir.glob("*.tmp"))
 
 
+def test_concurrent_save_and_load_never_see_a_missing_or_locked_file(cfg_dir, tmp_path):
+    # The OCPP CSMS saves its settings while other threads load config.json. A load must never get
+    # the defaults (config.json briefly missing) or Permission denied (Windows, file being replaced),
+    # and concurrent saves must not lose each other's tool settings.
+    root = tmp_path / "data"
+    root.mkdir()
+    cfg = config.load()
+    cfg["dataRoot"] = str(root)
+    config.save(cfg)
+    errors: list[str] = []
+    stop = threading.Event()
+
+    def reader() -> None:
+        while not stop.is_set():
+            try:
+                if config.load().get("dataRoot") != str(root):
+                    errors.append("load saw config.json without dataRoot")
+            except Exception as exc:  # noqa: BLE001 - the test collects every failure
+                errors.append(f"load: {exc}")
+
+    def writer(code: str) -> None:
+        try:
+            for i in range(10):
+                config.save_tool_settings(code, {"n": i})
+        except Exception as exc:  # noqa: BLE001
+            errors.append(f"save: {exc}")
+
+    readers = [threading.Thread(target=reader) for _ in range(4)]
+    writers = [threading.Thread(target=writer, args=(c,)) for c in ("A", "B", "C")]
+    for t in readers + writers:
+        t.start()
+    for t in writers:
+        t.join()
+    stop.set()
+    for t in readers:
+        t.join()
+    assert not errors, errors[:5]
+    assert {c: config.tool_settings(c) for c in "ABC"} == {c: {"n": 9} for c in "ABC"}
+    assert not list(cfg_dir.glob("*.tmp"))
+
+
 def test_ports_and_tool_settings(cfg_dir):
     assert config.port("agent") == 47800
     cfg = config.load()
