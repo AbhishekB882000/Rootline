@@ -4,9 +4,16 @@ All notable changes to Rootline. The format follows [Keep a Changelog](https://k
 
 Finding IDs (A…, B…) refer to `docs/review/01_Review_Report.md`. Each phase's details are in `docs/implementation/reports/`.
 
+## [1.0.0-rc.4] - 2026-12-15
+
+The first release with the agent installer attached (the release builds of 1.0.0-rc.2 and rc.3 failed at the installer step).
+
+### Fixed
+- The installer build's signature check of the Python installer runs Windows PowerShell with its own modules: started from a PowerShell 7 step it inherited PSModulePath and could not load `Get-AuthenticodeSignature`.
+
 ## [1.0.0-rc.3] - 2026-12-15
 
-The first release with the agent installer attached (1.0.0-rc.2's release build failed before it).
+Not released: its release build failed at the installer step (fixed in 1.0.0-rc.4).
 
 ### Fixed
 - The release build installs the Inno Setup it is tested with (6.7.3, pinned SHA256) instead of relying on the runner image or Chocolatey, which now installs Inno Setup 7.

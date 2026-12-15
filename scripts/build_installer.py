@@ -54,8 +54,14 @@ def python_installer(cache: Path) -> Path:
     if os.name == "nt":
         ps = (f"$s = Get-AuthenticodeSignature -LiteralPath '{exe}'; "
               "Write-Output ($s.Status.ToString() + '|' + $s.SignerCertificate.Subject)")
-        out = subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", ps],
-                             capture_output=True, text=True, check=True).stdout.strip()
+        # Windows PowerShell started from PowerShell 7 (a GitHub `shell: pwsh` step) inherits its
+        # PSModulePath and then fails to load PowerShell 7's Microsoft.PowerShell.Security module.
+        env = {k: v for k, v in os.environ.items() if k.upper() != "PSMODULEPATH"}
+        r = subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", ps],
+                           capture_output=True, text=True, env=env)
+        if r.returncode != 0:
+            raise SystemExit(f"{exe.name}: the signature check failed to run: {(r.stderr or r.stdout).strip()[:800]}")
+        out = r.stdout.strip()
         status, _, subject = out.partition("|")
         if status != "Valid" or f"O={PYTHON_SIGNER}" not in subject:
             raise SystemExit(f"{exe.name}: signature is {status} ({subject}), expected a valid {PYTHON_SIGNER} signature")
