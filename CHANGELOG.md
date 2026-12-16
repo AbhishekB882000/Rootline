@@ -4,7 +4,7 @@ All notable changes to Rootline. The format follows [Keep a Changelog](https://k
 
 Finding IDs (A…, B…) refer to `docs/review/01_Review_Report.md`. Each phase's details are in `docs/implementation/reports/`.
 
-## [Unreleased]
+## [1.0.0-rc.7] - 2026-12-16
 
 ### Added
 - **Knowledge Points** on Learning & Improvement (replaces "Recent Lessons & RCAs"): everyone with the tester or admin role adds a lesson (**Add knowledge point**) and edits any lesson or RCA in place. Each shows who added it and who edited it last; the history button shows every change with who made it. Only an admin can delete (also on a Knowledge Base entry's page); the delete stays in the history.
