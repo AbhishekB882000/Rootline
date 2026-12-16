@@ -179,6 +179,8 @@ class MockCsms:
         self.disconnects: list[float] = []
         self.auth_failures: list[float] = []
         self.refused: list[float] = []
+        #: the last handshake refused by handshake_refusal: {cp, from, reason, t} (what the run reports)
+        self.last_refusal: dict[str, Any] | None = None
         self.files: dict[str, Path] = {}
         self.uploads: list[dict[str, Any]] = []
         # Uploads are accepted only under /u/<token>/ [B5-002]; new per CSMS (per run).
@@ -345,7 +347,8 @@ class MockCsms:
             remote = (connection.remote_address or ("?",))[0]
             log.warning("refused charger id %s from %s: %s", cp_id, remote, refused)
             self.refused.append(self.clock.now())
-            self._publish({"event": "refused", "cp": cp_id, "from": remote, "reason": refused, "t": self.clock.now()})
+            self.last_refusal = {"cp": cp_id, "from": remote, "reason": refused, "t": self.clock.now()}
+            self._publish({"event": "refused", **self.last_refusal})
             return connection.respond(HTTPStatus.NOT_FOUND, "Not found\n")
         if self.profile >= 1 and self.password:
             header = request.headers.get("Authorization", "")

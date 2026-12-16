@@ -4,6 +4,12 @@ All notable changes to Rootline. The format follows [Keep a Changelog](https://k
 
 Finding IDs (A…, B…) refer to `docs/review/01_Review_Report.md`. Each phase's details are in `docs/implementation/reports/`.
 
+## [Unreleased]
+
+### Fixed
+- EVAC TC_02 over the charger's SIM (Cloudflare tunnel): OCPP never connected. The mock CSMS accepted only `/<random code>/ocpp/<ID>` through the tunnel, but the charger firmware ignores the OCPP path setting (0x60) and always dials `/ocpp/<charge point ID>`, so every attempt was refused ("the path does not carry this run's tunnel token"). The tunnel URL is now `wss://<random host>/ocpp`; only the charger under test's serial and charge point ID are accepted, and the host is new every run. Checked on a SPIN AIR LC (firmware 35.32.9.77): connected and BootNotification in 14 s.
+- EVAC: when OCPP does not connect, the result says why the mock CSMS refused the charger (the last refusal and how often), not only the list of possible causes.
+
 ## [1.0.0-rc.7] - 2026-12-16
 
 ### Added

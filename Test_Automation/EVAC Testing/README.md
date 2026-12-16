@@ -260,7 +260,9 @@ hotspot setting), `cfg.ocpp_cpid` (empty = the charger's own ID, else its serial
   - empty: EVAC starts a Cloudflare quick tunnel (no account) and gives the charger
     `wss://<random>.trycloudflare.com/ocpp`. Install cloudflared once:
     `winget install --id Cloudflare.cloudflared`. The tunnel output is in the run's `tunnel.log`
-    and the tunnel closes when the run ends.
+    and the tunnel closes when the run ends. Only the charger under test (its serial and charge
+    point ID) is accepted; the address is new for every run. There is no secret path: the firmware
+    ignores the OCPP path setting and always dials `/ocpp/<charge point ID>`.
 
   The tunnel is TLS (`wss`): the charger firmware must accept the tunnel's public certificate. If it
   does not, OCPP never connects; use a `ws://` port forward instead. The OCPP server name must fit

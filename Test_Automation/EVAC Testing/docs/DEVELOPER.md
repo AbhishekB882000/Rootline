@@ -140,7 +140,7 @@ For each: data type, length, byte order, scaling and units, read/write access, p
 | D-61 | 0x3A | START_STOP | Is it a toggle, or does the data byte select start/stop? | |
 | D-62 | 0x80 | Relay port test | Meaning of the data byte (we assume 1 = on, 0 = off) | |
 | D-63 | 0x99 | DLB max grid current | Encoding and units | |
-| D-64 | 0x64 / 0x5E / 0x60 | OCPP server IP / port / path | IPv4 as 4 bytes? Port as u16? Can a hostname be set? How is `wss://` chosen? | |
+| D-64 | 0x64 / 0x5E / 0x60 | OCPP server IP / port / path | IPv4 as 4 bytes? Port as u16? Can a hostname be set? How is `wss://` chosen? | Bench 2026-12-16 (firmware 35.32.9.77): a hostname with `wss://` works, port is u16. The path (0x60) is stored and read back (up to 128 characters, `/` allowed) but **not used**: the charger always dials `/ocpp/<charge point ID>`, also after a reboot. |
 | D-65 | 0xD6 | AUTHORIZATION KEY | Is this the OCPP Basic-auth password (security profile 1)? Maximum length? | |
 | D-66 | 0x73 | OCPP status | Value meanings | |
 | D-67 | 0xC3 / 0xC4 | IP mode / IP address | We assume 0 = DHCP, 1 = static; IP format | |

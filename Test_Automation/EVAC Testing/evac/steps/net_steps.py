@@ -577,10 +577,14 @@ def net_wait_online(ctx: Any, wifi_s: Arg | None = None, ocpp_s: Arg | None = No
                                  f"connected as '{srv.cp_id}', {how}"))
     else:
         connected = bool(srv is not None and srv.connected)
+        refusal = getattr(srv, "last_refusal", None) if not connected else None
+        refused_note = (f" The mock CSMS refused the charger's connection {len(getattr(srv, 'refused', []) or [1])} "
+                        f"time(s), last as '{refusal['cp']}': {refusal['reason']}." if refusal else "")
         rows.append(_connect_row(
             "ocpp", "OCPP (charger to mock CSMS)", False, None,
             "connected, no BootNotification" if connected else "no WebSocket connection",
-            nature=f"The charger did not connect to the mock CSMS at {url} within {_seconds(ctx, ocpp_s, 180.0):g} s.",
+            nature=f"The charger did not connect to the mock CSMS at {url} within {_seconds(ctx, ocpp_s, 180.0):g} s."
+                   + refused_note,
             cause=(("The charger has no cellular data (no SIM data, no signal, APN), the public address does not "
                     "forward to this PC (tunnel stopped: tunnel.log; port forward wrong), the charger cannot open TLS "
                     "to it (wss: the server certificate is not trusted by the firmware), or the OCPP server / port / "

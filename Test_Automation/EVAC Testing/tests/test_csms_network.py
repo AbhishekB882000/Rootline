@@ -78,6 +78,14 @@ class LiveHandshake(unittest.TestCase):
         self.assertEqual(handshake(self.csms.port, "/ocpp/SN1"), 101)
         self.assertEqual(len(self.csms.connects), 1)
 
+    def test_a_refusal_is_kept_for_the_run_report(self) -> None:
+        self.csms.start()
+        self.assertIsNone(self.csms.last_refusal)
+        self.assertEqual(handshake(self.csms.port, "/ocpp/OTHER"), 404)
+        r = self.csms.last_refusal or {}
+        self.assertEqual(r.get("cp"), "OTHER")
+        self.assertIn("not the charger under test", r.get("reason", ""))
+
     def test_tunnel_run_accepts_only_the_token_path(self) -> None:
         self.csms.start()
         self.csms.tunnel_token = "Rnd-Token_1"

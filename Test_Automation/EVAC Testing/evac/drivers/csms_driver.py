@@ -6,7 +6,6 @@ from __future__ import annotations
 import logging
 import os
 import re
-import secrets
 import shutil
 import socket
 import subprocess
@@ -173,20 +172,21 @@ class BuiltinCsms(Driver):
                                 "cfg.ocpp_public_url to an address that forwards to this PC's port "
                                 f"{self.port}.")
         time.sleep(3.0)  # the new hostname needs a moment before it resolves
-        # Only /<token>/ocpp/<id> is accepted through the tunnel: a random segment per run, so
-        # someone who finds the trycloudflare host still can't connect [B5-003]. The token stays
-        # in memory; session.json gets the host without it.
-        token = secrets.token_urlsafe(16)
+        # No secret path segment: the charger firmware ignores the OCPP path setting (0x60) and
+        # always dials /ocpp/<charge point ID> (bench 2026-12-16, firmware 35.32.9.77: path stored
+        # and read back, still /ocpp/<id> before and after a reboot), so a /<token>/ocpp path got
+        # every tunnel run refused. What keeps others out [B5-003]: the host is random, new every
+        # run and gone when the run ends, and only the charger under test's IDs are accepted.
         if self.server is not None:
-            self.server.tunnel_token = token
-            log.info(self.server.listen_line() + f"; tunnel https://{found['host']}/<token>/ocpp")
+            self.server.tunnel_token = ""
+            log.info(self.server.listen_line() + f"; tunnel https://{found['host']}/ocpp")
         session = getattr(self.run, "rl_session", None)
         if session is not None:
             try:
                 session.add_note("tunnelHost", found["host"])
             except OSError as exc:
                 log.error("session.json: tunnelHost not saved: %s", exc)
-        url = f"wss://{found['host']}/{token}/ocpp"
+        url = f"wss://{found['host']}/ocpp"
         self.advertise(url)
         return url
 
