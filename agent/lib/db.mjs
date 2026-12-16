@@ -12,6 +12,10 @@ const DAILY_RE = /^backup-\d{4}-\d{2}-\d{2}\.json$/
 
 export const etagOf = (buf) => `"${createHash('sha256').update(buf).digest('hex')}"`
 
+/** The knowledge entries of a records document ({ knowledge: [{ id, key }, ...] }). */
+const knowledgeEntries = (doc) => (Array.isArray(doc?.knowledge) ? doc.knowledge.filter((k) => k && typeof k.id === 'string') : [])
+const knowledgeIds = (doc) => knowledgeEntries(doc).map((k) => k.id)
+
 /** @param {{ root: () => Promise<string>, now?: () => Date }} opts  root() throws when no data root */
 export function createDb({ root, now = () => new Date() }) {
   let queue = Promise.resolve()
@@ -83,8 +87,11 @@ export function createDb({ root, now = () => new Date() }) {
     for (const n of old) await unlink(path.join(dir, n)).catch(() => {})
   }
 
-  /** If-Match: the current ETag, or * when there is no db.json yet. */
-  function put(text, ifMatch) {
+  /**
+   * If-Match: the current ETag, or * when there is no db.json yet. `mayDeleteKnowledge`: only an
+   * admin's save may leave out knowledge entries that are on disk.
+   */
+  function put(text, ifMatch, { mayDeleteKnowledge = false } = {}) {
     return serial(async () => {
       if (!ifMatch) throw new AgentError(428, 'if_match_required', 'Saving records needs the If-Match header.', 'Send the ETag of the records you loaded (or * for the first save).')
       let parsed
@@ -100,6 +107,14 @@ export function createDb({ root, now = () => new Date() }) {
       if (!matches) {
         throw new AgentError(412, 'db_conflict', current ? 'The records were changed by another window or the other portal since you loaded them.' : 'There are no records on disk yet.',
           'Reload to get the latest records, then make your change again.', { etag: current })
+      }
+      if (!mayDeleteKnowledge && buf) {
+        const kept = new Set(knowledgeIds(parsed))
+        const gone = knowledgeEntries(parse(buf)).filter((k) => !kept.has(k.id)).map((k) => k.key ?? k.id)
+        if (gone.length) {
+          throw new AgentError(403, 'admin_required', `Only an admin can delete knowledge entries (${gone.join(', ')}).`,
+            'Reload to get them back. Ask a Rootline admin on this PC (roles.json) to delete an entry.', { missing: gone })
+        }
       }
       await writeNew(dir, db, text)
       return { etag: etagOf(Buffer.from(text, 'utf8')) }

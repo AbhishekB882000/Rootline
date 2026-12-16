@@ -1,5 +1,6 @@
 import { useState } from 'react'
-import { Pencil } from 'lucide-react'
+import { useNavigate } from 'react-router'
+import { Pencil, Trash2 } from 'lucide-react'
 import type { KnowledgeEntry } from '@/types'
 import { Panel } from '@/components/ui/Panel'
 import { Button } from '@/components/ui/Button'
@@ -13,11 +14,20 @@ import { LinkedRecords } from '@/components/records/LinkedRecords'
 import { ActivityTimeline } from '@/components/records/ActivityTimeline'
 import { KNOWLEDGE_TYPE } from '@/components/ui/badges'
 import { formatDate, relativeTime } from '@/lib/format'
-import { useKnowledgeEntry } from './hooks'
+import { useIsAdmin, useWritable } from '@/features/agent/hooks'
+import { useDeleteKnowledge, useKnowledgeEntry } from './hooks'
 import { KnowledgeFormDialog } from './KnowledgeFormDialog'
 
 function KnowledgeBody({ k }: { k: KnowledgeEntry }) {
   const [editing, setEditing] = useState(false)
+  const navigate = useNavigate()
+  const isAdmin = useIsAdmin()
+  const writable = useWritable()
+  const remove = useDeleteKnowledge()
+  const onDelete = () => {
+    if (!window.confirm(`Delete ${k.key} “${k.title}”? Records linked to it lose the link. Its history stays in the activity log.`)) return
+    remove.mutate(k.id, { onSuccess: () => navigate('/knowledge') })
+  }
   return (
     <>
       <RecordHeader
@@ -33,10 +43,18 @@ function KnowledgeBody({ k }: { k: KnowledgeEntry }) {
           </>
         }
         actions={
-          <Button size="sm" onClick={() => setEditing(true)}>
-            <Pencil className="size-3.5" aria-hidden />
-            Edit
-          </Button>
+          <>
+            <Button size="sm" onClick={() => setEditing(true)} disabled={!writable}>
+              <Pencil className="size-3.5" aria-hidden />
+              Edit
+            </Button>
+            {isAdmin && (
+              <Button size="sm" variant="ghost" onClick={onDelete} disabled={!writable || remove.isPending} title="Delete (admin)" className="hover:text-danger-ink">
+                <Trash2 className="size-3.5" aria-hidden />
+                Delete
+              </Button>
+            )}
+          </>
         }
       />
       <div className="grid gap-3 xl:grid-cols-[minmax(0,1fr)_380px]">

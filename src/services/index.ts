@@ -25,7 +25,7 @@ export {
   type NewIssue,
 } from './issuesService'
 export { productsService, type ChargerModelInfo } from './productsService'
-export { knowledgeService, type KnowledgePatch, type KnowledgeQuery, type NewKnowledgeEntry } from './knowledgeService'
+export { canDeleteKnowledge, knowledgeService, type KnowledgeHistory, type KnowledgePatch, type KnowledgeQuery, type NewKnowledgeEntry } from './knowledgeService'
 export { linksService, type LinkedRecord } from './linksService'
 export { searchService } from './searchService'
 export {

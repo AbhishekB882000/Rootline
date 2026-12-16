@@ -11,16 +11,18 @@ import { formatDateTime, relativeTime } from '@/lib/format'
 import { queryKeys } from '@/lib/queryKeys'
 import { cn } from '@/lib/cn'
 
-/** Chronological timeline for one record, including events from linked records that reference it. */
-export function ActivityTimeline({ entity }: { entity: EntityRef }) {
+/**
+ * Chronological timeline for one record, including events from linked records that reference it.
+ * `bare`: without the panel around it (inside another panel).
+ */
+export function ActivityTimeline({ entity, bare = false }: { entity: EntityRef; bare?: boolean }) {
   const { data = [], isPending } = useQuery({
     queryKey: queryKeys.activity(entity),
     queryFn: () => activityService.forEntity(entity),
   })
 
-  return (
-    <Panel title="Activity Timeline" info="Every change to this record, oldest first">
-      {isPending ? (
+  const timeline =
+      isPending ? (
         <div className="h-24 animate-pulse rounded bg-surface-2" />
       ) : data.length === 0 ? (
         <EmptyState message="No activity recorded yet." icon={History} />
@@ -53,7 +55,12 @@ export function ActivityTimeline({ entity }: { entity: EntityRef }) {
             )
           })}
         </ol>
-      )}
+      )
+  return bare ? (
+    timeline
+  ) : (
+    <Panel title="Activity Timeline" info="Every change to this record, oldest first">
+      {timeline}
     </Panel>
   )
 }

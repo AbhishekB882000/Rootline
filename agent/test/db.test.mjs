@@ -124,3 +124,35 @@ test('/v1/db without a data root: 412 data_root_not_set; body over 10 MB: 413', 
     await b.done()
   }
 })
+
+test('knowledge entries: a tester adds and edits them; only an admin save may leave one out (403)', async () => {
+  const a = await startAgent({ roles: { admins: ['OTHER\\boss'], viewers: [] } })
+  try {
+    const token = await a.pair()
+    const k1 = { id: 'kb-1', key: 'KB-001', title: 'A' }
+    const k2 = { id: 'kb-2', key: 'KB-002', title: 'B' }
+    const r1 = await put(a, token, { knowledge: [k1] }, '*')
+    const r2 = await put(a, token, { knowledge: [k1, k2] }, r1.headers.etag)
+    const r3 = await put(a, token, { knowledge: [{ ...k1, title: 'A, edited' }, k2] }, r2.headers.etag)
+    assert.equal(r3.status, 200)
+    const del = await put(a, token, { knowledge: [k2] }, r3.headers.etag)
+    assert.equal(del.status, 403)
+    assert.equal(del.json.error, 'admin_required')
+    assert.deepEqual(del.json.missing, ['KB-001'])
+    assert.equal((await a.req('GET', '/v1/db', { token })).headers.etag, r3.headers.etag)
+  } finally {
+    await a.done()
+  }
+})
+
+test('knowledge entries: an admin may delete one', async () => {
+  const a = await startAgent()
+  try {
+    const token = await a.pair() // the first pairing makes this user admin
+    const r1 = await put(a, token, { knowledge: [{ id: 'kb-1', key: 'KB-001' }] }, '*')
+    const r2 = await put(a, token, { knowledge: [] }, r1.headers.etag)
+    assert.equal(r2.status, 200)
+  } finally {
+    await a.done()
+  }
+})

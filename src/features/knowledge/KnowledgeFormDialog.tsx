@@ -13,17 +13,25 @@ const csv = (s: string) =>
     .map((x) => x.trim())
     .filter(Boolean)
 
-/** Create or edit a knowledge entry. Body is Markdown (headings, lists, `code`, **bold**). */
-export function KnowledgeFormDialog({ entry, onClose }: { entry?: KnowledgeEntry; onClose: () => void }) {
+const TEMPLATE: Partial<Record<KnowledgeType, string>> = {
+  lesson: '## What happened\n\n## What we learned\n\n## Next time\n- ',
+}
+const DEFAULT_TEMPLATE = '## Symptom\n\n## Cause\n\n## Steps\n- '
+
+/**
+ * Create or edit a knowledge entry. Body is Markdown (headings, lists, `code`, **bold**).
+ * `defaultType` for a new one; `stay`: after creating, stay on this page instead of opening it.
+ */
+export function KnowledgeFormDialog({ entry, onClose, defaultType = 'troubleshooting', stay = false }: { entry?: KnowledgeEntry; onClose: () => void; defaultType?: KnowledgeType; stay?: boolean }) {
   const navigate = useNavigate()
   const create = useCreateKnowledge()
   const update = useUpdateKnowledge(entry?.id ?? '')
   const mutation = entry ? update : create
 
-  const [type, setType] = useState<KnowledgeType>(entry?.type ?? 'troubleshooting')
+  const [type, setType] = useState<KnowledgeType>(entry?.type ?? defaultType)
   const [title, setTitle] = useState(entry?.title ?? '')
   const [summary, setSummary] = useState(entry?.summary ?? '')
-  const [body, setBody] = useState(entry?.body ?? '## Symptom\n\n## Cause\n\n## Steps\n- ')
+  const [body, setBody] = useState(entry?.body ?? TEMPLATE[defaultType] ?? DEFAULT_TEMPLATE)
   const [products, setProducts] = useState(entry?.products.join(', ') ?? '')
   const [firmware, setFirmware] = useState(entry?.firmwareVersions.join(', ') ?? '')
   const [tags, setTags] = useState(entry?.tags.join(', ') ?? '')
@@ -48,7 +56,7 @@ export function KnowledgeFormDialog({ entry, onClose }: { entry?: KnowledgeEntry
         {
           onSuccess: (created) => {
             onClose()
-            navigate(`/knowledge/${created.id}`)
+            if (!stay) navigate(`/knowledge/${created.id}`)
           },
         },
       )

@@ -251,7 +251,7 @@ export function createAgent(opts) {
     }],
     ['PUT', /^\/v1\/db$/, async (req) => {
       const text = await readBody(req, DB_BODY_LIMIT)
-      const { etag } = await db.put(text, req.headers['if-match'])
+      const { etag } = await db.put(text, req.headers['if-match'], { mayDeleteKnowledge: (await auth.role()) === 'admin' })
       return reply(200, { saved: true, etag }, { ETag: etag })
     }],
     ['POST', /^\/v1\/db\/restore$/, async (req, { origin }) => {

@@ -62,6 +62,21 @@ const KEEP_BAKS = 3
 const EMPTY_META: Meta = { cur: null, seq: 0, baks: [], daily: {} }
 
 export const etagOf = (ver: number) => `"r${ver}"`
+
+/**
+ * The keys (KB-001, ...) of the knowledge entries in a records document. Found by pattern, not by
+ * parsing: parsing megabytes of JSON would cost the Worker's CPU budget. A knowledge entry's key
+ * is the only `"key":"KB-…"` in the document (text inside a value has its quotes escaped). This
+ * stops deletes made in the portal by someone who isn't an admin; the backups cover the rest.
+ */
+export function knowledgeKeys(text: string): Set<string> {
+  return new Set(Array.from(text.matchAll(/(?<!\\)"key":"(KB-\d+)"/g), (m) => m[1]))
+}
+
+export interface PutOptions {
+  /** May this save remove knowledge entries? Only an admin's. */
+  mayDeleteKnowledge?: boolean
+}
 const norm = (email: string) => email.trim().toLowerCase()
 const EMAIL_RE = /^[^\s@]+@[^\s@]+$/
 
@@ -137,7 +152,7 @@ export function createStore(kv: KV, today: () => string = () => new Date().toISO
     },
 
     /** If-Match: the current ETag, or * when there are no records yet. Returns the new ETag. */
-    put(text: string, ifMatch: string | null): Promise<string> {
+    put(text: string, ifMatch: string | null, opts: PutOptions = {}): Promise<string> {
       return kv.transaction(async () => {
         if (!ifMatch) throw new StoreError(428, 'if_match_required', 'Saving records needs the If-Match header.', 'Send the ETag of the records you loaded (or * for the first save).')
         if (text.length > MAX_DOC_CHARS) throw new StoreError(413, 'too_large', 'The records are larger than 25 MB.', 'Export a backup and remove old records, or ask for a larger limit.')
@@ -151,6 +166,15 @@ export function createStore(kv: KV, today: () => string = () => new Date().toISO
         if (!matches) {
           throw new StoreError(412, 'db_conflict', current ? 'The records were changed by someone else since you loaded them.' : 'There are no shared records yet.',
             'Reload to get the latest records, then make your change again.', { etag: current })
+        }
+        if (!opts.mayDeleteKnowledge && m.cur !== null) {
+          const before = await readVersion(m.cur)
+          const kept = knowledgeKeys(text)
+          const gone = before === null ? [] : [...knowledgeKeys(before)].filter((k) => !kept.has(k))
+          if (gone.length) {
+            throw new StoreError(403, 'admin_required', `Only an admin can delete knowledge entries (${gone.join(', ')}).`,
+              'Reload to get them back. Ask a Rootline admin to delete an entry.', { missing: gone })
+          }
         }
         return etagOf(await commit(m, text))
       })

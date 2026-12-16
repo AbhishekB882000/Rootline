@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { CHUNK_CHARS, createStore, KEEP_DAILY, StoreError, type KV } from './store'
+import { CHUNK_CHARS, createStore, KEEP_DAILY, knowledgeKeys, StoreError, type KV } from './store'
 import { MemoryStorage } from './testing'
 
 function setup() {
@@ -38,6 +38,33 @@ describe('shared records store', () => {
     expect(e2).not.toBe(e1)
     expect(await code(store.put('{"a":3}', e1))).toBe('db_conflict') // a stale tab
     expect((await store.get()).text).toBe('{"a":2}')
+  })
+
+  it('only an admin save may leave out knowledge entries; adding and editing is for everyone', async () => {
+    const { store } = setup()
+    const doc = (entries: { id: string; key: string; title: string }[]) => JSON.stringify({ knowledge: entries, activity: [{ summary: 'Saved KB-009' }] })
+    const a = { id: 'kb-1', key: 'KB-001', title: 'A' }
+    const b = { id: 'kb-2', key: 'KB-002', title: 'B' }
+    const e1 = await store.put(doc([a]), '*')
+    const e2 = await store.put(doc([a, b]), e1) // add
+    const e3 = await store.put(doc([{ ...a, title: 'A, edited' }, b]), e2) // edit
+    let err: unknown
+    try {
+      await store.put(doc([b]), e3)
+    } catch (e) {
+      err = e
+    }
+    expect(err).toBeInstanceOf(StoreError)
+    expect((err as StoreError).status).toBe(403)
+    expect((err as StoreError).code).toBe('admin_required')
+    expect((err as StoreError).extra).toEqual({ missing: ['KB-001'] })
+    expect((await store.get()).etag).toBe(e3) // nothing saved
+    expect(await code(store.put(doc([b]), e3, { mayDeleteKnowledge: true }))).toBe('ok')
+  })
+
+  it('finds knowledge keys, not the same text quoted inside a value', () => {
+    const text = JSON.stringify({ knowledge: [{ key: 'KB-001' }, { key: 'KB-012' }], issues: [{ key: 'ISS-001', body: '"key":"KB-777"' }] })
+    expect([...knowledgeKeys(text)].sort()).toEqual(['KB-001', 'KB-012'])
   })
 
   it('refuses what is not a JSON object, and records over the size limit', async () => {

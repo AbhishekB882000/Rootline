@@ -179,7 +179,7 @@ export class RecordsStore {
       }
       if (m === 'PUT' && path === '/db') {
         need('tester')
-        const etag = await this.store.put(await request.text(), request.headers.get('If-Match'))
+        const etag = await this.store.put(await request.text(), request.headers.get('If-Match'), { mayDeleteKnowledge: role === 'admin' })
         return reply(200, { etag }, { ETag: etag })
       }
       if (m === 'GET' && path === '/db/backups') return reply(200, { backups: await this.store.backups() })

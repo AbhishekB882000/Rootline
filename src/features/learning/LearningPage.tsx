@@ -2,6 +2,7 @@ import { useState, type FormEvent } from 'react'
 import { Link } from 'react-router'
 import { useQuery } from '@tanstack/react-query'
 import { BookOpen, Bot, GraduationCap, Plus, Repeat } from 'lucide-react'
+import { KnowledgePoints } from './KnowledgePoints'
 import { learningService, type WeekLoad } from '@/services'
 import { PageHeader } from '@/components/layout/PageHeader'
 import { Panel } from '@/components/ui/Panel'
@@ -10,8 +11,8 @@ import { Badge } from '@/components/ui/Badge'
 import { EmptyState } from '@/components/ui/EmptyState'
 import { SpecBadge } from '@/components/ui/StatusBadge'
 import { TextInput } from '@/components/ui/form'
-import { EXECUTION_RESULT, ISSUE_STATUS, KNOWLEDGE_TYPE, PRIORITY, TASK_STATUS } from '@/components/ui/badges'
-import { dueLabel, formatDate, hours, percent, relativeTime } from '@/lib/format'
+import { EXECUTION_RESULT, ISSUE_STATUS, PRIORITY, TASK_STATUS } from '@/components/ui/badges'
+import { dueLabel, formatDate, hours, percent } from '@/lib/format'
 import { cn } from '@/lib/cn'
 import { useCreateTask } from '@/features/tasks/hooks'
 import { dueTone } from '@/features/tasks/due'
@@ -194,24 +195,7 @@ export default function LearningPage() {
             <AddLearningTask />
           </Panel>
 
-          <Panel title="Recent Lessons & RCAs" actions={<Link to="/knowledge?type=lesson" className="text-2xs font-medium text-accent-strong hover:underline">All lessons</Link>}>
-            {data.lessons.length === 0 ? (
-              <EmptyState message="No lessons recorded yet." icon={BookOpen} />
-            ) : (
-              <ul className="divide-y divide-border">
-                {data.lessons.map((k) => (
-                  <li key={k.id} className="py-1.5">
-                    <Link to={`/knowledge/${k.id}`} className="flex items-center gap-2 text-xs hover:text-accent-strong">
-                      <span className="w-14 shrink-0 font-mono text-2xs font-semibold text-accent-strong">{k.key}</span>
-                      <SpecBadge spec={KNOWLEDGE_TYPE[k.type]} />
-                      <span className="min-w-0 flex-1 truncate text-fg">{k.title}</span>
-                      <span className="shrink-0 text-2xs text-fg-subtle">{relativeTime(k.updatedAt)}</span>
-                    </Link>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </Panel>
+          <KnowledgePoints entries={data.lessons} />
         </div>
       )}
     </>

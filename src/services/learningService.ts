@@ -70,7 +70,7 @@ export const learningService = {
     const lessons = db.knowledge
       .filter((k) => k.type === 'lesson' || k.type === 'rca')
       .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
-      .slice(0, 6)
+      .slice(0, 8)
 
     const thisMonday = mondayOf(new Date())
     const weeklyLoad: WeekLoad[] = [3, 2, 1, 0].map((back) => {

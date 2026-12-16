@@ -23,6 +23,16 @@ export function useCreateKnowledge() {
   return useMutation({ mutationFn: (input: NewKnowledgeEntry) => knowledgeService.create(input), onSuccess: () => invalidateRecords(client) })
 }
 
+export function useKnowledgeHistory(ids: string[]) {
+  return useQuery({ queryKey: ['knowledge', 'history', ids], queryFn: () => knowledgeService.history(ids), enabled: ids.length > 0 })
+}
+
+/** Admin only (the service refuses anyone else). */
+export function useDeleteKnowledge() {
+  const client = useQueryClient()
+  return useMutation({ mutationFn: (id: string) => knowledgeService.remove(id), onSuccess: () => invalidateRecords(client) })
+}
+
 export function useUpdateKnowledge(id: string) {
   const client = useQueryClient()
   return useMutation({ mutationFn: (patch: KnowledgePatch) => knowledgeService.update(id, patch), onSuccess: () => invalidateRecords(client) })

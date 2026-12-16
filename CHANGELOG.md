@@ -6,7 +6,12 @@ Finding IDs (A…, B…) refer to `docs/review/01_Review_Report.md`. Each phase'
 
 ## [Unreleased]
 
+### Added
+- **Knowledge Points** on Learning & Improvement (replaces "Recent Lessons & RCAs"): everyone with the tester or admin role adds a lesson (**Add knowledge point**) and edits any lesson or RCA in place. Each shows who added it and who edited it last; the history button shows every change with who made it. Only an admin can delete (also on a Knowledge Base entry's page); the delete stays in the history.
+- The shared records (Worker) and the agent refuse a save from anyone who isn't an admin that leaves out a knowledge entry (403 `admin_required`), so the rule holds outside the portal too. For records kept on a PC this needs the agent from this release.
+
 ### Changed
+- Editing a knowledge entry records only the fields that changed (and the old title), not every field of the form.
 - "Install the Rootline Agent" downloads the installer directly (`Rootline-Setup-<version>.exe` of the portal's own version) instead of opening the GitHub releases page, when `VITE_AGENT_DOWNLOAD_URL` is a GitHub releases page. Publish a release's draft before people use the portal built from it: until then the link answers 404.
 
 ## [1.0.0-rc.6] - 2026-12-15
