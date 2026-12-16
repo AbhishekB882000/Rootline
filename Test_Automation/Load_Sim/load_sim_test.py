@@ -104,10 +104,28 @@ def ble_request_tests():
         link.close()
 
 
+
+def _ci_error(text):
+    """On GitHub Actions, also report a failure as an annotation (readable without the job log)."""
+    if os.environ.get("GITHUB_ACTIONS") == "true":
+        msg = str(text).replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+        print(f"::error title={os.path.basename(__file__)}::{msg}", flush=True)
+
+
+def _ci_excepthook(kind, value, tb, _default=sys.excepthook):
+    import traceback
+    where = traceback.extract_tb(tb)[-1] if tb else None
+    _ci_error(f"crashed: {kind.__name__}: {value}" + (f" at line {where.lineno} ({where.name})" if where else ""))
+    _default(kind, value, tb)
+
+
+sys.excepthook = _ci_excepthook
+
 def check(cond, text):
     print(("   PASS  " if cond else "   FAIL  ") + text)
     if not cond:
         FAILED.append(text)
+        _ci_error(f"FAIL {text}")
 
 
 def wait(cond, timeout=6.0):
