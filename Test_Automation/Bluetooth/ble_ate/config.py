@@ -84,20 +84,21 @@ FIRMWARE_MAX_BYTES = 16 * 1024 * 1024
 # Only raw binary images can be sent: the charger stores the bytes as app.bin.
 FIRMWARE_SENDABLE = (".bin",)
 
-# BLE firmware update (BLE_OTA_Protocol.md from the firmware developer).
-# The frames themselves are fixed by the protocol (ble_ate/ota/protocol.py).
+# BLE firmware update, Software Update / Firmware Brownout (BLE_OTA_Protocol.md from the firmware
+# developer): mode 1, selected before ARM on firmware 35.32.10.1+ (New_No_Ack/App_Team_BLE_OTA_Spec.md
+# §7). The frames and the mode rules are fixed by the protocol (ble_ate/ota/protocol.py).
 OTA_PAD_TO = 4  # the tail goes in 4-byte pieces; pad other sizes with FF (CRC covers the padding)
 OTA_ARM_TIMEOUT_S = 3.0  # wait for the ARM echo
 OTA_ARM_RETRIES = 3
 OTA_REPLY_TIMEOUT_S = 5.0  # INIT, FILE INFO, SYNC, START replies
-OTA_FIRST_PACKET_TIMEOUT_S = 5.0  # the charger allocates the file on NAND first (230–300 ms seen)
-# Resend after this long without an ACK. The charger has no sequence numbers, so a
-# resend after a lost ACK is written twice (the charger then rejects the image with
-# EE EE). The firmware developer recommends 3–5 s; the phone app's 800 ms causes duplicates.
-OTA_PACKET_TIMEOUT_S = 4.0
+# A data packet without 00 CC: mode 1 restarts the whole update from 03 20 20 after 2 s and never
+# resends the packet (the charger has no sequence numbers, so a resend after a lost ACK is stored
+# twice). The timeout is the specification's; OTA_PACKET_RETRIES is how many restarts Software
+# Update makes (Firmware Brownout: BROWNOUT_PACKET_RETRIES).
+OTA_PACKET_TIMEOUT_S = 2.0  # = protocol.DATA_ACK_TIMEOUT_S (first packet: 230–300 ms seen)
 OTA_PACKET_RETRIES = 3
-# After VERIFY (03 25 25): a CRC match reboots the charger (link drops = success);
-# a mismatch replies EE EE.
+# After VERIFY (03 25 25): a CRC match replies 24 24 24 and reboots the charger (older firmware
+# reboots without the reply; the link drops = success); a mismatch replies EE EE.
 OTA_VERIFY_TIMEOUT_S = 15.0
 # Request a 15 ms connection interval for the update (Windows "throughput optimized").
 # The DUT has kept its 60 ms interval so far; harmless when refused.
@@ -117,18 +118,9 @@ OTA_TRACE_VIEW_LINES = 20000
 OTA_PACKET_GAP_MS = 50
 OTA_PACKET_GAP_MIN_MS = 0
 OTA_PACKET_GAP_MAX_MS = 1000
-# Software No Ack / Firmware Brownout No Ack (BLE_OTA_NoAck_Change.md): the charger sends no
-# 00 CC after data packets, so the gap is all that sets the pace. Too fast and the charger silently
-# drops packets (EE EE at VERIFY). The firmware team says to start at 50 ms and only go lower
-# after several fully successful updates.
-OTA_NO_ACK_GAP_MIN_MS = 10
-# The charger allocates the file during the first data packet (BLE_OTA_Protocol.md: 230-300 ms).
-OTA_NO_ACK_FIRST_GAP_S = 0.5
-# A charger still sending 00 CC during the data phase: let its last one arrive before SYNC.
-OTA_NO_ACK_STRAY_SETTLE_S = 1.0
-# Software Update / Firmware Brownout on No-Ack firmware: data packet #1 gets no reply, so the rest
-# go unacknowledged at the window's gap, but never faster than this (the firmware team's start value).
-OTA_NO_ACK_FALLBACK_MIN_GAP_MS = 50
+# Software No Ack / Brownout No Ack use BLE OTA mode 0 (New_No_Ack/App_Team_BLE_OTA_Spec.md): no
+# gap, no settings here. Its frames, timeouts and retries are fixed by the specification, in
+# ble_ate/ota/protocol_no_ack.py.
 
 # Firmware Brownout: flash a sequence of images for N cycles, verifying each version.
 BROWNOUT_INITIAL_READ_ATTEMPTS = 3  # Software Version reads before the first flash
@@ -141,9 +133,9 @@ BROWNOUT_VERSION_TIMEOUT_S = 180.0  # after reconnecting, keep reading the versi
 BROWNOUT_VERSION_POLL_S = RETRY_DELAY_S  # between failed version reads
 BROWNOUT_MAX_RETRIES = 3  # resends of one firmware before it is recorded as FAIL
 BROWNOUT_RETRY_DELAY_S = RETRY_DELAY_S
-# Data packet resends within one brownout transfer. 0: on the first missing ACK the transfer
-# is cut off and the whole firmware is sent again - a resent block is often stored twice, and
-# the image then always fails CRC verification (EE EE).
+# Update restarts (from 03 20 20) within one brownout transfer after a missing data ACK. 0: the
+# transfer ends at once and the runner sends the whole firmware again after its retry delay (mode 1
+# never resends a packet: a resent block is stored twice if only its ACK was lost).
 BROWNOUT_PACKET_RETRIES = 0
 BROWNOUT_STEP_DELAY_S = 1.0  # pause between a verified firmware and the next transfer
 BROWNOUT_STOP_ON_FAIL = False  # False: record the FAIL and continue with the next firmware

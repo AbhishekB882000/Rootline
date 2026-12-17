@@ -136,19 +136,33 @@ and the previous selection is kept.
 
 **Start update** sends a `.bin` image to the connected charger after you confirm. The
 procedure follows `BLE_OTA_Protocol.md`, the firmware developer's description of the
-charger's update logic:
+charger's update logic. That flow is **BLE OTA mode 1** (acked) of
+`New_No_Ack/App_Team_BLE_OTA_Spec.md` §7. Firmware 35.32.10.1 and later defaults to mode 0, so
+Software Update and Firmware Brownout select mode 1 first:
 
 | Step | TX | Expected RX |
 |------|----|-------------|
+| MODE (select mode 1) | `10 AC E7 01 00 00 00 01` | `10 AC E7 01 .. .. .. 01` (byte 7 = mode in force) |
 | ARM | `10 AC 41 01 00 00 00 00` | the same frame (echo) |
 | INIT (delete any old image) | `03 20 20` | `00 CC` |
-| FILE INFO | `0B DB 21 00 00 28 00 <size BE 4> 00 <CRC-32 BE 4>` (16 bytes) | `00 CC` |
+| FILE INFO | `0B 00 21 00 00 00 00 <size BE 4> 00 <CRC-32 BE 4>` (16 bytes) | `00 CC` |
 | SYNC | `03 23 23` | `00 CC 03 40 40` |
-| START data phase | `CC 00 00 00 00 00 00 00` | `00 00 00 00 00` |
-| DATA, 248-byte blocks | `FB <chk> 24` + 248 bytes | `00 CC` |
-| DATA, then 4-byte pieces | `07 <chk> 24` + 4 bytes | `00 CC` |
-| SYNC, START again | as above | as above |
-| VERIFY + reboot | `03 25 25` | nothing: the link drops (success), or `EE EE` (CRC mismatch) |
+| START data phase | `CC 00 00 00 00` | none: the app waits 200 ms |
+| DATA, 248-byte blocks | `FB 00 24` + 248 bytes | `00 CC` |
+| DATA, then 4-byte pieces | `07 00 24` + 4 bytes | `00 CC` |
+| VERIFY + reboot | `03 25 25` | `24 24 24` then the link drops, or just the link drop (success); `EE EE` (CRC mismatch) |
+
+- **Mode reply:** byte 7 = `01` carries on. `00` means an earlier update is still armed; the
+  app waits 12 s and asks again, for up to 72 s, then fails before ARM. No reply after
+  `OTA_ARM_RETRIES` attempts (3 s each) means firmware older than 35.32.10.1, which has no
+  modes. The app logs a warning and carries on with ARM.
+- **START** uses the new documents' 5-byte form `CC 00 00 00 00`, which gets no reply. The app
+  waits 200 ms after it. `BLE_OTA_Protocol.md` had an 8-byte form answered by
+  `00 00 00 00 00`; if older firmware still sends that reply, the app discards it.
+- **After the last data packet** the app sends `03 25 25` straight away, as in the mode 1
+  sequence. `BLE_OTA_Protocol.md` sent SYNC + START again first. Byte 1 of data packets is
+  `00` (it was a checksum, which the charger never reads), and FILE INFO uses the new documents'
+  `0B 00 21 00 00 00 00 …` (the old `DB` and `28` bytes are not read either).
 
 - The charger silently drops any packet that doesn't start with `03`, `0B`, `FB`, `CC` or
   `07`. That's why the tail goes in 4-byte pieces, and why the image is padded with `FF`
@@ -156,18 +170,22 @@ charger's update logic:
   251-byte writes (MTU ≥ 254). The app checks this before starting.
 - The CRC is standard CRC-32 (zlib) of the bytes sent, the same value the window shows
   for the file.
-- **Stop-and-wait:** each packet waits for `00 CC`. The resend timeout is 4 s
-  (`OTA_PACKET_TIMEOUT_S`; the developer recommends 3–5 s). The charger has no sequence
-  numbers, so a resend after a lost ACK is written twice, and the charger then rejects the
-  image with `EE EE`. Start the update again in that case.
-- **End:** after `03 25 25` the charger checks the CRC. If it matches, it reboots without
-  replying, and the BLE link drops, which means success. It then installs the image (about
-  20–40 s). The app reconnects automatically and reads **Software Version** (`10 AC 52`) to
+- **Stop-and-wait:** each packet waits for `00 CC`. Mode 1 has no packet numbers, so if
+  `00 CC` doesn't arrive within 2 s (`OTA_PACKET_TIMEOUT_S`, from the specification) the
+  update restarts from `03 20 20`. The packet is **never resent**, because if only the ACK
+  was lost the charger would store it twice and reject the image with `EE EE`. Mode and ARM
+  are not repeated. Software Update restarts up to `OTA_PACKET_RETRIES` (3) times. Firmware
+  Brownout restarts 0 times (`BROWNOUT_PACKET_RETRIES`); it sends the whole firmware again
+  as a retry instead.
+- **End:** after `03 25 25` the charger checks the CRC. If it matches, new firmware replies
+  `24 24 24` and resets 0.5 s later; older firmware resets without replying. Either way the
+  BLE link drops, which means success. The app waits for the drop before reporting. The
+  charger then installs the image (about 20–40 s). The app reconnects automatically and reads **Software Version** (`10 AC 52`) to
   confirm. `EE EE` means the image was rejected. No drop and no error within 15 s is
   reported as unconfirmed.
 - `EE EE`, `EE AA` (charger timeout), a lost link before VERIFY, Disconnect and **Cancel
-  update** all stop the update. The charger discards a partial file (on its own after 60 s
-  without data) and keeps its current firmware.
+  update** all stop the update. The charger discards a partial file (on its own after 10 s
+  without data; 60 s on firmware before 35.32.10.1) and keeps its current firmware.
 - **Speed:** one packet per connection interval. The DUT uses 60 ms, about 4 KB/s, so about
   3 min for 700 KB. The app asks Windows for 15 ms (`OTA_FAST_LINK`), but the DUT has kept
   60 ms so far.
@@ -180,16 +198,17 @@ charger's update logic:
   ```
   15:25:29.412  TX     DATA #42/2950 @0x0028A8      FB 3C 24 01 02 … (251 B)
   15:25:29.471  RX     DATA #42/2950 @0x0028A8      00 CC (2 B)
-  15:25:33.475  RETRY  DATA #43/2950 @0x0028A0      no ACK (00 CC) within 4 s - the packet or its ACK was lost …
-  15:28:10.002  FAIL   DATA #2950/2950 @0x0B06FC    … EE EE … - cause: a block was stored twice after a resend …
+  15:25:31.475  RETRY  DATA #43/2950 @0x0028A0      Data packet #43 …: no ACK (00 CC) within 2 s - … restarting the update from 03 20 20 (1/3) …
+  15:28:10.002  FAIL   VERIFY                       CRC verification failed: EE EE … - cause: the CRC of the stored image does not match …
   ```
 
   RETRY and FAIL lines say *why*. Possible causes:
 
-  - a packet or its ACK was lost (and the risk of a duplicated block)
-  - a duplicated block (EE EE during data)
+  - a packet or its ACK was lost (the update restarts; the packet is not resent)
+  - more bytes than declared, or a storage error (EE EE during data)
   - a CRC mismatch (EE EE at VERIFY)
-  - the charger's 60 s watchdog expired (EE AA)
+  - the charger stored nothing for too long (EE AA)
+  - an earlier update still armed (the mode stays 0)
   - an out-of-sequence reply
   - the link dropped
   - the charger never armed
@@ -258,7 +277,8 @@ ends the run **failed**, otherwise **completed** (a FAIL verdict is a result, no
 - Every TX and RX, with full bytes and a header line per transfer, is also written live to
   `<session>_trace.log` in the run's session folder.
 - The progress panel and the report count **packet retries** separately from firmware
-  retries.
+  retries. A packet retry is a mode-locked wait, an ARM resend, or a restart from `03 20 20`
+  (0 restarts by default).
 - Terminal commands still work between transfers.
 - Software Update's **Start** is disabled.
 
@@ -277,27 +297,59 @@ All timings are `BROWNOUT_*` values in `ble_ate/config.py`.
 
 ## Software No Ack and Brownout No Ack
 
-Firmware built on or after 2026-11-05 no longer sends `00 CC` after each data packet
-(`BLE_OTA_NoAck_Change.md`). **Software No Ack** and **Brownout No Ack** (top right) are for
-that firmware. **Software Update** and **Firmware Brownout** still wait for the ACK, so they
-are for older firmware. On the new firmware they stop at the first data packet.
+**Software No Ack** and **Brownout No Ack** (top right) update the charger with **BLE OTA mode 0**
+(firmware SD 35.32.10.2 / NAND 35.39.5.2 and later). The specification is in `New_No_Ack/`:
+`App_Team_BLE_OTA_Spec.md` (the contract), `BLE_OTA_MODE.pdf` (the firmware team's definition)
+and `4_Validation_Python_BLE_OTA_Guide.md` (Python reference and test cases). **Software Update**
+and **Firmware Brownout** use mode 1, the acked 248-byte frames (see Software update).
 
-The windows work like the originals, with these differences:
+Mode 0, in short:
 
-- **Gap between data packets** is all that sets the pace, as there are no ACKs to wait for.
-  It starts at 50 ms and can't go below 10 ms. Only lower it after several fully successful
-  updates. If `EE EE` appears, go back to the last value that always worked. A link slower than
-  the gap sets the pace instead; the log shows the average reached.
-- Data packets are never resent, because the charger would store them twice. After a
-  failure, the whole sequence restarts from ARM.
-- A pause of 500 ms follows the first data packet, while the charger allocates the file
-  (`OTA_NO_ACK_FIRST_GAP_S`).
-- Dropped packets only show up at VERIFY, as `EE EE`. In Brownout No Ack that is recorded
-  as a FAIL straight away, as in Firmware Brownout.
-- Brownout No Ack keeps its sequence, cycle count and gap in `config.json`
+1. `10 AC E7 01 00 00 00 00` selects mode 0; byte 7 of the reply must be `00`. Otherwise an earlier
+   update is still armed: the app waits 12 s and asks again (for up to 72 s).
+2. `10 AC 41 01 …` arms the update. `FF FF FF FF` means busy (charging, or ~10 s after a reboot):
+   retried every 3 s for up to 60 s.
+3. Handshake `03 20 20` → `00 CC`, `0B 00 21 …` (real size and CRC-32, big-endian) → `00 CC`,
+   `03 23 23` → `00 CC 03 40 40`, each within 2 s, else the handshake restarts from `03 20 20`
+   (3 attempts). Then `CC 00 00 00 00` and 200 ms.
+4. Data packets `LL LL 24 NN NN <payload> CC CC` back to back, one write with response at a time.
+   Each carries a packet number and a CRC-16; payload = min(502, MTU − 10), one size per transfer.
+   A good packet gets no reply. The charger NACKs a lost or damaged one (`00 EE NN NN`) and the app
+   resends **from that packet on** (go-back-N). A NACK for the packet just resent is ignored for
+   500 ms (stale).
+5. `03 25 25`: `24 24 24` = file CRC-32 passed, the charger reboots and installs (about 1 minute);
+   `EE EE` = refused; `00 EE NN NN` = resend from NN, then `03 25 25` again. No reply in 6 s: sent
+   again, up to 4 times. A disconnect right after it most likely means it passed: the version
+   read after the reconnect confirms it.
+
+The image is sent as it is: it is not padded. Only the CRC-32 covers the file padded with `FF` to a
+multiple of 4, as the charger computes it. There is no gap setting: the write responses pace the
+transfer (about 51 s for 712 KB at a 15 ms connection interval, about 3 min at Windows' 60 ms).
+All timeouts and retry counts are the documented values, in `ble_ate/ota/protocol_no_ack.py`.
+
+- The packet trace shows every frame with its packet number as sent (from 0, as in the charger's
+  NACKs and serial log). Each go-back-N is a RETRY line; Brownout No Ack counts them as packet retries.
+- `EE EE` at `03 25 25` (the charger received the file and refused it) is a FAIL at once in Brownout
+  No Ack, as a CRC rejection is in Firmware Brownout. Other failures are retried.
+- Brownout No Ack keeps its sequence and cycle count in `config.json`
   (`tools.BLE-ATE.brownout_no_ack`; the shipped defaults are `data/brownout_no_ack.defaults.json`).
-  Each run is a session, like Firmware Brownout, with `<session>_report.pdf` and
-  `<session>_trace.log`. The gap is in the report's event timeline.
+
+### Validating mode 0 on a charger
+
+`validation/` runs the 27 cases of the validation guide (section 7) with the same sender:
+
+```
+.venv\Scripts\python.exe -m validation.ble_ota_mode0 --address AA:BB:CC:DD:EE:FF --file app.bin
+```
+
+Keep the charger's serial log (Docklight) running. By default the cases that should complete use the
+guide's wrong-CRC trick (section 6): the charger receives the whole file, replies `EE EE` and installs
+nothing; its log's "calculated" CRC must equal the file's CRC-32, which the report prints. `--install`
+installs for real instead. Case 25 installs, and case 27 (arm right after boot) needs to run right after it.
+Case 26 needs a charging session started by hand (`--cases 26 --charging`). After a failed or aborted
+case the run waits 65 s for the charger's watchdog (`--settle`). The report (`.md`) and log go to `logs/`.
+`--simulate` runs the same cases against a simulated charger (`validation/mode0_sim.py`, a model of the
+documents, not of the firmware); `tests/test_no_ack_validation.py` does that on every test run.
 
 Only one update or brownout can run at a time; the others have **Start** disabled.
 
@@ -497,14 +549,15 @@ ble_ate/
   codec.py                 text/hex conversion for the terminal (pure)
   firmware.py              firmware image load + fingerprint (size, CRC32, SHA-256) (pure)
   ota/
-    protocol.py            update packets, CRC-32, chunking, reply stream (pure; BLE_OTA_Protocol.md)
-    session.py             update procedure: arm → init → file info → data → verify (reboot)
-    session_no_ack.py      the same for firmware without data ACKs: paced data, no resends
+    protocol.py            mode 1 update packets, CRC-32, chunking, reply stream (pure; BLE_OTA_Protocol.md)
+    session.py             mode 1 update: mode → arm → init → file info → data → verify (restart on a lost ACK)
+    protocol_no_ack.py     BLE OTA mode 0 frames, CRC-16 / CRC-32, replies, documented timings (pure)
+    session_no_ack.py      mode 0 procedure: mode → arm → handshake → go-back-N data → 03 25 25
     trace.py               packet events (TX/RX/RETRY/FAIL with address) + failure causes (pure)
   brownout/
     model.py               sequence steps, history/events, report snapshot, version matching (pure)
     runner.py              Firmware Brownout state machine (flash → reconnect → verify → retry)
-    runner_no_ack.py       Firmware Brownout No Ack: the same, sending with session_no_ack
+    runner_no_ack.py       Firmware Brownout No Ack: the same, sending with BLE OTA mode 0
     report.py              PDF report (ReportLab)
   commands/
     model.py               CommandDefinition + option tables (functions, types, formats)
@@ -545,6 +598,10 @@ ble_ate/
     device_model.py        device table model + filter/sort proxy
     widgets.py             Card, Banner, status pill/chip, buttons
     theme.py               colour tokens, palette, stylesheet
+validation/                BLE OTA mode 0 validation (4_Validation_Python_BLE_OTA_Guide.md section 7)
+  ble_ota_mode0.py         command line: run the cases on a charger (bleak) or --simulate; .md report
+  mode0_cases.py           the 27 cases, fault injection, the guide's 5.2 primitives
+  mode0_sim.py             simulated charger (the documents' charger rules), time-scaled
 ```
 
 ### Threading model

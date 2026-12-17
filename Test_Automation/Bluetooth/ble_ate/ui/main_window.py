@@ -159,18 +159,21 @@ class MainWindow(QMainWindow):
         title = QLabel(config.APP_NAME)
         title.setObjectName("HeaderTitle")
         self._pill = ToneLabel("Pill")
-        update = make_button("⇪  Software Update", "header", "Select a firmware file to send to the charger")
+        update = make_button("⇪  Software Update", "header",
+                             "Software update with BLE OTA mode 1 (acked, 00 CC per packet); selects mode 1 "
+                             "first on firmware 35.32.10.1 or later")
         update.clicked.connect(self._update.open_window)
         update_no_ack = make_button("⇪  Software No Ack", "header",
-                                    "Software update for firmware that doesn't acknowledge data packets "
-                                    "(built on or after 2026-11-05)")
+                                    "Software update with BLE OTA mode 0: packet number + CRC, NACK and "
+                                    "resend (firmware SD 35.32.10.2 / NAND 35.39.5.2 or later)")
         update_no_ack.clicked.connect(self._update_no_ack.open_window)
         brownout = make_button("⟳  Firmware Brownout", "header",
-                               "Flash a firmware sequence for N cycles and verify each version")
+                               "Flash a firmware sequence for N cycles and verify each version "
+                               "(BLE OTA mode 1, acked)")
         brownout.clicked.connect(self._brownout.open_window)
         brownout_no_ack = make_button("⟳  Brownout No Ack", "header",
-                                      "Firmware Brownout for firmware that doesn't acknowledge data packets "
-                                      "(built on or after 2026-11-05)")
+                                      "Firmware Brownout with BLE OTA mode 0 (firmware SD 35.32.10.2 / "
+                                      "NAND 35.39.5.2 or later)")
         brownout_no_ack.clicked.connect(self._brownout_no_ack.open_window)
         ble_app = make_button("BLE_APP", "header",
                               "The Engineer app's BLE commands (App_Implementation/ENGINEER_BLE_COMMANDS.md): "
@@ -378,7 +381,10 @@ class MainWindow(QMainWindow):
             self._update_no_ack.on_finished(False, "A command is still waiting for its response; try again.")
             return
         self._update_target = self._update_no_ack
-        self._controller.start_update(self._prepare_image(image), gap_s=self._update_no_ack.gap_s, no_ack=True)
+        # Mode 0 sends the file as it is (no FF padding): the charger pads it only for the CRC-32.
+        self._log("INFO", f"Starting firmware update (BLE OTA mode 0) with {image.path} "
+                          f"(CRC32 0x{image.crc32:08X}).")
+        self._controller.start_update_no_ack(image.data)
 
     def _prepare_image(self, image: FirmwareImage) -> bytes:
         data = pad_image(image.data, config.OTA_PAD_TO)
@@ -415,6 +421,14 @@ class MainWindow(QMainWindow):
                                   "success" if ok else "danger")
         if not ok or self._brownout_runner.running or self._brownout_no_ack_runner.running:
             return  # the brownout reads and checks the version itself
+        if self._update_target is self._update_no_ack:
+            # Mode 0: 24 24 24 comes 0.5 s before the charger resets, so the link may still be up
+            # here. Read the version once it is back (App spec 6.6: reconnect after about 50 s).
+            self._verify_after_reconnect = True
+            self._update_target.set_verification(
+                "Waiting for the charger to install the firmware and reconnect (about 1 minute). If it "
+                "stays connected, it did not reboot: read the Software Version manually.")
+            return
         if self._state is ConnectionState.CONNECTED:
             # The charger did not reboot; read the version on the current link.
             QTimer.singleShot(int(config.OTA_VERIFY_DELAY_S * 1000), self._verify_update)

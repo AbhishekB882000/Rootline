@@ -68,26 +68,27 @@ def format_event(event: PacketEvent, *, full: bool = True, clock: bool = True) -
 # Plain-language causes, shown with RETRY / FAIL events.
 NO_ACK = ("the packet or its ACK was lost over the air (weak or noisy BLE link), or the charger "
           "is busy writing flash")
-DUPLICATE_RISK = ("if only the ACK was lost, the charger now stores this block twice and will "
-                  "reject the image with EE EE")
+DUPLICATE_RISK = ("mode 1 has no packet numbers: if only the ACK was lost, a resent block would be "
+                  "stored twice and the charger would reject the image with EE EE")
 CAUSES = {
-    "EEEE_DATA": "the charger received more bytes than declared - a block was stored twice after a "
-                 "resend (its ACK had been lost)",
-    "EEEE_DATA_NO_ACK": "the charger received more bytes than declared",
+    "EEEE_DATA": "the charger received more bytes than declared, or could not store the data",
     "EEEE_VERIFY": "the CRC of the stored image does not match - data was duplicated or corrupted "
-                   "on the way",
-    "EEAA": "the charger's 60 s watchdog expired - no data arrived for too long",
+                   "on the way, or the file is wrong",
+    "EEAA": "the charger stored no data for too long and aborted (10 s; 60 s on firmware before "
+            "35.32.10.1)",
     "OUT_OF_SEQUENCE": "the charger answered out of sequence (a late reply to an earlier packet, or "
                        "it is not in update mode)",
     "LINK_LOST": "the BLE link dropped before VERIFY - out of range, interference, or the charger "
                  "reset / lost power",
     "NO_ARM": "the charger did not enter update mode - check it is idle (not charging) and that its "
               "firmware supports BLE update",
+    "MODE_LOCKED": "the charger still has an update armed in mode 0 from an earlier attempt; it clears "
+                   "after a 10 s data abort or its 60 s watchdog",
     "NO_REPLY": "the control packet or its reply was lost, or the charger is not in update mode",
-    "DATA_STUCK": "the same packet failed repeatedly - the BLE link is too weak or the charger stopped "
+    "DATA_STUCK": "the data ACKs kept going missing - the BLE link is too weak or the charger stopped "
                   "responding",
-    "NO_ACK_STOP": f"{NO_ACK}; not resent, because a resent block is often stored twice and the "
-                   "image then fails CRC verification",
+    "NO_ACK_STOP": f"{NO_ACK}; the update is not restarted (restarts are off), and the packet is never "
+                   "resent, because a resent block is stored twice if only its ACK was lost",
     "CANCELLED": "stopped by the operator",
     "WRITE_FAILED": "Windows could not write to the charger (BLE stack error or the link is going down)",
 }

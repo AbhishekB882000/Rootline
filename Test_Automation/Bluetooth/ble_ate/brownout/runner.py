@@ -9,9 +9,9 @@ Software Update), the charger reboots and reconnects, and its Software Version
                  ▲                                                   │
                  └──── retry after RETRY_DELAY_S (failed transfer / mismatch / timeout)
 
-A missing data ACK ends the transfer at once (BROWNOUT_PACKET_RETRIES = 0): resending a
-packet risks storing it twice, which always ends in a CRC failure, so the whole firmware
-is sent again instead.
+The update selects mode 1 (acked) first. A missing data ACK ends the transfer at once
+(BROWNOUT_PACKET_RETRIES = 0 restarts): mode 1 never resends a packet, because a resent block
+is stored twice if only its ACK was lost, so the whole firmware is sent again instead.
              PASS ─► next firmware / next cycle ─► COMPLETED
 
 A CRC rejection at VERIFY (EE EE) is a FAIL at once, never retried: the charger

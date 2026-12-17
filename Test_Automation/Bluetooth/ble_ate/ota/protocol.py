@@ -6,39 +6,64 @@ Source: BLE_OTA_Protocol.md (from the charger firmware developer). Summary:
   accepts packets whose first byte is ``03``, ``0B``, ``FB``, ``CC`` or ``07``; any
   other packet is dropped silently (§2).
 - Control packets ``03 20 20`` (INIT), ``03 23 23`` (SYNC), ``03 25 25`` (VERIFY)
-  must have byte 1 == byte 2. Byte 1 of other packets is not read by the firmware.
+  must have byte 1 == byte 2. Byte 1 of other packets is not read by the firmware; data
+  packets carry ``00`` there (``FB 00 24`` / ``07 00 24``, App spec §7, guide §5.4).
 - Data goes as 248-byte blocks (``FB CHK 24`` + 248), then the remainder as 4-byte
   pieces (``07 CHK 24`` + 4), so the image size must be a multiple of 4 (§5).
 - Replies are exact byte strings (§3): ``00 CC`` ACK, ``00 CC 03 40 40`` SYNC,
-  ``00 00 00 00 00`` START, an echo of ARM; ``EE EE`` / ``EE AA`` are failures.
+  an echo of ARM; ``EE EE`` / ``EE AA`` are failures. START is sent in the new documents'
+  5-byte form ``CC 00 00 00 00`` and gets no reply (App spec §3.2 / §6.3; BLE_OTA_Protocol.md
+  had ``CC 00 00 00 00 00 00 00`` -> ``00 00 00 00 00``).
   Some firmware sends them as hex text instead (``"00CC"``, 4 bytes), so both are accepted.
 - The image CRC is standard CRC-32 (zlib), sent big-endian in FILE INFO (§4, §6).
+
+Firmware 35.32.10.1 and later has two update modes (New_No_Ack/App_Team_BLE_OTA_Spec.md §3.1, §7;
+BLE_OTA_MODE.pdf). The flow above is mode 1 ("old, acked", unchanged by that firmware); mode 0 is
+the default, so this update selects mode 1 with ``10 AC E7 01 00 00 00 01`` before ARM (reply
+byte 7 = the mode in force). The settings frame is built by protocol_no_ack, which owns it.
 """
 from __future__ import annotations
 
 import zlib
 
+from . import protocol_no_ack as p0
+
+MODE_1 = p0.MODE_1
+MODE_1_FRAME = p0.set_mode_frame(MODE_1)  # 10 AC E7 01 00 00 00 01 (App spec §7)
+MODE_REPLY_PREFIX = p0.SETTINGS_HEADER + bytes([p0.MODE_CMD, p0.SUB_SET])  # 10 AC E7 01 .. .. .. MM
+MODE_REPLY_LEN = p0.SETTINGS_FRAME_LEN
+MODE_REPLY_TIMEOUT_S = p0.REPLY_TIMEOUT_S  # 3 s (guide §5.2 set_mode)
+# Reply byte 7 is not 01: the charger still has an update armed (in the other mode). Wait 12 s and
+# try again, for at most 72 s (App spec §6.2; the same rule as mode 0).
+MODE_RETRY_S = p0.MODE_RETRY_S
+MODE_LOCK_MAX_S = p0.MODE_LOCK_MAX_S
+# Mode 1 data: no 00 CC within 2 s -> restart the whole update from 03 20 20; never resend the
+# frame (if only the 00 CC was lost, a resend stores the data twice) (App spec §7, guide §5.4).
+DATA_ACK_TIMEOUT_S = 2.0
+
 ARM_FRAME = bytes.fromhex("10AC410100000000")  # A1; the charger echoes it
 INIT = bytes.fromhex("032020")  # A2: delete any old image, reset counters
-SYNC = bytes.fromhex("032323")  # A4 / A8
-START = bytes.fromhex("CC00000000000000")  # A5 / A9: enter (or continue) the data phase
+SYNC = bytes.fromhex("032323")  # A4
+# A5: enter the data phase. No reply; wait 200 ms before the next packet
+# (App spec §6.3). A reply from older firmware arrives within that wait and is discarded.
+START = p0.BEGIN_DATA  # CC 00 00 00 00
+START_DELAY_S = p0.DATA_START_DELAY_S
 VERIFY = bytes.fromhex("032525")  # A10: CRC check, then reboot; the last packet sent
 
 ACK = bytes.fromhex("00CC")
 SYNC_OK = bytes.fromhex("00CC034040")
-START_OK = bytes.fromhex("0000000000")
+# Reply to VERIFY on a CRC match (new firmware sends it 0.5 s before the reset, App spec §3.4;
+# older firmware resets before it goes out, BLE_OTA_Protocol.md §8). Either way: success.
+PASS = p0.PASS
 
 FAILURES = {
     bytes.fromhex("EEEE"): "the charger rejected the image (CRC mismatch, or more bytes than declared)",
     bytes.fromhex("EEAA"): "the charger timed out waiting for data",
 }
 
-FILE_INFO_SELECTOR = 0x21
 DATA_CMD = 0x24
 BLOCK_SIZE = 248  # FB = 248 + 3
 TAIL_SIZE = 4  # 07 = 4 + 3
-# Bytes 3..6 of FILE INFO as sent by the phone app; the firmware does not read them (§4).
-FILE_INFO_RESERVED = bytes.fromhex("00002800")
 # Largest single write the update needs: one full data block.
 MAX_PACKET = BLOCK_SIZE + 3
 
@@ -51,34 +76,28 @@ class ProtocolError(Exception):
     """The charger sent something other than the expected reply."""
 
 
-def checksum(body: bytes) -> int:
-    """Byte 1 of a packet: sum of bytes 2..end & 0xFF. Matches the app's observed
-    values (``0B DB 21 …``); the charger does not check it for data / FILE INFO."""
-    return sum(body) & 0xFF
-
-
 def crc32(image: bytes) -> int:
     return zlib.crc32(image) & 0xFFFFFFFF
 
 
 def file_info_packet(size: int, crc: int) -> bytes:
-    """A3: ``0B CHK 21 00 00 28 00 <size BE> 00 <CRC-32 BE>`` (16 bytes).
+    """A3: ``0B 00 21 00 00 00 00 <size BE> 00 <CRC-32 BE>`` (16 bytes), the mode 1 / mode 0
+    frame of the new documents (App spec §3.2, protocol_no_ack.size_frame).
 
-    LEN stays ``0B`` although the packet is 16 bytes: the dispatch filter and the
-    handler match ``0B`` and the firmware reads size at 7..10 and CRC at 12..15.
-    Byte 11 is not read (its value from the app is unknown; 00 is sent). Byte 1 is not
-    read either; it is the sum of bytes 2..10, which reproduces the app's ``0B DB 21 …``.
+    LEN stays ``0B`` although the packet is 16 bytes: the dispatch filter and the handler
+    match ``0B`` and the firmware reads size at 7..10 and CRC at 12..15; the other bytes are
+    not read (BLE_OTA_Protocol.md §4 had ``0B DB 21 00 00 28 00`` from the phone app).
     """
-    head = bytes([FILE_INFO_SELECTOR]) + FILE_INFO_RESERVED + size.to_bytes(4, "big")
-    return bytes([0x0B, checksum(head)]) + head + b"\x00" + crc.to_bytes(4, "big")
+    return p0.size_frame(size, crc)
 
 
 def data_packet(chunk: bytes) -> bytes:
-    """A6 / A7: ``LEN CHK 24`` + data, LEN = data + 3 (``FB`` or ``07``)."""
+    """A6 / A7: ``LEN 00 24`` + data, LEN = data + 3 (``FB`` or ``07``). Byte 1 is ``00`` as in the
+    mode 1 specification (BLE_OTA_Protocol.md had a checksum the firmware never reads)."""
     if len(chunk) not in (BLOCK_SIZE, TAIL_SIZE):
         raise ValueError(f"Data chunks must be {BLOCK_SIZE} or {TAIL_SIZE} bytes, got {len(chunk)}.")
     body = bytes([DATA_CMD]) + chunk
-    return bytes([len(chunk) + 3, checksum(body)]) + body
+    return bytes([len(chunk) + 3, 0x00]) + body
 
 
 def split_image(image: bytes) -> list[bytes]:
@@ -134,6 +153,24 @@ class ReplyStream:
             if code in self._buf or _as_text(code) in self._buf:
                 self._buf.clear()
                 raise ChargerError(f"{code.hex(' ').upper()}: {meaning}.")
+
+    def take_frame(self, prefix: bytes, length: int) -> bytes | None:
+        """Consume and return the first ``length``-byte reply starting with ``prefix`` (raw or hex
+        text), skipping anything before it; None if it hasn't fully arrived yet."""
+        buf = bytes(self._buf)
+        at = buf.find(prefix)
+        if at >= 0 and len(buf) >= at + length:
+            del self._buf[:at + length]
+            return buf[at:at + length]
+        at = buf.find(_as_text(prefix))
+        if at >= 0 and len(buf) >= at + 2 * length:
+            try:
+                frame = bytes.fromhex(buf[at:at + 2 * length].decode("ascii"))
+            except ValueError:
+                return None
+            del self._buf[:at + 2 * length]
+            return frame
+        return None
 
     def take(self, expected: bytes) -> bool:
         """Consume ``expected`` and return True; False if it hasn't fully arrived yet.

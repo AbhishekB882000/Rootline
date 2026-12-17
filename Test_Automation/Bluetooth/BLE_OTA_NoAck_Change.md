@@ -1,5 +1,7 @@
 # BLE firmware update: data packets are no longer acknowledged
 
+> **Superseded (2026-12-17).** Software No Ack and Brownout No Ack now use BLE OTA mode 0 (packet number, CRC-16, NACK): see `New_No_Ack/`. Software Update and Firmware Brownout select mode 1 (acked) and no longer fall back to this behaviour: in mode 1 a missing data ACK restarts the update from `03 20 20`. This note is kept for history only.
+
 **Applies to:** LightSPinAir LC firmware, SD-card build (`SpinAIrLC_RMS_Wifi` project), from the build dated 2026-11-05.
 **Affects:** the mobile app and any test script that performs the BLE firmware update.
 

@@ -32,8 +32,10 @@ from .gatt import snapshot_services, verify_characteristics
 from .models import CharacteristicCheck, ConnectionState, DeviceInfo
 from .ota import protocol
 from .ota import trace
+from .ota import protocol_no_ack
 from .ota.session import UpdateError, UpdateSession, UpdateSettings
-from .ota.session_no_ack import NoAckUpdateSession
+from .ota.session_no_ack import CAUSES as NO_ACK_CAUSES
+from .ota.session_no_ack import NoAckUpdateError, NoAckUpdateSession
 from .ota.trace import PacketEvent
 
 logger = logging.getLogger(__name__)
@@ -86,7 +88,7 @@ class BleController(QObject):
         self._tx_char: BleakGATTCharacteristic | None = None
         self._state = ConnectionState.DISCONNECTED
         self._update_task: asyncio.Task[Any] | None = None
-        self._update_session: UpdateSession | None = None
+        self._update_session: UpdateSession | NoAckUpdateSession | None = None
         self._update_abort_reason = ""
 
         self._thread.start()
@@ -111,15 +113,19 @@ class BleController(QObject):
         self._submit(self._send(data))
 
     def start_update(self, image: bytes, packet_retries: int = config.OTA_PACKET_RETRIES,
-                     gap_s: float = 0.0, no_ack: bool = False) -> None:
-        """Send a firmware image to the connected charger's bootloader.
+                     gap_s: float = 0.0) -> None:
+        """Send a firmware image to the connected charger with the acked update (mode 1).
 
-        ``packet_retries`` = 0 ends the transfer at the first missing data ACK instead of resending.
+        ``packet_retries``: restarts of the whole update (from 03 20 20) after a missing data ACK;
+        0 ends the update at the first one. A data packet is never resent.
         ``gap_s`` is the minimum time from one data packet to the next.
-        ``no_ack`` selects the procedure for firmware that doesn't acknowledge data packets
-        (BLE_OTA_NoAck_Change.md): one packet per gap, never resent.
         """
-        self._submit(self._run_update(image, packet_retries, gap_s, no_ack))
+        self._submit(self._run_update(image, packet_retries, gap_s))
+
+    def start_update_no_ack(self, image: bytes) -> None:
+        """Send a firmware image with BLE OTA mode 0 (packet number + CRC-16, NACK, go-back-N;
+        New_No_Ack/App_Team_BLE_OTA_Spec.md). ``image`` is the file as it is: not padded."""
+        self._submit(self._run_update_no_ack(image))
 
     def cancel_update(self) -> None:
         self._submit(self._cancel_update("Cancelled by the operator."))
@@ -415,7 +421,7 @@ class BleController(QObject):
 
     # ---- firmware update ------------------------------------------------------
 
-    async def _run_update(self, image: bytes, packet_retries: int, gap_s: float, no_ack: bool) -> None:
+    async def _run_update(self, image: bytes, packet_retries: int, gap_s: float) -> None:
         client, char = self._client, self._tx_char
         if self._update_task is not None:
             self._emit_log("WARNING", "A firmware update is already running.")
@@ -436,34 +442,20 @@ class BleController(QObject):
             arm_timeout_s=config.OTA_ARM_TIMEOUT_S,
             arm_retries=config.OTA_ARM_RETRIES,
             reply_timeout_s=config.OTA_REPLY_TIMEOUT_S,
-            first_packet_timeout_s=config.OTA_FIRST_PACKET_TIMEOUT_S,
             packet_timeout_s=config.OTA_PACKET_TIMEOUT_S,
             packet_retries=packet_retries,
             verify_timeout_s=config.OTA_VERIFY_TIMEOUT_S,
             retry_delay_s=config.RETRY_DELAY_S,
             data_gap_s=gap_s,
-            no_ack_min_gap_s=config.OTA_NO_ACK_FALLBACK_MIN_GAP_MS / 1000,
-            stray_settle_s=config.OTA_NO_ACK_STRAY_SETTLE_S,
         )
         try:
-            if not no_ack:
-                session = UpdateSession(
-                    image, settings, self._update_write,
-                    on_stage=self._on_update_stage,
-                    on_progress=self.update_progress.emit,
-                    on_log=self._emit_log,
-                    on_packet=self._on_update_packet,
-                )
-            else:
-                session = NoAckUpdateSession(
-                    image, settings, self._update_write,
-                    on_stage=self._on_update_stage,
-                    on_progress=self.update_progress.emit,
-                    on_log=self._emit_log,
-                    on_packet=self._on_update_packet,
-                    first_gap_s=config.OTA_NO_ACK_FIRST_GAP_S,
-                    stray_settle_s=config.OTA_NO_ACK_STRAY_SETTLE_S,
-                )
+            session = UpdateSession(
+                image, settings, self._update_write,
+                on_stage=self._on_update_stage,
+                on_progress=self.update_progress.emit,
+                on_log=self._emit_log,
+                on_packet=self._on_update_packet,
+            )
         except ValueError as exc:
             self.update_finished.emit(False, str(exc))
             return
@@ -504,6 +496,82 @@ class BleController(QObject):
             else:
                 message = (f"Firmware sent in {elapsed:.0f} s ({rate:.1f} KB/s), but the charger neither "
                            "rebooted nor reported an error. Check the software version.")
+            self._emit_log("SUCCESS" if confirmed else "WARNING", message)
+            self.update_finished.emit(True, message)
+        finally:
+            self._update_session = None
+            self._update_task = None
+            self._release_fast_link(link_request)
+
+    async def _run_update_no_ack(self, image: bytes) -> None:
+        """Software No Ack: BLE OTA mode 0 (ota/session_no_ack.py). Kept apart from _run_update, so
+        the ACK update (Software Update, Firmware Brownout) is not affected by it."""
+        client, char = self._client, self._tx_char
+        if self._update_task is not None:
+            self._emit_log("WARNING", "A firmware update is already running.")
+            return
+        if client is None or char is None or not client.is_connected:
+            self.update_finished.emit(False, "Not connected to a charger with a usable TX characteristic.")
+            return
+        # App spec 2: the write characteristic takes write with response only; each write's
+        # response is what paces the transfer.
+        if "write" not in char.properties:
+            self.update_finished.emit(False, (
+                f"Mode 0 needs write with response on {char.uuid}; it only offers "
+                f"{', '.join(char.properties) or 'nothing'}."))
+            return
+        mtu = client.mtu_size
+        payload = protocol_no_ack.payload_for_mtu(mtu)  # one size for the whole transfer
+        try:
+            session = NoAckUpdateSession(
+                image, self._update_write,
+                on_stage=self._on_update_stage,
+                on_progress=self.update_progress.emit,
+                on_log=self._emit_log,
+                on_packet=self._on_update_packet,
+                payload=payload,
+            )
+        except ValueError as exc:
+            self.update_finished.emit(False, str(exc))
+            return
+        self._update_task = asyncio.current_task()
+        self._update_abort_reason = ""
+        self._update_session = session
+        self._emit_log("INFO", f"Firmware update (mode 0) started: {len(image):,} bytes in "
+                               f"{session.packet_count:,} packets of {payload} bytes (MTU {mtu}).")
+        self.update_started.emit(len(image), payload)
+        link_request: Any = None
+        started = time.monotonic()
+        try:
+            if config.OTA_FAST_LINK:
+                link_request = await self._request_fast_link(client)
+            started = time.monotonic()
+            confirmed = await session.run()
+        except asyncio.CancelledError:
+            reason = self._update_abort_reason or "Cancelled."
+            cause = NO_ACK_CAUSES["LINK_LOST" if "lost" in reason.lower() else "CANCELLED"]
+            session.report_failure(f"Update stopped: {reason}", cause)
+            self._emit_log("WARNING", f"Firmware update stopped: {reason}")
+            self.update_finished.emit(False, f"{reason} {cause}.")
+        except NoAckUpdateError as exc:  # the session has already reported it as a FAIL event
+            self._emit_log("ERROR", f"Firmware update failed: {exc}")
+            self.update_finished.emit(False, str(exc))
+        except Exception as exc:  # noqa: BLE001 - reported to the operator
+            message = describe_error(exc)
+            session.report_failure(f"Write failed: {message}", NO_ACK_CAUSES["WRITE_FAILED"])
+            self._emit_log("ERROR", f"Firmware update failed: {message}")
+            self.update_finished.emit(False, f"{message} {NO_ACK_CAUSES['WRITE_FAILED']}.")
+        else:
+            elapsed = time.monotonic() - started
+            rate = len(image) / elapsed / 1024 if elapsed > 0 else 0.0
+            sent = f"Firmware sent in {elapsed:.0f} s ({rate:.1f} KB/s)"
+            if confirmed:
+                message = (f"{sent}; the charger replied 24 24 24 (file CRC-32 passed) and is rebooting "
+                           f"to install it (about {protocol_no_ack.INSTALL_TIME_S:g} s).")
+            else:
+                message = (f"{sent}; the charger disconnected right after 03 25 25 without replying. It "
+                           "most likely passed and is installing: confirm the software version once it "
+                           "reconnects.")
             self._emit_log("SUCCESS" if confirmed else "WARNING", message)
             self.update_finished.emit(True, message)
         finally:

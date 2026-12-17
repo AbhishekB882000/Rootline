@@ -40,6 +40,10 @@ def _duration(seconds: float) -> str:
 
 class UpdateDialog(QDialog):
     NO_ACK = False
+    # Start / Cancel prompts: what the charger does after the transfer, and with a partial file.
+    INSTALL_NOTE = "the charger reboots and installs it (about 20–40 s)"
+    CANCEL_NOTE = ("The charger discards the partial file after 10 s without data (60 s on firmware "
+                   "before 35.32.10.1) and keeps its current firmware.")
 
     image_selected = Signal(object)  # FirmwareImage
     selection_failed = Signal(str)  # reason
@@ -237,7 +241,7 @@ class UpdateDialog(QDialog):
             f"Send {image.name} ({format_size(image.size)}, CRC32 0x{image.crc32:08X}) "
             f"to {device}?\n\n"
             "The image is stored on the charger and checked against its CRC. If it "
-            "matches, the charger reboots and installs it (about 20–40 s). Keep it powered "
+            f"matches, {self.INSTALL_NOTE}. Keep it powered "
             "and in range until the new version is reported. If the update is interrupted, "
             "the charger discards the partial file and keeps its current firmware.",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
@@ -252,8 +256,7 @@ class UpdateDialog(QDialog):
             return
         answer = QMessageBox.question(
             self, "Cancel firmware update",
-            "Stop the update? The charger discards the partial file after 60 s without "
-            "data and keeps its current firmware.",
+            f"Stop the update? {self.CANCEL_NOTE}",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,
         )
