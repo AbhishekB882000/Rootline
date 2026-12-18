@@ -4,7 +4,7 @@ import { RouterProvider } from 'react-router/dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { ThemeProvider } from '@/theme/ThemeProvider'
 import { router } from '@/app/router'
-import { initStore, refreshIfChanged, setOnRecordsReplaced } from '@/services/storeSync'
+import { initStore, onBeforeUnload, refreshIfChanged, saveNow, setOnRecordsReplaced } from '@/services/storeSync'
 import './index.css'
 
 const queryClient = new QueryClient({
@@ -15,7 +15,11 @@ const queryClient = new QueryClient({
 setOnRecordsReplaced(() => void queryClient.invalidateQueries())
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible') void refreshIfChanged()
+  else saveNow() // hidden: the user may be about to close or reload, so don't wait for the delay
 })
+// A reload during the save delay used to drop the last change without a word: now the save
+// starts at once and the browser asks before leaving.
+window.addEventListener('beforeunload', onBeforeUnload)
 const rootEl = document.getElementById('root')!
 rootEl.textContent = 'Loading Rootline…'
 await initStore()

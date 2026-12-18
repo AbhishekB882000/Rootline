@@ -211,6 +211,10 @@ class LoggedProtocol(WebSocketServerProtocol):
                 )
             raise
         self._stage = "requested"
+        tunnel = self._csms.tunnel
+        ip = tunnel.cloudflare_client(self._peer, headers) if tunnel else None
+        if ip:  # through the Cloudflare tunnel: public, and the charger's own address
+            self._label = ("Public", f"{ip} via Cloudflare")
         self._log(f"asked for {_clip(path, 200)!r}: {describe_request(headers)}")
         return path, headers
 
@@ -218,6 +222,12 @@ class LoggedProtocol(WebSocketServerProtocol):
         where, _ = self._where_who()
         remote = self._peer[0] if self._peer else "unknown"
         public = where == "Public"
+        tunnel = self._csms.tunnel
+        if tunnel is not None and tunnel.closed_cloudflare(self._peer, request_headers):
+            self._log(
+                "came through Cloudflare while the public address is closed: refused"
+            )
+            return http.HTTPStatus.NOT_FOUND, [], b"The public address is closed\n"
         station_id = station_id_from(path, remote, public)
         if station_id in self._csms.blocked:
             text = b"An OCA test is keeping this charger offline\n"
@@ -228,7 +238,7 @@ class LoggedProtocol(WebSocketServerProtocol):
         if refused:
             status, reason = refused
             who = (
-                f"the public address ({self._csms.tunnel.relay})"
+                f"the public address ({self._csms.tunnel.public_name()})"
                 if public and self._csms.tunnel
                 else remote
             )
@@ -520,6 +530,14 @@ class CsmsServer:
         if public:
             # The relay doesn't pass on the charger's own address.
             remote = f"the public address ({self.tunnel.relay})"
+        elif self.tunnel is not None:
+            # Via Cloudflare: from 127.0.0.1, the charger's address in a header
+            ip = self.tunnel.cloudflare_client(
+                websocket.remote_address, getattr(websocket, "request_headers", None)
+            )
+            if ip:
+                public, where, who = True, "Public", ip
+                remote = f"{ip} via the Cloudflare tunnel"
         path = websocket.path
         station_id = station_id_from(path, remote, public)
         named_by_address = bool(station_id) and station_id != station_id_from(

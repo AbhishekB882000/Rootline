@@ -20,6 +20,13 @@ The relay passes the bytes through without reading them: the charger keeps using
 ``ws://``. It can't see the charger's own IP address, so connections that arrive through
 it come from this PC (127.0.0.1); ``is_tunneled`` tells them apart.
 
+When bore.pub can't be reached (its DNS failed for everyone on 2026-12-16) and a
+``fallback`` is given, a Cloudflare quick tunnel (rootline_common.quick_tunnel, needs
+cloudflared) is opened instead: ``wss://<random>.trycloudflare.com/<ChargePointId>``. It
+stays on Cloudflare until stopped, so the charger's address does not change under it.
+Connections through it come from 127.0.0.1 with the charger's address in
+``Cf-Connecting-Ip``; ``cloudflare_client`` tells them apart.
+
 What happens goes to ``on_event(where, text, level)`` for the network log: "Relay" for
 the control connection, "Public" for each connection through it (numbered #1, #2, ...).
 
@@ -33,6 +40,8 @@ import asyncio
 import json
 import logging
 import re
+import socket
+import ssl
 import threading
 import time
 from datetime import timezone
@@ -129,8 +138,15 @@ def describe(error: BaseException) -> str:
         return "The relay did not answer in time"
     if isinstance(error, ConnectionRefusedError):
         return "The relay refused the connection"
-    if isinstance(error, OSError) and getattr(error, "errno", None) in (11001, -2, -3):
-        return "Can't find the relay. Is this PC online?"
+    if isinstance(error, socket.gaierror) or (
+        isinstance(error, OSError)
+        and getattr(error, "errno", None) in (11001, 11002, -2, -3)
+    ):
+        return (
+            "Can't look up the relay's address in DNS: the relay's name is not "
+            "answering, "
+            "or this PC is offline"
+        )
     return str(error) or type(error).__name__
 
 
@@ -165,11 +181,20 @@ class PublicTunnel:
         silence_timeout: float = SILENCE_TIMEOUT_S,
         on_event=None,
         idle_report: float = IDLE_REPORT_S,
+        fallback=None,
     ):
         """``on_port(port)`` is called, in the tunnel's thread, when a port is given.
 
         ``on_event(where, text, level)`` gets every line for the network log.
+        ``fallback()``: a new QuickTunnel for when the relay can't be reached, or None.
         """
+        self._fallback = fallback
+        self._quick = None  # the QuickTunnel while it is used
+        # Kept running after "Close public address" (everything through it is refused,
+        # see closed_cloudflare) so reopening gives the same, already published address:
+        # a new Cloudflare name took 4-5 min to be published (bench 2026-12-16).
+        self._parked = None
+        self._park_on_stop = False
         self.local_port = local_port
         self.relay = relay
         self.control_port = control_port
@@ -197,6 +222,12 @@ class PublicTunnel:
             "connections": 0,
             "total_connections": 0,
             "last_arrival": None,
+            "via": "relay",  # relay (bore.pub, ws://) or cloudflare (wss://)
+            "scheme": "ws",
+            "public_host": None,
+            # False while Cloudflare hasn't published the address in DNS yet: a charger
+            # that looks it up then remembers "not found" for minutes
+            "dns_ready": True,
         }
 
     # Called from any thread
@@ -207,15 +238,20 @@ class PublicTunnel:
             if self._thread is not None and self._thread.is_alive():
                 return
             self._status = {**self._blank_status(), "state": "starting"}
+            self._park_on_stop = False
             self._loop = asyncio.new_event_loop()
             self._thread = threading.Thread(
                 target=self._run_loop, args=(port,), daemon=True, name="public-address"
             )
             self._thread.start()
 
-    def stop(self) -> None:
+    def stop(self, keep_address: bool = False) -> None:
+        """Close the public address. ``keep_address``: keep a Cloudflare tunnel running
+        (refusing everything) so the next start gives the same address; otherwise, as
+        when the CSMS closes, everything stops."""
         with self._lock:
             loop, thread = self._loop, self._thread
+            self._park_on_stop = keep_address
         if loop is not None and thread is not None and thread.is_alive():
             loop.call_soon_threadsafe(self._cancel)
             thread.join(timeout=10)
@@ -224,10 +260,49 @@ class PublicTunnel:
             self._status = self._blank_status()
             self._thread = None
             self._loop = None
+            parked = None if keep_address else self._parked
+            if parked is not None:
+                self._parked = None
+        if parked is not None:
+            parked.stop()
 
     def status(self) -> dict:
         with self._lock:
-            return {**self._status, "host": self.relay}
+            return {**self._status, "host": self._status["public_host"] or self.relay}
+
+    def public_name(self) -> str:
+        """Where the public address is, for messages: the relay, or Cloudflare."""
+        return "Cloudflare" if self._status_value("via") == "cloudflare" else self.relay
+
+    def cloudflare_client(self, peer, headers) -> str | None:
+        """The charger's address for a connection through the Cloudflare tunnel
+        (from 127.0.0.1, with Cf-Connecting-Ip), else None."""
+        with self._lock:
+            via = self._status["via"]
+        if via != "cloudflare" or not peer or peer[0] not in ("127.0.0.1", "::1"):
+            return None
+        try:
+            ip = headers.get("Cf-Connecting-Ip")
+        except AttributeError:
+            return None
+        return str(ip).strip() if ip else None
+
+    def closed_cloudflare(self, peer, headers) -> bool:
+        """True for a request that came through Cloudflare (127.0.0.1 with
+        Cf-Connecting-Ip) while the public address isn't open: it must be refused."""
+        if not peer or peer[0] not in ("127.0.0.1", "::1"):
+            return False
+        try:
+            through = bool(headers.get("Cf-Connecting-Ip"))
+        except AttributeError:
+            return False
+        if not through:
+            return False
+        with self._lock:
+            open_now = (
+                self._status["via"] == "cloudflare" and self._status["state"] == "on"
+            )
+        return not open_now
 
     def is_tunneled(self, remote_port: int) -> bool:
         """True when the CSMS connection from 127.0.0.1:``remote_port`` is relayed."""
@@ -294,12 +369,17 @@ class PublicTunnel:
 
     async def _run(self, wanted: int) -> None:
         attempt = 0
+        on_cloudflare = False
         while True:
             try:
-                await self._session(wanted)
-                error: BaseException = ConnectionError(
-                    "The relay closed the connection"
-                )
+                if on_cloudflare:
+                    await self._cloudflare_session()
+                    error: BaseException = ConnectionError(
+                        "The Cloudflare tunnel stopped"
+                    )
+                else:
+                    await self._session(wanted)
+                    error = ConnectionError("The relay closed the connection")
             except RelayRefused as refused:
                 if wanted and "port" in str(refused).lower():
                     note = (
@@ -313,8 +393,26 @@ class PublicTunnel:
                 error = refused
             except (OSError, ValueError, asyncio.TimeoutError) as failure:
                 error = failure
+            except Exception as failure:  # noqa: BLE001 - QuickTunnelError and the like
+                error = failure
             if self._status_value("state") == "on":
                 attempt = 0  # it was working: start the delays again
+            unreachable = isinstance(
+                error, (OSError, asyncio.TimeoutError)
+            ) and not isinstance(error, RelayRefused)
+            if (
+                not on_cloudflare
+                and self._fallback is not None
+                and unreachable
+                and (isinstance(error, socket.gaierror) or attempt >= 1)
+            ):
+                self._event(
+                    "Relay",
+                    f"{describe(error)}. Opening a Cloudflare quick tunnel instead",
+                    "problem",
+                )
+                on_cloudflare = True
+                continue
             delay = self._retry_delays[min(attempt, len(self._retry_delays) - 1)]
             attempt += 1
             self._set(
@@ -327,7 +425,8 @@ class PublicTunnel:
                 "problem",
             )
             LOGGER.warning("Public address: %s", describe(error))
-            wanted = self._status_value("port") or wanted  # keep the charger's port
+            if not on_cloudflare:
+                wanted = self._status_value("port") or wanted  # keep the charger's port
             await asyncio.sleep(delay)
 
     def _status_value(self, name: str):
@@ -484,7 +583,76 @@ class PublicTunnel:
             f"{_size(stats['charger'])} from the charger, {_size(stats['csms'])} to it",
         )
 
+    async def _cloudflare_session(self) -> None:
+        """Run a Cloudflare quick tunnel until it ends (or the task is cancelled)."""
+        with self._lock:
+            parked, self._parked = self._parked, None
+        reused = parked is not None and parked.alive() and bool(parked.host)
+        if parked is not None and not reused:
+            await asyncio.to_thread(parked.stop)
+        quick = parked if reused else self._fallback()
+        self._quick = quick
+        self._set(state="starting", error=None, via="cloudflare", scheme="wss")
+        try:
+            if reused:
+                host = quick.host
+                self._event("Relay", f"Reopened with the same address, {host}")
+            else:
+                # A short wait; the screen then holds the address back until dns_ready.
+                host = await asyncio.to_thread(
+                    quick.start, self.local_port, dns_wait_s=10.0
+                )
+            ready = bool(getattr(quick, "dns_ready", True))
+            note = (
+                f"{self.relay} can't be reached, so this address goes through a "
+                "Cloudflare "
+                "quick tunnel (wss://). It is new each time the public address opens."
+            )
+            self._set(
+                state="on",
+                port=443,
+                public_host=host,
+                error=None,
+                note=note,
+                since=_utc_now(),
+                dns_ready=ready,
+            )
+            address = f"wss://{host}/<ChargePointId>"
+            if ready:
+                self._event(
+                    "Relay",
+                    f"Open through Cloudflare. Chargers connect to {address}",
+                    "ok",
+                )
+            else:
+                self._event(
+                    "Relay",
+                    f"Open through Cloudflare as {address}, but public DNS doesn't "
+                    "know the name yet (this can take a few minutes). Don't give it to "
+                    "the charger until this log says it is ready",
+                )
+            while quick.alive():
+                await asyncio.sleep(1.0)
+                if not ready and getattr(quick, "dns_ready", True):
+                    ready = True
+                    self._set(dns_ready=True)
+                    self._event(
+                        "Relay",
+                        f"Ready: public DNS now knows {host}. Chargers connect to "
+                        f"{address}",
+                        "ok",
+                    )
+        finally:
+            self._quick = None
+            if self._park_on_stop and quick.alive():
+                with self._lock:
+                    self._parked = quick  # refused meanwhile: closed_cloudflare
+            else:
+                await asyncio.to_thread(quick.stop)
+
     async def _self_test(self, port: int, timeout: float) -> dict:
+        if self._status_value("via") == "cloudflare":
+            return await asyncio.to_thread(self._self_test_https, timeout)
         target = f"{self.relay}:{port}"
         self._event("Relay", f"Self-test: connecting to {target} from this PC")
         started = time.monotonic()
@@ -525,3 +693,77 @@ class PublicTunnel:
         )
         self._event("Relay", text, "ok")
         return {"ok": True, "text": text}
+
+    def _self_test_https(self, timeout: float) -> dict:
+        """Self-test through the Cloudflare tunnel: a plain HTTPS request must come back
+        with the CSMS's own answer (426, it wants a WebSocket), not Cloudflare's error.
+
+        If this PC's own DNS can't find the new name (Windows remembers "not found" for
+        up to 15 min), the address public DNS gives is used, with the same TLS name.
+        """
+        host = self._status_value("public_host")
+        url = f"https://{host}{SELF_TEST_PATH}"
+        self._event("Relay", f"Self-test: requesting {url} from this PC")
+        started = time.monotonic()
+        how = ""
+        try:
+            code = _https_status(host, host, timeout)
+        except socket.gaierror:
+            from rootline_common.quick_tunnel import public_addresses
+
+            addresses = public_addresses(host) or []
+            if not addresses:
+                text = (
+                    f"Self-test failed: public DNS doesn't know {host} yet. Cloudflare "
+                    "can take a few minutes to publish it: wait, then test again"
+                )
+                self._event("Relay", text, "problem")
+                return {"ok": False, "text": text}
+            how = (
+                f" (this PC's own DNS still remembers {host} as not found, so the test "
+                f"used {addresses[0]}, the address public DNS gives)"
+            )
+            try:
+                code = _https_status(addresses[0], host, timeout)
+            except OSError as error:
+                return self._self_test_failed(url, error)
+        except OSError as error:
+            return self._self_test_failed(url, error)
+        milliseconds = round((time.monotonic() - started) * 1000)
+        if code != 426:
+            text = (
+                f"Self-test failed: {url} answered {code}, not this CSMS's 426. "
+                "Cloudflare is up but isn't passing requests to this PC"
+            )
+            self._event("Relay", text, "problem")
+            return {"ok": False, "text": text}
+        text = (
+            f"Self-test passed in {milliseconds} ms{how}: a request to {host} reached "
+            "this CSMS and its answer came back. The public address works. If the "
+            "charger still can't connect, check its network, APN and that it uses wss://"
+        )
+        self._event("Relay", text, "ok")
+        return {"ok": True, "text": text}
+
+    def _self_test_failed(self, url: str, error: BaseException) -> dict:
+        text = f"Self-test failed: couldn't reach {url} ({describe(error)})"
+        self._event("Relay", text, "problem")
+        return {"ok": False, "text": text}
+
+
+def _https_status(address: str, host: str, timeout: float) -> int:
+    """GET SELF_TEST_PATH over HTTPS from ``address``, checking the certificate for
+    ``host``; returns the status code. socket.gaierror when ``address`` can't be found.
+    """
+    context = ssl.create_default_context()
+    with socket.create_connection((address, 443), timeout=timeout) as raw:
+        with context.wrap_socket(raw, server_hostname=host) as tls:
+            tls.sendall(
+                f"GET {SELF_TEST_PATH} HTTP/1.1\r\nHost: {host}\r\n"
+                "User-Agent: csms-self-test\r\nConnection: close\r\n\r\n".encode()
+            )
+            line = tls.makefile("rb").readline(200).decode("latin-1")
+    parts = line.split()
+    if len(parts) < 2 or not parts[0].startswith("HTTP/") or not parts[1].isdigit():
+        raise OSError(f"unexpected answer {line.strip()[:60]!r}")
+    return int(parts[1])

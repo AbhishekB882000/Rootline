@@ -1,5 +1,5 @@
 import type { Tone } from '@/components/ui/tone'
-import type { AgentState } from '@/services/agentClient'
+import { refusedMessage, type AgentState } from '@/services/agentClient'
 import { BLOCKED_MESSAGE, NOT_RUNNING_MESSAGE } from '@/services/storeSync'
 
 export function chipFor(a: AgentState): { tone: Tone; label: string } {
@@ -14,6 +14,8 @@ export function chipFor(a: AgentState): { tone: Tone; label: string } {
       return { tone: 'warning', label: 'Update needed' }
     case 'blocked':
       return { tone: 'danger', label: 'Browser blocked' }
+    case 'refused':
+      return { tone: 'danger', label: 'Agent refuses this page' }
     case 'connected':
       return { tone: 'success', label: `Connected to ${a.host} · agent v${a.version}` }
   }
@@ -32,6 +34,8 @@ export function launchBlockedMessage(a: AgentState): string | null {
       return `Update the Rootline agent (have v${a.have}, need ≥ v${a.need}).`
     case 'blocked':
       return BLOCKED_MESSAGE
+    case 'refused':
+      return refusedMessage(a.origin)
     case 'connected':
       return null
   }

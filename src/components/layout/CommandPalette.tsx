@@ -1,4 +1,4 @@
-import { useDeferredValue, useMemo, useState, type KeyboardEvent } from 'react'
+import { useDeferredValue, useId, useMemo, useState, type KeyboardEvent } from 'react'
 import { useNavigate } from 'react-router'
 import { useQuery } from '@tanstack/react-query'
 import { BookPlus, Bug, CornerDownLeft, Factory, FileText, ListPlus, MapPin, Search, type LucideIcon } from 'lucide-react'
@@ -36,6 +36,7 @@ export function CommandPalette({ onClose }: CommandPaletteProps) {
   const navigate = useNavigate()
   const [query, setQuery] = useState('')
   const [activeIndex, setActiveIndex] = useState(0)
+  const listId = useId()
   const deferredQuery = useDeferredValue(query.trim())
 
   const { data: records = [] } = useQuery({
@@ -112,14 +113,19 @@ export function CommandPalette({ onClose }: CommandPaletteProps) {
             placeholder="Search issues, tasks, test cases, knowledge… or jump to a module"
             className="h-11 flex-1 bg-transparent text-sm text-fg outline-none placeholder:text-fg-subtle"
             aria-label="Search"
+            role="combobox"
+            aria-expanded={items.length > 0}
+            aria-controls={listId}
+            aria-autocomplete="list"
+            aria-activedescendant={items[activeIndex] ? `${listId}-${activeIndex}` : undefined}
           />
           <Kbd>Esc</Kbd>
         </div>
 
-        <ul className="max-h-96 overflow-y-auto p-1.5" role="listbox">
+        <ul id={listId} className="max-h-96 overflow-y-auto p-1.5" role="listbox" aria-label="Results">
           {items.length === 0 && <li className="px-3 py-6 text-center text-sm text-fg-subtle">No matches</li>}
           {items.map((item, i) => (
-            <li key={item.id} role="option" aria-selected={i === activeIndex}>
+            <li key={item.id} id={`${listId}-${i}`} role="option" aria-selected={i === activeIndex}>
               {(i === 0 || items[i - 1].group !== item.group) && (
                 <p className="px-2.5 pb-1 pt-2 text-2xs font-semibold uppercase tracking-wider text-fg-subtle">{item.group}</p>
               )}

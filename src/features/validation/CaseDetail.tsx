@@ -154,7 +154,7 @@ function CaseBody({ detail }: { detail: CaseDetailData }) {
               <div className="overflow-x-auto">
                 <table className="w-full min-w-[680px] text-left text-xs">
                   <thead>
-                    <tr className="border-y border-border bg-surface-2 text-2xs text-fg-muted">
+                    <tr className="border-y border-border bg-surface-2 text-xs text-fg-muted">
                       <th className="py-1.5 pl-3 font-medium">Run</th>
                       <th className="py-1.5 font-medium">Result</th>
                       <th className="py-1.5 font-medium">Firmware · HW</th>

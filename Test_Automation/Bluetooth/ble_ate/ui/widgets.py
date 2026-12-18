@@ -106,29 +106,18 @@ class Card(QFrame):
         outer.addLayout(self.body, 1)
 
 
-def gap_card(no_ack: bool) -> tuple[Card, QSpinBox]:
-    """The 'Gap between data packets' setting of the update and brownout windows.
+ACK_GAP_SUBTITLE = "Minimum time from one data packet to the next. Each packet still waits for its ACK (00 CC)."
+ACK_GAP_TOOLTIP = "0 ms adds no wait: the next packet goes as soon as the ACK arrives."
 
-    ``no_ack`` (Software No Ack, Brownout No Ack): BLE OTA mode 0 adds no gap - each write's
-    response paces the transfer (App_Team_BLE_OTA_Spec.md section 2) - so the card only says so
-    and its spin box stays hidden at 0 ms."""
-    if no_ack:
-        card = Card("Gap between data packets", "None: mode 0 sends each packet as soon as the previous "
-                                                "write is confirmed. Lost or damaged packets are NACKed by "
-                                                "the charger and resent from there.")
-        gap = QSpinBox()
-        gap.setRange(0, 0)
-        gap.setSuffix(" ms")
-        gap.hide()
-        card.header.addWidget(gap, 0, Qt.AlignmentFlag.AlignVCenter)
-        return card, gap
-    subtitle = "Minimum time from one data packet to the next. Each packet still waits for its ACK (00 CC)."
-    tooltip = "0 ms adds no wait: the next packet goes as soon as the ACK arrives."
-    card = Card("Gap between data packets", subtitle)
+
+def gap_card(default_ms: int = config.OTA_PACKET_GAP_MS, subtitle: str = ACK_GAP_SUBTITLE,
+             tooltip: str = ACK_GAP_TOOLTIP, title: str = "Gap between data packets") -> tuple[Card, QSpinBox]:
+    """The 'Gap between data packets' setting of the update and brownout windows."""
+    card = Card(title, subtitle)
     gap = QSpinBox()
     gap.setRange(config.OTA_PACKET_GAP_MIN_MS, config.OTA_PACKET_GAP_MAX_MS)
     gap.setSingleStep(5)
-    gap.setValue(config.OTA_PACKET_GAP_MS)
+    gap.setValue(default_ms)
     gap.setSuffix(" ms")
     gap.setMinimumWidth(90)
     gap.setToolTip(tooltip)

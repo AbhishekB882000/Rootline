@@ -70,6 +70,7 @@ class BrownoutRunner(QObject):
     trace_prefix = "Firmware_Brownout_Trace"
     pacing_note = "Minimum gap between data packets: {gap} ms; each packet still waits for its ACK."
     gap_ms = config.OTA_PACKET_GAP_MS
+    rotate = True  # start after the step whose version the charger already runs
 
     state_changed = Signal(object)  # BrownoutState
     event_logged = Signal(object)  # EventEntry
@@ -195,16 +196,21 @@ class BrownoutRunner(QObject):
         self._log(EventType.INFO, f"{self.automation_name} started on {device}.")
         if self._trace_path:
             self._log(EventType.INFO, f"Packet trace (every TX / RX): {self._trace_path}")
-        self._log(EventType.INFO, self.pacing_note.format(gap=self.gap_ms))  # a failure can be matched to it
+        self._log(EventType.INFO, self.pacing_note.format(**self._pacing_values()))  # a failure can be matched to it
         self._log(EventType.INFO, f"Sequence: {len(steps)} firmware file(s) | {cycles} cycle(s)")
         for number, step in enumerate(steps, 1):
             image = step.image
-            self._log(EventType.INFO, f"FW {number}: {image.name} ({format_size(image.size)}, "
-                                      f"CRC32 0x{image.crc32:08X}) - expected: {step.expected_version}")
+            self._log(EventType.INFO, f"FW {number}: {step.label} ({format_size(image.size)}, "
+                                      f"CRC32 0x{image.crc32:08X}) - {step.mechanism} - "
+                                      f"expected: {step.expected_version}")
         self._set_state(BrownoutState.READING_INITIAL_VERSION)
         self._log(EventType.INFO, "Reading the current firmware version (Software Version)…")
         self._read_version()
         return True
+
+    def _pacing_values(self) -> dict[str, int]:
+        """The values pacing_note is formatted with."""
+        return {"gap": self.gap_ms}
 
     def stop(self) -> None:
         if not self.running:
@@ -225,7 +231,7 @@ class BrownoutRunner(QObject):
             cycle_count=self._cycle_count,
             current_cycle=self._cycle,
             steps=[StepSummary(s.image.name, str(s.image.path), s.image.size, s.image.crc32,
-                               s.expected_version) for s in self._steps],
+                               s.expected_version, s.ack, s.name) for s in self._steps],
             initial_version=self._initial_version,
             start_fw_index=self._start_index,
             overall_result=self._overall_result(),
@@ -238,7 +244,7 @@ class BrownoutRunner(QObject):
 
     def _begin_sequence(self) -> None:
         expected = [step.expected_version for step in self._steps]
-        self._start_index = rotation_start(self._initial_version, expected)
+        self._start_index = rotation_start(self._initial_version, expected) if self.rotate else 0
         n = len(self._steps)
         self._order = [(self._start_index + i) % n for i in range(n)]
         if self._start_index:
@@ -272,20 +278,22 @@ class BrownoutRunner(QObject):
         retry = f" (retry #{self._retry})" if self._retry else ""
         self._log(EventType.INFO,
                   f"Sending firmware {self._position + 1} / {len(self._order)} (FW {self._current_index + 1}): "
-                  f"{image.name}{retry}")
+                  f"{step.label} - {step.mechanism}{retry}")
         self._set_state(BrownoutState.SENDING_FIRMWARE)
         self._transfer_started = time.monotonic()
         self._transfer_s = 0.0
         self._crc_rejected = False
-        marker = (f"Cycle {self._cycle} · FW {self._current_index + 1} · {image.name}"
+        marker = (f"Cycle {self._cycle} · FW {self._current_index + 1} · {step.label} · {step.mechanism}"
                   f"{retry} · {image.size:,} bytes · CRC32 0x{image.crc32:08X}")
         self._trace_line(f"==== {timeutil.iso(timeutil.now())}  {marker} ====")
         self.transfer_marker.emit(marker)
         self.transfer_progress.emit(0, image.size)
-        self._start_transfer(pad_image(image.data, config.OTA_PAD_TO))
+        self._start_transfer(step)
 
-    def _start_transfer(self, data: bytes) -> None:
-        self._controller.start_update(data, packet_retries=config.BROWNOUT_PACKET_RETRIES,
+    def _start_transfer(self, step: FirmwareStep) -> None:
+        """Mode 1 (acked): the image padded to OTA_PAD_TO."""
+        self._controller.start_update(pad_image(step.image.data, config.OTA_PAD_TO),
+                                      packet_retries=config.BROWNOUT_PACKET_RETRIES,
                                       gap_s=self.gap_ms / 1000)
 
     def _wait_for_connection(self) -> None:
@@ -330,7 +338,7 @@ class BrownoutRunner(QObject):
         step = self._current_step
         self._record(passed=False, actual=self._last_actual or "(not read)")
         self._log(EventType.ERROR,
-                  f"Firmware Verification FAIL - FW {self._current_index + 1} ({step.image.name}) failed "
+                  f"Firmware Verification FAIL - FW {self._current_index + 1} ({step.label}) failed "
                   f"{reason}")
         if config.BROWNOUT_STOP_ON_FAIL:
             self._fatal = True
@@ -445,6 +453,8 @@ class BrownoutRunner(QObject):
         elif event.kind == trace.FAIL:
             self._log(EventType.ERROR, f"Transfer failed at {event.location}: {event.note}")
             if event.step == "VERIFY" and trace.CAUSES["EEEE_VERIFY"] in event.note:
+                self._crc_rejected = True
+            elif event.step == "END" and "EE EE" in event.note:  # mode 0: EE EE to 03 25 25
                 self._crc_rejected = True
 
     @Slot(bool, str)

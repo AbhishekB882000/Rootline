@@ -37,7 +37,7 @@ function RolesEditor({ roles, me }: { roles: Roles; me: string }) {
     }
   }
 
-  const area = 'h-24 w-full rounded-md border border-border bg-surface px-2 py-1 font-mono text-2xs text-fg focus:border-accent focus:outline-none'
+  const area = 'h-24 w-full rounded-md border border-border bg-surface px-2 py-1 font-mono text-2xs text-fg outline-none focus:border-ring focus:ring-1 focus:ring-ring'
   return (
     <>
       <div className="grid gap-3 sm:grid-cols-2">

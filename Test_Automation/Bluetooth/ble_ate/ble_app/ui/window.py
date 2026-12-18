@@ -366,7 +366,7 @@ class BleAppWindow(QDialog):
             self._button(panel, "⇪ Open Software Update", lambda: self._open_update and self._open_update(),
                          tip="Firmware binary (ACK path)", sends=False)
             self._button(panel, "⇪ Open Software No Ack", lambda: self._open_update_no_ack and self._open_update_no_ack(),
-                         tip="Firmware binary, no-ACK path (0x24)", sends=False)
+                         tip="Firmware binary, no-ACK path (mode 0)", sends=False)
             self._button(panel, "Send OTA ARM…", lambda p=panel: self._fixed(p, 0x41), "danger", "10AC410100000000")
             x.addStretch(1)
 

@@ -21,6 +21,7 @@ import {
   DbConflict,
   getToken,
   refreshLnaPermission,
+  refusedMessage,
   type AgentState,
   type Role,
   type WhoAmI,
@@ -120,6 +121,8 @@ export function agentStateMessage(a: AgentState): string {
       return `Update the Rootline agent (have v${a.have}, need ≥ v${a.need}).`
     case 'blocked':
       return BLOCKED_MESSAGE
+    case 'refused':
+      return refusedMessage(a.origin)
     case 'connected':
       if (!a.dataRootSet) return 'No data folder is set on this PC yet. Set it in Settings.'
       if (!a.dataRootOk) return 'The data folder on this PC can’t be used right now. See Settings.'
@@ -209,6 +212,30 @@ export async function flush(): Promise<void> {
     set({ saving: false })
   }
   if (latest !== null && !state.saveError && !state.conflict) await flush()
+}
+
+/** Changes that are not saved yet: waiting for the save delay, being saved, or refused (NOT SAVED). */
+export function hasUnsavedChanges(): boolean {
+  return state.mode === 'disk' && (latest !== null || inFlight !== null)
+}
+
+/** Save at once instead of after the delay (the tab is being hidden or closed). */
+export function saveNow(): void {
+  if (latest === null || inFlight || state.saveError || state.conflict) return
+  clearTimeout(timer)
+  void flush()
+}
+
+/**
+ * Leaving or reloading the page while a save is pending would lose that change: start the save now
+ * and ask the browser to confirm leaving. The records can be megabytes, too large to send while the
+ * page unloads, so the prompt is what keeps the change; Cancel lets the save finish.
+ */
+export function onBeforeUnload(event: Pick<BeforeUnloadEvent, 'preventDefault' | 'returnValue'>): void {
+  if (!hasUnsavedChanges()) return
+  saveNow()
+  event.preventDefault()
+  event.returnValue = '' // older browsers show the prompt only when this is set
 }
 
 type Rec = { id: string }

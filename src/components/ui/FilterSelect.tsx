@@ -21,7 +21,7 @@ export function FilterSelect({ label, options, placeholder = 'Select', className
       <div className="relative">
         <select
           id={id}
-          className="h-7 w-full min-w-32 appearance-none rounded-sm border border-border-strong bg-surface pl-2 pr-7 text-xs text-fg outline-none focus:border-accent"
+          className="h-7 w-full min-w-32 appearance-none rounded-sm border border-border-strong bg-surface pl-2 pr-7 text-xs text-fg outline-none focus:border-ring focus:ring-1 focus:ring-ring"
           {...props}
         >
           <option value="">{placeholder}</option>

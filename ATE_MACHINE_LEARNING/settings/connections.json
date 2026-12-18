@@ -1,0 +1,150 @@
+{
+  "_about": "Connection layer settings (ATE_SPEC.md sections 3 and 6). mode 'sim' = simulated devices only; real hardware needs an explicit request in the session.",
+  "_provisional": "defaults.retries (3) is Provisional in the spec. All time limits and retry_pause_s are Provisional starting values (ATE_SPEC.md section 13).",
+  "mode": "sim",
+  "log_dir": "runs",
+  "defaults": {
+    "timeout_s": 2.0,
+    "health_timeout_s": 3.0,
+    "retries": 3,
+    "retry_pause_s": 0.5,
+    "drops_suspect_charger": 3
+  },
+  "safe_state": {
+    "step_timeout_s": 3.0,
+    "stop_charging_cp": "9V",
+    "idle_cp": "12V",
+    "load_link": "can_load",
+    "io_link": "io_card",
+    "_planned": "IO card watchdog: CP 12V by itself when the PC goes silent. Needs IO card firmware (spec section 12)."
+  },
+  "links": {
+    "uart": {
+      "bus": "UART",
+      "owner": "charger",
+      "on_loss": "continue_not_verified",
+      "port": "SIM",
+      "baud": 115200,
+      "wraps": "Test_Automation/Serial (serial_dbg); EVAC Testing/evac/drivers/real_uart.py",
+      "real": {
+        "port": "",
+        "baud": 115200
+      }
+    },
+    "rfid": {
+      "bus": "RS232",
+      "owner": "charger",
+      "on_loss": "skip_not_tested",
+      "planned": true,
+      "port": "SIM",
+      "wraps": "none: no existing script; planned with the RFID card fixture"
+    },
+    "ext_meter": {
+      "bus": "RS485",
+      "owner": "ate",
+      "on_loss": "abort_ate_error",
+      "port": "SIM",
+      "slave": 1,
+      "wraps": "Test_Automation/Energy Meter (modbus_rtu); EVAC Testing/evac/drivers/real_meter.py",
+      "real": {
+        "port": "",
+        "slave": 1,
+        "baud": 9600
+      }
+    },
+    "int_meter": {
+      "bus": "RS485",
+      "owner": "charger",
+      "on_loss": "continue_not_verified",
+      "port": "SIM",
+      "wraps": "none: no existing RS485 script (the charger's meter values are read over BLE today)"
+    },
+    "io_card": {
+      "bus": "RS485",
+      "owner": "ate",
+      "on_loss": "abort_ate_error",
+      "port": "SIM",
+      "wraps": "Test_Automation/EV_Simulator (controller.set_voltage); EVAC Testing/evac/drivers/real_ev.py",
+      "real": {
+        "port": "",
+        "slave_id": 1,
+        "baud": 9600,
+        "supply_relay": 0,
+        "_supply_relay": "Relay 0 ('simulator ON' in EV_Simulator) is the 12V supply: confirmed by the owner 2026-12-16"
+      }
+    },
+    "can_load": {
+      "bus": "CAN",
+      "owner": "ate",
+      "on_loss": "stop_charging_then_safe",
+      "on_loss_idle": "continue_not_verified",
+      "port": "SIM",
+      "wraps": "Test_Automation/Load_Sim (smr_can.SMRBus); EVAC Testing/evac/drivers/real_load.py",
+      "real": {
+        "interface": "ixxat",
+        "channel": 0,
+        "address": 0
+      }
+    },
+    "ble": {
+      "bus": "BLE",
+      "owner": "charger",
+      "on_loss": "skip_not_tested",
+      "port": "SIM",
+      "wraps": "Test_Automation/Bluetooth (ble_ate); EVAC Testing/evac/drivers/real_ble.py + config/ble_items.json",
+      "real": {
+        "address": "",
+        "name": "",
+        "reply_timeout_s": 3.0
+      }
+    },
+    "dso": {
+      "bus": "USB",
+      "owner": "ate",
+      "on_loss": "continue_not_verified",
+      "port": "SIM",
+      "wraps": "Test_Automation/Oscilloscope; EVAC Testing/evac/drivers/real_scope.py",
+      "real": {
+        "resource": "",
+        "cp_channel": 1
+      }
+    },
+    "rms": {
+      "bus": "MQTT",
+      "owner": "charger",
+      "on_loss": "skip_not_tested",
+      "port": "SIM",
+      "wraps": "Test_Automation/RMS (mqtt_session, automation/runner.py ctrl.req); EVAC Testing/evac/drivers/real_rms.py",
+      "real": {
+        "rms_url": "",
+        "rms_port": 8883,
+        "ca_path": "",
+        "cert_path": "",
+        "key_path": "",
+        "serial": "",
+        "mac_address": "",
+        "packet_wait_s": 65,
+        "ctrl_wait_s": 30
+      },
+      "health_timeout_s": 70.0,
+      "retries": 1,
+      "_health": "Provisional: the charger sends a packet about every 60 s, so the health check waits up to 70 s, with one retry"
+    },
+    "cms": {
+      "bus": "TCP",
+      "owner": "charger",
+      "on_loss": "skip_not_tested",
+      "port": "SIM",
+      "wraps": "EVAC Testing/evac/ocpp/csms.py (MockCsms) + drivers/csms_driver.py; Test_Automation/OCPP",
+      "real": {
+        "port": 9000,
+        "scheme": "ws",
+        "security_profile": 0,
+        "charge_point_ids": [],
+        "reply_wait_s": 30,
+        "_note": "the charger must already point at this CSMS (EVAC net.configure)"
+      }
+    }
+  },
+  "_real": "Each link's 'real' block is passed to the EVAC driver it wraps (ate/real/adapters.py). Empty values are set when real hardware is used."
+}

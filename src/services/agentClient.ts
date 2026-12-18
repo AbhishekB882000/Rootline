@@ -13,6 +13,8 @@ export type AgentState =
   | { kind: 'not_paired'; host: string; version: string }
   | { kind: 'too_old'; have: string; need: string }
   | { kind: 'blocked'; reason: string }
+  /** The agent is running but refuses this page's address (not in its allowedOrigins). */
+  | { kind: 'refused'; origin: string }
   | { kind: 'connected'; host: string; user: string; version: string; dataRootSet: boolean; dataRootOk: boolean; configErrors: ConfigError[] }
 
 /** A problem in %APPDATA%\Rootline\config.json, as /v1/health reports it (B6-001). */
@@ -90,6 +92,23 @@ export class AgentNotRunning extends AgentError {
   constructor() {
     super(0, { error: 'not_running', fix: 'Click "Start agent", or open Rootline Agent from the Start menu.' }, 'Rootline agent not running on this PC.')
     this.name = 'AgentNotRunning'
+  }
+}
+/** This page's address, as the agent sees it (the Origin header). */
+export function pageOrigin(): string {
+  return typeof location !== 'undefined' ? location.origin : 'this page'
+}
+
+/** What to tell the user when the agent refuses this page's address. */
+export function refusedMessage(origin: string): string {
+  return `The Rootline Agent on this PC is running, but it does not accept this page's address (${origin}). Open Rootline from one of the addresses listed under "Portals" in the agent window, or ask the PC owner to add ${origin} to allowedOrigins in %APPDATA%\\Rootline\\agent.json and restart the agent.`
+}
+
+/** The agent answers, but not to this page: its refusal has no CORS header, so the page sees only a network error. */
+export class AgentRefusedOrigin extends AgentError {
+  constructor(origin: string) {
+    super(403, { error: 'origin_not_allowed' }, refusedMessage(origin))
+    this.name = 'AgentRefusedOrigin'
   }
 }
 export class NotPaired extends AgentError {
@@ -221,8 +240,27 @@ async function call(path: string, { method = 'GET', body, rawBody, timeoutMs = 1
   }
   try {
     return await transport.fetch(`${AGENT_URL}${path}`, init)
-  } catch {
+  } catch (err) {
+    if (!isTimeout(err) && (await agentListening())) throw new AgentRefusedOrigin(pageOrigin())
     throw new AgentNotRunning()
+  }
+}
+
+function isTimeout(err: unknown): boolean {
+  return err instanceof DOMException && (err.name === 'TimeoutError' || err.name === 'AbortError')
+}
+
+/**
+ * Is anything answering on the agent's port? A no-cors request gets an opaque reply even when the
+ * agent refuses this page, and a network error only when nothing listens. Used after a request
+ * failed, to tell "refused this page" from "not running" (the refusal itself can't be read).
+ */
+async function agentListening(): Promise<boolean> {
+  try {
+    await transport.fetch(`${AGENT_URL}/v1/health`, { mode: 'no-cors', signal: AbortSignal.timeout(2000), targetAddressSpace: 'loopback', cache: 'no-store' })
+    return true
+  } catch {
+    return false
   }
 }
 
@@ -270,7 +308,8 @@ export const agentClient = {
     } catch (err) {
       // A TypeError right away (not a timeout) on an https page is what a blocked Local Network
       // Access prompt or Safari's mixed-content block looks like; a timeout means nothing answers.
-      const timedOut = err instanceof DOMException && (err.name === 'TimeoutError' || err.name === 'AbortError')
+      const timedOut = isTimeout(err)
+      if (!timedOut && (await agentListening())) return { kind: 'refused', origin: pageOrigin() }
       if (!timedOut && typeof location !== 'undefined' && location.protocol === 'https:' && isBlockingBrowser()) {
         return { kind: 'blocked', reason: 'This browser blocks pages on the internet from reaching this PC.' }
       }

@@ -53,6 +53,7 @@ def _log_to_file() -> None:
     from rootline_common import ui as rl_ui
 
     from rootline_common import platform as rl_platform
+
     rl_platform.require_windows("OCPP Test CSMS")  # [B1-003]
     rl_ui.check_config()  # invalid config.json: message, exit 4 [B6-001]
     logging.getLogger("werkzeug").setLevel(logging.ERROR)
@@ -102,6 +103,9 @@ def main(argv=None) -> int:
         server.port,
         on_port=lambda port: store.update_settings({"public_port": port}),
         on_event=store.net_event,
+        # bore.pub unreachable (its DNS failed for everyone on 2026-12-16): use a
+        # Cloudflare quick tunnel instead, wss://<random>.trycloudflare.com
+        fallback=_quick_tunnel,
     )
     server.tunnel = tunnel
     if args.public or store.setting("public_enabled"):
@@ -139,6 +143,12 @@ def main(argv=None) -> int:
     return 0
 
 
+def _quick_tunnel():
+    from rootline_common.quick_tunnel import QuickTunnel
+
+    return QuickTunnel()
+
+
 def _print_public(tunnel: PublicTunnel) -> None:
     """Wait briefly for the relay, so the console shows the address to enter."""
     for _ in range(50):
@@ -146,7 +156,12 @@ def _print_public(tunnel: PublicTunnel) -> None:
         if status["state"] != "starting":
             break
         time.sleep(0.2)
-    if status["state"] == "on":
+    if status["state"] == "on" and status.get("scheme") == "wss":
+        LOGGER.info(
+            "Public address (charger on a SIM): wss://%s/<ChargePointId>",
+            status["host"],
+        )
+    elif status["state"] == "on":
         LOGGER.info(
             "Public address (charger on a SIM): ws://%s:%s/<ChargePointId>",
             status["host"],

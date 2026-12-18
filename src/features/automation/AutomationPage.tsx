@@ -243,7 +243,7 @@ function AutomationList({ onCreate }: { onCreate: () => void }) {
         <div className="mt-2 overflow-x-auto">
           <table className="w-full min-w-[860px] text-left text-xs">
             <thead>
-              <tr className="border-y border-border bg-surface-2 text-2xs text-fg-muted">
+              <tr className="border-y border-border bg-surface-2 text-xs text-fg-muted">
                 <th className="w-20 py-2 pl-3 font-medium">Key</th>
                 <th className="py-2 font-medium">Script</th>
                 <th className="w-36 py-2 font-medium">Framework</th>
@@ -265,7 +265,11 @@ function AutomationList({ onCreate }: { onCreate: () => void }) {
                 const last = script.runs.at(-1)
                 return (
                   <tr key={script.id} onClick={() => navigate(`/automation/${script.id}`)} className="cursor-pointer border-b border-border hover:bg-surface-2">
-                    <td className="py-2 pl-3 font-mono text-2xs font-semibold text-accent-strong">{script.key}</td>
+                    <td className="py-2 pl-3 font-mono text-2xs font-semibold">
+                      <Link to={`/automation/${script.id}`} onClick={(ev) => ev.stopPropagation()} className="text-accent-strong hover:underline">
+                        {script.key}
+                      </Link>
+                    </td>
                     <td className="py-2 pr-2">
                       <span className="font-medium text-fg">{script.name}</span>
                       <span className="block truncate text-2xs text-fg-subtle">{script.description}</span>
@@ -380,7 +384,7 @@ function AutomationDetail({ id }: { id: string }) {
             <div className="overflow-x-auto">
               <table className="w-full min-w-[600px] text-left text-xs">
                 <thead>
-                  <tr className="border-y border-border bg-surface-2 text-2xs text-fg-muted">
+                  <tr className="border-y border-border bg-surface-2 text-xs text-fg-muted">
                     <th className="py-1.5 pl-3 font-medium">Started</th>
                     <th className="py-1.5 font-medium">Firmware</th>
                     <th className="py-1.5 font-medium">Result</th>

@@ -197,13 +197,12 @@ class UserFiles(Base):
             rootline.move_out_of_install_folder()
             rootline.move_out_of_install_folder()          # once only
         self.assertEqual(rootline.load_settings("brownout"), {"cycles": 7})
-        self.assertIsNone(rootline.load_settings("brownout_no_ack"))
         self.assertFalse((old / "brownout.json").exists())
         self.assertTrue(any(p.name.startswith("brownout.json") for p in old.iterdir()))
 
     def test_settings_round_trip_through_config(self) -> None:
-        self.assertTrue(rootline.save_settings("brownout_no_ack", {"gap": 40}))
-        self.assertEqual(rl_config.tool_settings(rootline.CODE)["brownout_no_ack"], {"gap": 40})
+        self.assertTrue(rootline.save_settings("brownout", {"gap_ms": 40}))
+        self.assertEqual(rl_config.tool_settings(rootline.CODE)["brownout"], {"gap_ms": 40})
 
 
 if __name__ == "__main__":

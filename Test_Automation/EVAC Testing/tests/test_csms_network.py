@@ -225,3 +225,53 @@ class NetworkSettingsApi(unittest.TestCase):
         with mock.patch("rootline_common.netsel.list_adapters", return_value=self.adapters):
             self.assertEqual(self.post({"adapter_ip": "10.1.1.1", "allow_all": False}).status_code, 400)
             self.assertEqual(self.post({"adapter_ip": None, "allow_all": "yes"}).status_code, 400)
+
+
+class TunnelHostDnsTest(unittest.TestCase):
+    """The charger gets a new tunnel host only once public DNS resolves it (bench 2026-12-16:
+    asked too early, the operator's DNS kept "not found" for 3 min and TC_02 missed OCPP)."""
+
+    def clock(self):
+        t = {"now": 0.0}
+        return t, (lambda: t["now"]), (lambda s: t.__setitem__("now", t["now"] + s))
+
+    def test_waits_until_the_host_resolves(self):
+        t, now, sleep = self.clock()
+        answers = iter([False, False, True])
+        waited = csms_driver.wait_until_resolvable("a.trycloudflare.com", limit_s=90, every_s=3,
+                                                   check=lambda h: next(answers), sleep=sleep, now=now)
+        self.assertEqual(waited, 6.0)
+
+    def test_gives_up_at_the_limit(self):
+        t, now, sleep = self.clock()
+        waited = csms_driver.wait_until_resolvable("a.trycloudflare.com", limit_s=10, every_s=3,
+                                                   check=lambda h: False, sleep=sleep, now=now)
+        self.assertIsNone(waited)
+        self.assertLessEqual(t["now"], 10)
+
+    def test_cannot_check_does_not_wait(self):
+        t, now, sleep = self.clock()
+        waited = csms_driver.wait_until_resolvable("a.trycloudflare.com", check=lambda h: None,
+                                                   sleep=sleep, now=now)
+        self.assertIsNone(waited)
+        self.assertEqual(t["now"], 0.0)
+
+    def reply(self, body: dict):
+        import io
+        import json as _json
+        return mock.MagicMock(__enter__=lambda s: io.BytesIO(_json.dumps(body).encode()), __exit__=lambda *a: False)
+
+    def test_resolves_publicly_needs_an_address_from_every_resolver(self):
+        found = {"Status": 0, "Answer": [{"type": 1, "data": "104.16.231.132"}]}
+        nxdomain = {"Status": 3}
+        with mock.patch("urllib.request.urlopen", side_effect=[self.reply(found), self.reply(found)]):
+            self.assertTrue(csms_driver.resolves_publicly("a.trycloudflare.com"))
+        with mock.patch("urllib.request.urlopen", side_effect=[self.reply(found), self.reply(nxdomain)]):
+            self.assertFalse(csms_driver.resolves_publicly("a.trycloudflare.com"))
+        with mock.patch("urllib.request.urlopen", side_effect=OSError("no internet")):
+            self.assertIsNone(csms_driver.resolves_publicly("a.trycloudflare.com"))
+        # one resolver unreachable (e.g. its certificate cannot be verified): the other one decides
+        with mock.patch("urllib.request.urlopen", side_effect=[OSError("cert"), self.reply(found)]):
+            self.assertTrue(csms_driver.resolves_publicly("a.trycloudflare.com"))
+        with mock.patch("urllib.request.urlopen", side_effect=[OSError("cert"), self.reply(nxdomain)]):
+            self.assertFalse(csms_driver.resolves_publicly("a.trycloudflare.com"))

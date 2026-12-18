@@ -23,7 +23,10 @@ RMS\2026-12\RMS_DSPIN001_2026-12-14_09-30-05_UTC+0530\
 ```
 
 **Stop** = completed, MQTTX that can't be restarted = failed, the console window closed or Stop
-from Rootline = aborted. MQTTX writes `mqtt.log` itself, so the tool checks the file grows every 20
+from Rootline = aborted. If MQTTX exits for another reason, it is restarted after 8 s. The exception
+is the broker refusing the login with `Quota exceeded`: the broker allows one connection per client
+certificate, and another client (usually the charger itself) holds it. In that case the session
+ends as failed straight away, with no retry, and the page explains why. MQTTX writes `mqtt.log` itself, so the tool checks the file grows every 20
 packets; if it doesn't, the page shows **LOGGING FAILED** and the session is marked failed.
 **Open folder** opens the session folder. Brownout reports saved automatically go there too
 (`report.pdf`, `report_2.pdf`, ...); the save dialogs start there.

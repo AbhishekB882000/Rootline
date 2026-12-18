@@ -222,7 +222,7 @@ export function OpenIssuesTable({ rows }: { rows: DashboardData['topOpenIssues']
   return (
     <table className="w-full table-fixed text-left text-xs">
       <thead>
-        <tr className="border-b-2 border-accent text-2xs text-fg-muted">
+        <tr className="border-b-2 border-accent text-xs text-fg-muted">
           <th className="py-1.5 pl-1 font-medium">Issue</th>
           <th className="hidden w-24 py-1.5 font-medium sm:table-cell">Source</th>
           <th className="w-28 py-1.5 font-medium">Status</th>

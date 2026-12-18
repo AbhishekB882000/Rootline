@@ -29,6 +29,8 @@ export function AppShell() {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault()
         setPaletteOpen((open) => !open)
+      } else if (e.key === 'Escape') {
+        setMobileNavOpen(false)
       }
     }
     window.addEventListener('keydown', onKeyDown)

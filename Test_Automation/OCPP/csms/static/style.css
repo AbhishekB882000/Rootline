@@ -139,6 +139,22 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 .address-parts dt { font-size: 0.6875rem; color: var(--secondary); }
 .address-parts dd { display: flex; align-items: center; gap: 4px; margin: 0; color: var(--black); overflow-wrap: anywhere; }
 .sim-open { margin-top: 14px; }
+#ble-card select { min-width: 220px; }
+#ble-card table { margin: 6px 0 4px; }
+.ble-plan { margin-top: 12px; }
+.ble-steps { margin: 12px 0 0; padding-left: 0; list-style: none; }
+.ble-steps li { display: flex; gap: 8px; align-items: baseline; padding: 3px 0; color: var(--secondary); }
+.ble-steps li::before { content: "\25CB"; flex: none; width: 1em; text-align: center; }
+.ble-steps li.active { color: var(--black); font-weight: 500; }
+.ble-steps li.active::before { content: "\25CF"; color: var(--teal); }
+.ble-steps li.done { color: var(--body); }
+.ble-steps li.done::before { content: "\2713"; color: var(--healthy); }
+.ble-steps li.failed { color: var(--critical); }
+.ble-steps li.failed::before { content: "\2715"; }
+.ble-details { margin-top: 12px; }
+.ble-details summary { cursor: pointer; font-size: 0.8125rem; color: var(--secondary); }
+.ble-ok { color: var(--healthy); font-weight: 500; white-space: nowrap; }
+.ble-bad { color: var(--critical); font-weight: 500; }
 .waiting { display: flex; align-items: baseline; gap: 10px; margin: 18px 0 0; padding-top: 14px; font-weight: 500; border-top: 1px solid var(--border); overflow-wrap: anywhere; }
 .waiting-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--teal); animation: breathe 1.8s ease-in-out infinite; }
 .waiting.idle .waiting-dot { background: var(--border-strong); animation: none; }

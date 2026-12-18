@@ -85,7 +85,7 @@ export function IssueList({ onCreate }: IssueListProps) {
         <div className={cn('mt-2 overflow-x-auto transition-opacity', isFetching && !isPending && 'opacity-70')}>
           <table className="w-full min-w-[920px] text-left text-xs">
             <thead>
-              <tr className="border-y border-border bg-surface-2 text-2xs text-fg-muted">
+              <tr className="border-y border-border bg-surface-2 text-xs text-fg-muted">
                 <th className="w-24 py-2 pl-3 font-medium">Key</th>
                 <th className="py-2 font-medium">Title</th>
                 <th className="w-24 py-2 font-medium">Source</th>

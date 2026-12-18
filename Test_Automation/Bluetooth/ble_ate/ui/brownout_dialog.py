@@ -143,6 +143,16 @@ class FirmwareRow(QFrame):
         if path:
             self._set_file(path, quiet=True)
 
+    def load_settings(self, saved: dict, path: str) -> None:
+        """One saved row; ``path``: its file resolved on this PC ('' when missing)."""
+        self.load(path, str(saved.get("version", "")))
+
+    def to_settings(self) -> dict:
+        return {"path": _stored_path(self._image.path) if self._image else "", "version": self.expected_version}
+
+    def step(self) -> FirmwareStep | None:
+        return FirmwareStep(self._image, self.expected_version) if self._image else None
+
     def _choose(self) -> None:
         path, _filter = QFileDialog.getOpenFileName(
             self, "Select firmware file", str(self.browse_dir), config.FIRMWARE_FILE_FILTER)
@@ -179,7 +189,12 @@ class BrownoutDialog(QDialog):
     TITLE = "Firmware Brownout"
     SETTINGS_KEY = "brownout"            # config.json tools.BLE-ATE.<key>
     DEFAULTS_FILE: Path | None = None    # shipped starting values for a PC with nothing saved
-    NO_ACK = False
+    ROW_CLASS: type[FirmwareRow] = FirmwareRow
+    SEQUENCE_SUBTITLE = ("Flashed in this order every cycle; each must report its expected version before "
+                         "the next one is sent.")
+    CYCLES_TITLE = "Brownout cycle count"
+    ACK_KB_PER_S = 4.0  # mode 1: waiting for the ACKs limits the rate to about this
+    GAP_DEFAULT_MS = config.OTA_PACKET_GAP_MS  # when nothing is saved
 
     def __init__(self, runner: BrownoutRunner, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -257,8 +272,7 @@ class BrownoutDialog(QDialog):
         body.setContentsMargins(0, 0, 6, 0)
         body.setSpacing(12)
 
-        sequence = Card("Firmware sequence", "Flashed in this order every cycle; each must report "
-                                             "its expected version before the next one is sent.")
+        sequence = Card("Firmware sequence", self.SEQUENCE_SUBTITLE)
         self._rows_box = QVBoxLayout()
         self._rows_box.setSpacing(8)
         sequence.body.addLayout(self._rows_box)
@@ -267,7 +281,7 @@ class BrownoutDialog(QDialog):
         sequence.body.addWidget(self._add_btn)
         body.addWidget(sequence)
 
-        cycles = Card("Brownout cycle count")
+        cycles = Card(self.CYCLES_TITLE)
         row = QHBoxLayout()
         self._cycles = QSpinBox()
         self._cycles.setRange(1, 10000)
@@ -281,9 +295,10 @@ class BrownoutDialog(QDialog):
         cycles.body.addLayout(row)
         cycles.body.addWidget(self._estimate)
         body.addWidget(cycles)
-        gap_settings, self._gap = gap_card(self.NO_ACK)
+        gap_settings, self._gap = self._gap_card()
         self._gap.valueChanged.connect(self._on_rows_changed)
         body.addWidget(gap_settings)
+        self._build_extra_settings(body)
         body.addStretch(1)
         scroll.setWidget(content)
         outer.addWidget(scroll, 1)
@@ -343,6 +358,12 @@ class BrownoutDialog(QDialog):
         outer.addLayout(foot)
         return panel
 
+    def _gap_card(self) -> tuple[Card, QSpinBox]:
+        return gap_card()
+
+    def _build_extra_settings(self, body: QVBoxLayout) -> None:
+        """More settings cards under the gap (none here)."""
+
     def _build_log(self) -> QWidget:
         tabs = QTabWidget()
         tabs.addTab(self._build_events(), "Automation event log")
@@ -389,13 +410,13 @@ class BrownoutDialog(QDialog):
 
     # ---- sequence rows ------------------------------------------------------
 
-    def _add_row(self, path: str = "", version: str = "") -> FirmwareRow:
-        row = FirmwareRow(self._browse_dir)
+    def _add_row(self, saved: dict | None = None, path: str = "") -> FirmwareRow:
+        row = self.ROW_CLASS(self._browse_dir)
         row.remove_requested.connect(self._remove_row)
         row.changed.connect(self._on_rows_changed)
         self._rows.append(row)
         self._rows_box.addWidget(row)
-        row.load(path, version)
+        row.load_settings(saved or {}, path)
         self._renumber()
         return row
 
@@ -436,14 +457,15 @@ class BrownoutDialog(QDialog):
             if data:
                 rows = [r for r in data.get("firmware", []) if isinstance(r, dict)]
                 self._cycles.setValue(int(data.get("cycles", 1)))
-                self._gap.setValue(int(data.get("gap_ms", config.OTA_PACKET_GAP_MS)))
+                self._gap.setValue(int(data.get("gap_ms", self.GAP_DEFAULT_MS)))
+                self._load_extra(data)
         except (ValueError, TypeError, AttributeError) as exc:
             logger.warning("The saved %s settings are not valid: %s", self.SETTINGS_KEY, exc)
         for r in rows or [{}, {}]:
             saved = str(r.get("path", ""))
             # A file missing here (settings from another PC) leaves the row empty, not an error.
             path = config.APP_DIR / saved if saved else None
-            self._add_row(str(path) if path and path.is_file() else "", str(r.get("version", "")))
+            self._add_row(r, str(path) if path and path.is_file() else "")
 
     def _save_settings(self) -> None:
         if self._loading:
@@ -451,12 +473,18 @@ class BrownoutDialog(QDialog):
         data = {
             "version": 1,
             "cycles": self._cycles.value(),
-            "firmware": [{"path": _stored_path(row.image.path) if row.image else "", "version": row.expected_version}
-                         for row in self._rows],
+            "firmware": [row.to_settings() for row in self._rows],
             "gap_ms": self._gap.value(),
         }
+        self._save_extra(data)
         if not rootline.save_settings(self.SETTINGS_KEY, data):
             logger.warning("The %s settings were not saved (see above)", self.SETTINGS_KEY)
+
+    def _load_extra(self, data: dict) -> None:
+        """Settings a subclass adds to the saved section."""
+
+    def _save_extra(self, data: dict) -> None:
+        """Add a subclass's settings to the section being saved."""
 
     # ---- actions ------------------------------------------------------------
 
@@ -482,7 +510,7 @@ class BrownoutDialog(QDialog):
     def _start(self) -> None:
         if self._start_blocker() is not None:
             return
-        steps = [FirmwareStep(row.image, row.expected_version) for row in self._rows if row.image]
+        steps = [step for step in (row.step() for row in self._rows) if step is not None]
         cycles = self._cycles.value()
         device = self._device.display_name if self._device else "the charger"
         answer = QMessageBox.warning(
@@ -506,17 +534,25 @@ class BrownoutDialog(QDialog):
         # The run is a Rootline session from here: no data folder, no run [D6].
         session = rootline.start_session(self, rootline.device_label(address, name), {
             "automation": self.TITLE, "cycles": cycles, "gapMs": self._gap.value(),
-            "firmware": [{"file": s.image.name, "expected": s.expected_version} for s in steps]})
+            "firmware": [{"file": s.image.name, "name": s.name, "expected": s.expected_version,
+                          "ack": s.ack} for s in steps], **self._session_extra()})
         if session is None:
             self._set_status("Not started: no Rootline data folder (every run is saved there).", "danger")
             return
-        self._runner.gap_ms = self._gap.value()
+        self._configure_runner()
         self._log.setRowCount(0)
         self._trace.clear()
         self._last_report_path = None
         if not self._runner.start(steps, cycles, address, name, session):
             rootline.end_session(session, "failed", reason="the automation could not start")
             self._set_status("Could not start: check the connection and the sequence.", "danger")
+
+    def _session_extra(self) -> dict:
+        """More session.json fields of a run."""
+        return {}
+
+    def _configure_runner(self) -> None:
+        self._runner.gap_ms = self._gap.value()
 
     @Slot()
     def _stop(self) -> None:
@@ -681,24 +717,31 @@ class BrownoutDialog(QDialog):
             row.set_number(self._rows.index(row) + 1, len(self._rows) > 1 and not running)
         self._report_btn.setEnabled(self._runner.has_results)
         self._open_btn.setEnabled(self._last_report_path is not None)
-        total = sum(row.image.size for row in self._rows if row.image) * self._cycles.value()
         updates = len(self._rows) * self._cycles.value()
         # The transfer rate plus ~45 s to reboot, reconnect and read the version per update.
-        seconds = total / (self._estimated_kb_per_s() * 1024) + updates * 45
+        seconds = self._transfer_seconds() * self._cycles.value() + updates * 45
         # The gap is remembered between runs, so it's shown here and in the Start confirmation.
-        self._estimate.setText(f"{updates} update(s) · estimated {format_duration(seconds)} "
-                               f"at ~{self._estimated_kb_per_s():g} KB/s · {self._gap.value()} ms gap")
+        self._estimate.setText(f"{updates} update(s) · estimated {format_duration(seconds)} · "
+                               f"{self._rate_text()}")
         if not running and self._runner.state is BrownoutState.IDLE and blocker:
             self._set_status(blocker, "warning" if blocker != "The automation is running." else "info")
         elif not running and self._runner.state is BrownoutState.IDLE:
             self._set_status("Ready. Press Start automation.", "info")
+
+    def _transfer_seconds(self) -> float:
+        """Sending every file of one cycle."""
+        return sum(row.image.size for row in self._rows if row.image) / (self._estimated_kb_per_s() * 1024)
+
+    def _rate_text(self) -> str:
+        return f"at ~{self._estimated_kb_per_s():g} KB/s · {self._gap.value()} ms gap"
 
     def _gap_kb_per_s(self) -> float:
         return BLOCK_SIZE / self._gap.value() * 1000 / 1024
 
     def _estimated_kb_per_s(self) -> float:
         """Waiting for the ACKs limits the rate to about 4 KB/s; a long gap can limit it further."""
-        return round(min(4, self._gap_kb_per_s()), 1) if self._gap.value() else 4
+        rate = self.ACK_KB_PER_S
+        return round(min(rate, self._gap_kb_per_s()), 1) if self._gap.value() else rate
 
     def _set_status(self, text: str, tone: str) -> None:
         self._status.setText(text)

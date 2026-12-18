@@ -383,6 +383,29 @@ class TestLifecycle:
         assert len(rig.subscribed()) == 2
         assert rig.web.get("/api/status").get_json()["active"]
 
+    def test_quota_exceeded_stops_without_retrying(self, rig, body):
+        """Bench 2026-12-18: the charger held the certificate's one connection, and
+        the logger retried every 8 s for ever."""
+        rig.web.post("/api/start", json=body)
+        rig.wait_for("log", subscribed=True)
+        rig.script(
+            "× Error: Connection refused: Quota exceeded",
+            "× Connection closed",
+            "EXIT",
+        )
+        message = rig.wait_for("error", timeout=15)
+        while "Not retrying" not in message["line"]:
+            message = rig.wait_for("error")
+        assert "Quota exceeded" in message["line"]
+        assert "certificate" in message["line"]
+        rig.wait_for("stopped")
+        time.sleep(0.2)
+        assert len(rig.subscribed()) == 1
+        assert not rig.web.get("/api/status").get_json()["active"]
+        [folder] = sessions(rig.root, "RMS")
+        doc = json.loads((folder / "session.json").read_text("utf-8"))
+        assert doc["status"] == "failed"
+
     def test_stop_during_the_reconnect_wait_stays_stopped(
         self, tmp_path, monkeypatch, body, data_root
     ):

@@ -215,7 +215,8 @@ def _firmware_list(r: BrownoutReport, st: dict[str, ParagraphStyle]) -> list:
     rows = []
     for i, step in enumerate(r.steps):
         file_cell = Paragraph(
-            f"<b>{_text(step.file_name)}</b><br/>"
+            f"<b>{_text(step.name + ' - ' if step.name else '')}{_text(step.file_name)}</b>"
+            f" · {_text(step.mechanism)}<br/>"
             f'<font name="Courier" size="7.5" color="#6B7280">{_text(step.path)}<br/>'
             f"{_text(format_size(step.size))} · CRC32 0x{step.crc32:08X}</font>", st["cell"])
         rows.append([Paragraph(str(i + 1), st["cell"]), file_cell,

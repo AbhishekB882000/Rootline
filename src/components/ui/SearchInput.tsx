@@ -20,7 +20,7 @@ export function SearchInput({ value, onChange, placeholder = 'Search…', classN
         onChange={(e) => onChange(e.target.value)}
         placeholder={placeholder}
         aria-label={placeholder}
-        className="h-7 w-full rounded-sm border border-border-strong bg-surface pl-7 pr-7 text-xs text-fg outline-none placeholder:text-fg-subtle focus:border-accent [&::-webkit-search-cancel-button]:hidden"
+        className="h-7 w-full rounded-sm border border-border-strong bg-surface pl-7 pr-7 text-xs text-fg outline-none placeholder:text-fg-subtle focus:border-ring focus:ring-1 focus:ring-ring [&::-webkit-search-cancel-button]:hidden"
       />
       {value && (
         <button type="button" onClick={() => onChange('')} className="absolute right-1.5 top-1/2 -translate-y-1/2 text-fg-subtle hover:text-fg" aria-label="Clear search">

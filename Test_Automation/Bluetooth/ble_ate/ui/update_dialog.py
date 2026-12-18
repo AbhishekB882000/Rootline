@@ -6,11 +6,13 @@ The transfer runs in the BLE controller; this window only shows its progress.
 """
 from __future__ import annotations
 
+import logging
 import time
 from pathlib import Path
 
 from PySide6.QtCore import Qt, Signal, Slot
 from PySide6.QtWidgets import (
+    QComboBox,
     QDialog,
     QFileDialog,
     QFrame,
@@ -24,7 +26,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .. import config
+from .. import config, rootline
 from ..firmware import FirmwareError, FirmwareImage, format_size, load_image
 from ..models import ConnectionState, DeviceInfo
 from ..ota.trace import PacketEvent
@@ -33,13 +35,44 @@ from .packet_trace import PacketTraceView
 from .widgets import Card, ToneLabel, fit_to_screen, gap_card, make_button, muted_label, repolish
 
 
+logger = logging.getLogger(__name__)
+
+# Progress line units: bytes per unit for sizes; bytes per second -> unit for speeds.
+SIZE_UNITS = {"bytes": 1, "KB": 1024, "MB": 1024 * 1024}
+RATE_UNITS = {"B/s": 1.0, "KB/s": 1 / 1024, "kbit/s": 8 / 1000}
+
+
 def _duration(seconds: float) -> str:
     seconds = max(0, round(seconds))
     return f"{seconds // 60}:{seconds % 60:02d}"
 
 
+def format_sizes(sent: int, total: int, unit: str) -> str:
+    """``451,800 / 743,064 bytes``, ``441.2 / 725.6 KB`` or ``0.43 / 0.71 MB``."""
+    if unit == "KB":
+        return f"{sent / 1024:,.1f} / {total / 1024:,.1f} KB"
+    if unit == "MB":
+        return f"{sent / 1024 ** 2:,.2f} / {total / 1024 ** 2:,.2f} MB"
+    return f"{sent:,} / {total:,} bytes"
+
+
+def format_rate(bytes_per_s: float, unit: str) -> str:
+    """``6.0 KB/s``, ``49.2 kbit/s`` or ``6,190 B/s``."""
+    value = bytes_per_s * RATE_UNITS.get(unit, RATE_UNITS["KB/s"])
+    if unit == "B/s":
+        return f"{value:,.0f} B/s"
+    return f"{value:,.1f} {unit if unit in RATE_UNITS else 'KB/s'}"
+
+
+def format_progress(sent: int, total: int, elapsed: float, size_unit: str, rate_unit: str) -> str:
+    rate = sent / elapsed if elapsed > 0 else 0.0
+    left = (total - sent) / rate if rate > 0 else 0.0
+    return (f"{format_sizes(sent, total, size_unit)}  ·  {format_rate(rate, rate_unit)}  ·  "
+            f"elapsed {_duration(elapsed)}  ·  left {_duration(left)}")
+
+
 class UpdateDialog(QDialog):
-    NO_ACK = False
+    UNITS_KEY = "software_update_units"  # config.json tools.BLE-ATE.<key>: the progress line units
     # Start / Cancel prompts: what the charger does after the transfer, and with a partial file.
     INSTALL_NOTE = "the charger reboots and installs it (about 20–40 s)"
     CANCEL_NOTE = ("The charger discards the partial file after 10 s without data (60 s on firmware "
@@ -61,6 +94,10 @@ class UpdateDialog(QDialog):
         self._running = False
         self._locked: str | None = None  # another feature (Firmware Brownout) owns updates
         self._started_at = 0.0
+        # Speed clock: starts at the first data packet (the first progress report), not at Start,
+        # so mode / arm retries, the handshake and the fast-link settle don't lower the speed.
+        self._data_started_at: float | None = None
+        self._last_progress: tuple[int, int, float] | None = None  # sent, total, elapsed
         self._browse_dir = config.FIRMWARE_DIR if config.FIRMWARE_DIR.is_dir() else config.APP_DIR
 
         root = QVBoxLayout(self)
@@ -78,7 +115,7 @@ class UpdateDialog(QDialog):
         body.setSpacing(12)
         body.addWidget(self._build_target())
         body.addWidget(self._build_file())
-        gap_settings, self._gap = gap_card(self.NO_ACK)
+        gap_settings, self._gap = self._gap_card()
         body.addWidget(gap_settings)
         body.addWidget(self._build_progress())
         trace_card = Card("Packet trace (TX / RX)", "Every BLE packet with its image address (@0x…); "
@@ -130,6 +167,10 @@ class UpdateDialog(QDialog):
         return self._gap.value() / 1000
 
     # ---- layout -------------------------------------------------------------
+
+    def _gap_card(self):
+        """The gap setting; Software No Ack overrides it (default 0 ms, its own wording)."""
+        return gap_card()
 
     def _build_target(self) -> QWidget:
         card = Card("Charger")
@@ -186,7 +227,12 @@ class UpdateDialog(QDialog):
     def _build_progress(self) -> QWidget:
         card = Card("Progress")
         self._result = ToneLabel("Chip", "IDLE", "neutral")
-        card.header.addWidget(self._result, 0, Qt.AlignmentFlag.AlignVCenter)
+        self._size_unit = self._unit_combo(SIZE_UNITS, "Units for the bytes sent / total")
+        self._rate_unit = self._unit_combo(RATE_UNITS, "Unit for the transfer speed")
+        self._load_units()
+        units = muted_label("Units")
+        for widget in (units, self._size_unit, self._rate_unit, self._result):
+            card.header.addWidget(widget, 0, Qt.AlignmentFlag.AlignVCenter)
         self._stage = QLabel("Not started.")
         self._stage.setObjectName("FieldValue")
         self._stage.setWordWrap(True)
@@ -205,6 +251,48 @@ class UpdateDialog(QDialog):
         card.body.addWidget(self._verify)
         card.body.addStretch(1)
         return card
+
+    def _unit_combo(self, units: dict, tooltip: str) -> QComboBox:
+        combo = QComboBox()
+        for unit in units:
+            combo.addItem(unit, unit)
+        combo.setToolTip(tooltip)
+        combo.currentIndexChanged.connect(self._on_units_changed)
+        return combo
+
+    @property
+    def size_unit(self) -> str:
+        return str(self._size_unit.currentData())
+
+    @property
+    def rate_unit(self) -> str:
+        return str(self._rate_unit.currentData())
+
+    def _load_units(self) -> None:
+        """Saved units, else config's; an unknown saved value falls back to config's."""
+        data = rootline.load_settings(self.UNITS_KEY) or {}
+        if not isinstance(data, dict):
+            data = {}
+        for combo, key, default in ((self._size_unit, "size", config.OTA_PROGRESS_SIZE_UNIT),
+                                    (self._rate_unit, "rate", config.OTA_PROGRESS_RATE_UNIT)):
+            combo.blockSignals(True)
+            for value in (data.get(key), default):
+                index = combo.findData(value)
+                if index >= 0:
+                    combo.setCurrentIndex(index)
+                    break
+            combo.blockSignals(False)
+
+    @Slot()
+    def _on_units_changed(self) -> None:
+        if self._last_progress is not None:
+            self._show_progress(*self._last_progress)
+        if not rootline.save_settings(self.UNITS_KEY, {"size": self.size_unit, "rate": self.rate_unit}):
+            logger.warning("The %s settings were not saved (see above)", self.UNITS_KEY)
+
+    def _show_progress(self, sent: int, total: int, elapsed: float) -> None:
+        self._last_progress = (sent, total, elapsed)
+        self._rate.setText(format_progress(sent, total, elapsed, self.size_unit, self.rate_unit))
 
     # ---- actions ------------------------------------------------------------
 
@@ -269,10 +357,12 @@ class UpdateDialog(QDialog):
     def on_started(self, total: int, chunk: int) -> None:
         self._running = True
         self._started_at = time.monotonic()
+        self._data_started_at = None
         self._result.set_tone("RUNNING", "info")
         self._stage.setText("Starting…")
         self._bar.setRange(0, max(1, total))
         self._bar.setValue(0)
+        self._last_progress = None
         self._rate.setText(f"{format_size(total)} in {chunk}-byte packets.")
         self._verify.clear()
         self._status.hide()
@@ -288,11 +378,9 @@ class UpdateDialog(QDialog):
     def on_progress(self, sent: int, total: int) -> None:
         self._bar.setRange(0, max(1, total))
         self._bar.setValue(sent)
-        elapsed = time.monotonic() - self._started_at
-        rate = sent / elapsed if elapsed > 0 else 0.0
-        left = (total - sent) / rate if rate > 0 else 0.0
-        self._rate.setText(f"{sent:,} / {total:,} bytes  ·  {rate / 1024:.1f} KB/s  ·  "
-                           f"elapsed {_duration(elapsed)}  ·  left {_duration(left)}")
+        if self._data_started_at is None:
+            self._data_started_at = time.monotonic()
+        self._show_progress(sent, total, time.monotonic() - self._data_started_at)
 
     def on_finished(self, ok: bool, message: str) -> None:
         self._running = False

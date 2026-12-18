@@ -60,7 +60,7 @@ function TimeLog({ task }: { task: Task }) {
           onChange={(e) => setCustom(e.target.value)}
           placeholder="h"
           aria-label="Custom hours"
-          className="h-7 w-16 rounded-sm border border-border-strong bg-surface px-2 text-xs text-fg outline-none focus:border-accent"
+          className="h-7 w-16 rounded-sm border border-border-strong bg-surface px-2 text-xs text-fg outline-none focus:border-ring focus:ring-1 focus:ring-ring"
         />
         <Button size="sm" type="submit" disabled={!(Number(custom) > 0) || op.isPending}>
           Add

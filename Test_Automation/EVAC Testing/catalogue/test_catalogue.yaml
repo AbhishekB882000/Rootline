@@ -283,6 +283,7 @@ tests:
     - eq(sync_config_errors, 0)
     - eq(sync_mismatches, 0)
     - eq(sync_missing, 0)
+    - setup_ok(sync_setup_problems)
   # never restart TC_02 from the top after a link error: a restart reconfigures the charger and
   # reinstalls the certificates (a reboot), which makes the charger busy again (bench 2026-12-10)
   link_retries: 0

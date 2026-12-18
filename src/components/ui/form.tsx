@@ -3,7 +3,7 @@ import { ChevronDown } from 'lucide-react'
 import { cn } from '@/lib/cn'
 
 const control =
-  'w-full rounded-sm border border-border-strong bg-surface px-2 text-xs text-fg outline-none placeholder:text-fg-subtle focus:border-accent focus:ring-2 focus:ring-ring'
+  'w-full rounded-sm border border-border-strong bg-surface px-2 text-xs text-fg outline-none placeholder:text-fg-subtle focus:border-ring focus:ring-1 focus:ring-ring'
 
 interface FieldProps {
   label: string
@@ -18,12 +18,12 @@ export function Field({ label, required, hint, className, children }: FieldProps
   const id = useId()
   return (
     <div className={cn('flex flex-col gap-1', className)}>
-      <label htmlFor={id} className="text-2xs font-medium text-fg-muted">
+      <label htmlFor={id} className="text-xs font-medium text-fg-muted">
         {label}
         {required && <span className="text-danger-ink"> *</span>}
       </label>
       {children(id)}
-      {hint && <p className="text-2xs text-fg-subtle">{hint}</p>}
+      {hint && <p className="text-xs text-fg-subtle">{hint}</p>}
     </div>
   )
 }

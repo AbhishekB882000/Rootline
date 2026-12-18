@@ -24,6 +24,20 @@ Double-click `OCPP_CSMS.bat`, or use **Launch** in the portal. The first run cre
 3. The charger's page opens by itself when it connects. If an attempt fails or is refused, the reason shows on the same page.
 4. Allow Python through the PC's firewall when asked. That may be Windows Firewall or company security software such as Symantec. If the Network log shows no connection at all while the charger retries, this is the first thing to check.
 
+**Set up the charger over Bluetooth** (on **Connect a charger**, below the address) writes the address into the charger, instead of typing it on the charger. Turn Bluetooth on, keep the PC within a few metres of the charger, choose **Same Wi-Fi, LAN or hotspot** or **Charger on a SIM** (remembered), and click **Set up charger**. It then:
+
+1. **Finds the charger.** Chargers (BLE names ending in `_` and 4 hex digits, such as `LCMERGERTEST_D6DC`) are listed first, and the one set up last from this PC is chosen. If there are several and none was used before, pick yours in the list and click **Set up charger** again.
+2. **Connects over Bluetooth** and reads its settings. An empty **Charger ID** box is filled with the charger's own ID.
+3. **Gets the address.** On a SIM it opens the public address for that ID if it isn't open, then waits until the address is ready. A Cloudflare address can take a few minutes to be published (up to 6 min is allowed).
+4. **Writes** the server, port and charger ID, reads each back and shows what was stored.
+5. **Restarts the charger** (untick **Restart the charger afterwards** under **Charger settings and step-by-step** to skip), which then connects here. The charger ID is added to the allowed IDs, and to the public address's IDs if that has a list.
+
+**Charger settings and step-by-step** shows what the charger holds now, and has **Write the address only**, **Read again** and **Disconnect**.
+
+The firmware stores a path but always dials `/ocpp/<charger ID>` (bench 2026-12-16), so the charger ID is what names it here. A busy charger can take up to a minute to answer. It uses EVAC Testing's BLE driver and item table (`../EVAC Testing`, which must sit next to this folder) and the default BLE password. Every step goes to the Network log as **BLE**.
+
+**Chargers can't connect: ... 'network.csmsAdapterIp' is invalid?** The bench adapter chosen in Rootline's settings isn't connected, usually the Windows hotspot (`192.168.137.1`) being off. The CSMS then listens on this PC only, so chargers on Wi-Fi, LAN or hotspot can't reach it. A charger on a SIM isn't affected, because it uses the public address. Turn the hotspot on, or choose another adapter, then restart the CSMS.
+
 **Like the older in-house CSMS**, so a charger set up for it connects here unchanged:
 
 - **Port 9091** by default. Change it in Settings, or start with `--ws-port`.
@@ -34,17 +48,17 @@ Double-click `OCPP_CSMS.bat`, or use **Launch** in the portal. The first run cre
 **Charger on a SIM?** A charger on a mobile network reaches the internet, not this PC's private address (`192.168.x.x`), so its connections time out (`ERROR_TIMEOUT` in the charger log). On **Connect a charger**, choose **Charger on a SIM**:
 
 1. Type the charger's ID, such as `CP001`, and click **Open public address**. Only that ID can connect this way. To add another, type its ID and click **Also allow**.
-2. Copy the `ws://bore.pub:<port>/CP001` address to the charger. Use `ws://`, not `wss://`.
+2. Copy the address to the charger exactly as shown: `ws://bore.pub:<port>/CP001`, or `wss://<words>.trycloudflare.com/CP001` when bore.pub can't be reached (below). Or write it over Bluetooth (above).
 3. Click **Close public address** when you're done. The top bar shows while it's open.
 
 How it works: the CSMS connects out to the free public relay [bore.pub](https://github.com/ekzhang/bore), which forwards connections on that port back to it (`csms/tunnel.py`). Nothing is installed, there's no account, and no firewall change is needed. The relay passes the bytes on without reading them, and only the charger port is forwarded, never the screen. Limits:
 
 - **It's open to the internet while it's on.** Anyone who finds the port reaches the charger port, so set the allowed IDs. An ID that isn't listed is refused and shown under **Refused connections**. Chargers on your own network aren't affected by the list.
-- **Not encrypted.** Traffic is plain `ws://`, as on the local network.
+- **Not encrypted through bore.pub.** Traffic is plain `ws://`, as on the local network. Through Cloudflare it's `wss://` to Cloudflare.
 - **The charger's own IP isn't visible.** Chargers connected this way show as "the public address (bore.pub)".
 - **The port is kept.** The CSMS asks the relay for the same port again after a restart or a network drop, so the charger setting stays valid. If that port has been taken, a new one is given, and a warning at the top says to update the charger.
 - **It reopens on the next start** if it was on when the CSMS closed. Start with `--public` to open it straight away.
-- **bore.pub is a free service with no guarantee.** If it's down, the top bar shows **Public address reconnecting**, with the reason below it. The CSMS keeps trying.
+- **bore.pub is a free service with no guarantee.** On 2026-12-16 its DNS failed for everyone (`[Errno 11002] getaddrinfo failed`, shown now as "Can't look up the relay's address in DNS"). When bore.pub can't be reached (a DNS failure at once, other errors twice in a row), the CSMS opens a **Cloudflare quick tunnel** instead, with the same `cloudflared` EVAC uses (`winget install --id Cloudflare.cloudflared`; path in `tools.OCPP.cloudflaredPath` if it isn't found). The address is then `wss://<words>.trycloudflare.com/<ChargePointId>` (port 443, encrypted), new each time the public address opens, and it waits until public DNS knows the name before showing it, because a charger's network caches a "not found" for minutes. It stays on Cloudflare until closed. **Close public address** keeps the Cloudflare tunnel running in the background, refusing everything that comes through it, so reopening gives the same, already published address at once (a new name took 4-5 minutes to be published on 2026-12-16). Closing the CSMS ends it. Through it the charger's own IP is shown (Cloudflare passes it on). Without cloudflared, the top bar shows **Public address reconnecting** with the reason, and it keeps trying.
 - **A SIM locked to the manufacturer's servers** (a private APN) can't reach bore.pub either. If the charger still times out while the top bar shows **Public address open**, use Wi-Fi or Ethernet instead.
 
 **Charger not connecting?** Click **Network log** on the left. It shows what happens before any OCPP message, newest first, and also writes it to the CSMS log and to `network.log` in the session folder of each charger connected at the time:
@@ -56,7 +70,7 @@ How it works: the CSMS connects out to the free public relay [bore.pub](https://
 
 The log shows the request path, the subprotocols offered, Host and User-Agent, and whether an `Authorization` header was sent. It never shows the header's value or any message content.
 
-**Test public address** (on **Connect a charger**, while it's open) connects to the public address from this PC, out through bore.pub and back. If it passes but no `#` line appears while the charger is retrying, the charger's traffic isn't reaching bore.pub. Check its mobile data and APN, and the host, port and `ws://` set on it.
+**Test public address** (on **Connect a charger**, while it's open) connects to the public address from this PC, out through bore.pub (or Cloudflare) and back. If it passes but no `#` line appears while the charger is retrying, the charger's traffic isn't reaching bore.pub. Check its mobile data and APN, and the host, port and `ws://` set on it.
 
 **What it does:**
 

@@ -37,6 +37,21 @@ class EventType(Enum):
 class FirmwareStep:
     image: FirmwareImage
     expected_version: str
+    ack: bool = True  # True: BLE OTA mode 1 (acked); False: mode 0 (no ack: CRC-16, NACK, resend)
+    name: str = ""  # the operator's label for the file (Combined Software Update)
+
+    @property
+    def mechanism(self) -> str:
+        return mechanism_label(self.ack)
+
+    @property
+    def label(self) -> str:
+        """``name (file.bin)``, or the file name when no name was given."""
+        return f"{self.name} ({self.image.name})" if self.name else self.image.name
+
+
+def mechanism_label(ack: bool) -> str:
+    return "ACK (mode 1)" if ack else "No-ACK (mode 0)"
 
 
 @dataclass(frozen=True)
@@ -75,6 +90,12 @@ class StepSummary:
     size: int
     crc32: int
     expected_version: str
+    ack: bool = True
+    name: str = ""
+
+    @property
+    def mechanism(self) -> str:
+        return mechanism_label(self.ack)
 
 
 @dataclass

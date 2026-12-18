@@ -100,16 +100,23 @@ OTA_PACKET_RETRIES = 3
 # After VERIFY (03 25 25): a CRC match replies 24 24 24 and reboots the charger (older firmware
 # reboots without the reply; the link drops = success); a mismatch replies EE EE.
 OTA_VERIFY_TIMEOUT_S = 15.0
-# Request a 15 ms connection interval for the update (Windows "throughput optimized").
-# The DUT has kept its 60 ms interval so far; harmless when refused.
+# Request a 15 ms connection interval (Windows "throughput optimized") right after connecting and
+# hold it for the connection, as ble_ota_tool.py does; checked again before an update. Asked only
+# at update start, the interval stayed at 60 ms (~6 KB/s instead of ~13 KB/s). Harmless when refused.
 OTA_FAST_LINK = True
-OTA_FAST_LINK_SETTLE_S = 0.5
+OTA_FAST_LINK_SETTLE_S = 2.0       # wait up to this long for the new interval
+OTA_FAST_LINK_TARGET_MS = 15.0     # at or below this the link is "fast"
 # After the update, the charger installs the image (about 20–40 s) and the app
 # reconnects automatically; then wait this long and read the Software Version (10 AC 52).
 OTA_VERIFY_DELAY_S = 3.0
 OTA_VERIFY_HEADER = "10AC52"
 # Write every update packet (TX and RX bytes) to logs/ble_ate.log. Useful while validating.
 OTA_TRACE_LOG = True
+# Units of the progress line in Software Update, until changed in the window
+# (each window then keeps its own choice in config.json). Size: bytes | KB | MB; speed: B/s | KB/s |
+# kbit/s. KB and MB are 1024-based (as the file size is shown); kbit is 1000 bits.
+OTA_PROGRESS_SIZE_UNIT = "bytes"
+OTA_PROGRESS_RATE_UNIT = "KB/s"
 # Packet trace panels (Software Update, Firmware Brownout) keep this many recent lines.
 OTA_TRACE_VIEW_LINES = 20000
 
@@ -118,9 +125,6 @@ OTA_TRACE_VIEW_LINES = 20000
 OTA_PACKET_GAP_MS = 50
 OTA_PACKET_GAP_MIN_MS = 0
 OTA_PACKET_GAP_MAX_MS = 1000
-# Software No Ack / Brownout No Ack use BLE OTA mode 0 (New_No_Ack/App_Team_BLE_OTA_Spec.md): no
-# gap, no settings here. Its frames, timeouts and retries are fixed by the specification, in
-# ble_ate/ota/protocol_no_ack.py.
 
 # Firmware Brownout: flash a sequence of images for N cycles, verifying each version.
 BROWNOUT_INITIAL_READ_ATTEMPTS = 3  # Software Version reads before the first flash
@@ -139,7 +143,5 @@ BROWNOUT_RETRY_DELAY_S = RETRY_DELAY_S
 BROWNOUT_PACKET_RETRIES = 0
 BROWNOUT_STEP_DELAY_S = 1.0  # pause between a verified firmware and the next transfer
 BROWNOUT_STOP_ON_FAIL = False  # False: record the FAIL and continue with the next firmware
-# The last sequence, cycle count and gap are kept in config.json (tools.BLE-ATE.brownout /
-# brownout_no_ack); a fresh PC starts from data/brownout_no_ack.defaults.json. Each run's trace and
-# PDF report go into its session folder.
-BROWNOUT_NO_ACK_DEFAULTS_FILE = APP_DIR / "data" / "brownout_no_ack.defaults.json"
+# The last sequence, cycle count and gap are kept in config.json (tools.BLE-ATE.brownout). Each
+# run's trace and PDF report go into its session folder.

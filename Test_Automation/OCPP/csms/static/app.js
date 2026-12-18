@@ -234,7 +234,7 @@ function pickStation(stations) {
 // Connect a charger
 
 const RECENT_MS = 120000;
-let connectMode = "lan";
+let connectMode = recall("csms.connectMode") === "sim" ? "sim" : "lan"; // remembered
 let lastServer = null;
 let lastRefused = [];
 
@@ -263,27 +263,33 @@ function renderConnect(server, refused) {
 
   const host = lan ? lanHost : pub && pub.host;
   const port = lan ? server.port : pub && pub.port;
-  const ready = Boolean(host && port && (lan || open));
+  // Through Cloudflare: held back until public DNS knows the new name, or a charger that
+  // looks too early remembers "not found" for minutes.
+  const dnsWait = !lan && open && pub.via === "cloudflare" && pub.dns_ready === false;
+  const ready = Boolean(host && port && (lan || open)) && !dnsWait;
   $("address").hidden = !ready;
-  if (ready) renderAddress(host, port, id, lan);
+  if (ready) renderAddress(host, port, id, lan, !lan && pub.scheme === "wss");
+  bleTarget = ready ? { scheme: !lan && pub.scheme === "wss" ? "wss" : "ws", host, port, id } : null;
+  renderBlePlan();
   if (!lan && open) renderAllowed(id);
 
   $("refused-box").hidden = refused.length === 0;
   $("refused-list").replaceChildren(...refused.slice(0, 5).map((item) => el("li", {},
     el("strong", { text: item.reason }),
     el("div", { text: `${localTime(item.t)} from ${item.remote}, path ${item.path}` }))));
-  renderWaiting(ready, lan);
+  renderWaiting(ready, lan, dnsWait);
 }
 
-function renderAddress(host, port, id, lan) {
+// secure: the public address goes through Cloudflare (wss://, port 443, no port in the URL)
+function renderAddress(host, port, id, lan, secure = false) {
   const path = `/${encodeURIComponent(id)}`;
-  const url = `ws://${host}:${port}${path}`;
+  const url = secure ? `wss://${host}${path}` : `ws://${host}:${port}${path}`;
   $("charger-url").textContent = url;
   $("copy-url").disabled = !id && !lan;
   if (id) $("address-note").textContent = "If the charger has separate fields, use these:";
   else if (lan) $("address-note").textContent = "Type the charger's ID above to complete the address. Without one, the charger is listed by its IP address.";
   else $("address-note").textContent = "Type the charger's ID above to complete the address.";
-  const parts = [["Server", host], ["Port", String(port)], ["Path", path]];
+  const parts = [["Server", secure ? `wss://${host}` : host], ["Port", String(port)], ["Path", path]];
   const key = JSON.stringify(parts);
   if ($("address-parts").dataset.key === key) return; // keeps the "Copied" tick and the focus
   $("address-parts").dataset.key = key;
@@ -306,7 +312,7 @@ function renderAllowed(id) {
 }
 
 // Tells the user what the last attempt did, so the log is only needed for hard cases.
-function renderWaiting(ready, lan) {
+function renderWaiting(ready, lan, dnsWait = false) {
   const recent = (item) => item && Date.now() - new Date(item.t).getTime() < RECENT_MS;
   const refused = recent(lastRefused[0]) ? lastRefused[0] : null;
   const failed = netEvents.filter((e) => e.level === "problem" && ["Local", "Public"].includes(e.where)).pop();
@@ -314,6 +320,7 @@ function renderWaiting(ready, lan) {
   let tone = "";
   if (!ready) {
     if (lan) text = "This PC isn't on a network. Connect it to the charger's network first.";
+    else if (dnsWait) text = "Cloudflare is publishing the new address. This can take a few minutes. It shows here once the internet can find it, so the charger doesn't look it up too early.";
     else if (publicStatus && publicStatus.state !== "off") text = "Opening the public address. This takes a few seconds.";
     else text = "Open the public address to get the charger's address.";
     tone = "idle";
@@ -326,6 +333,228 @@ function renderWaiting(ready, lan) {
   }
   $("waiting").className = `waiting ${tone}`;
   if ($("waiting-text").textContent !== text) $("waiting-text").textContent = text;
+}
+
+// Configure the charger over Bluetooth (csms/ble_config.py). "Set up charger" does it all:
+// find, connect, take the charger's own ID, open the public address (SIM), wait until the
+// address is ready (Cloudflare DNS), write it and restart. The details stay available.
+let bleTarget = null; // the address shown above: { scheme, host, port, id }
+let bleConnected = false;
+let bleAddress = null; // the charger connected over BLE
+let bleRunning = false;
+const BLE_LAST = "csms.bleCharger"; // the last charger set up from this PC
+const BLE_READY_WAIT_MS = 6 * 60 * 1000; // Cloudflare has needed 3.5 min to publish a name
+const BLE_STEPS = ["Find the charger", "Connect over Bluetooth", "Get the address for the charger", "Write the address", "Restart the charger"];
+
+function bleBusy(text) {
+  $("ble-status").textContent = text || "";
+  const busy = Boolean(text) || bleRunning;
+  for (const id of ["ble-setup", "ble-scan", "ble-write", "ble-reread", "ble-disconnect"]) $(id).disabled = busy;
+  $("ble-devices").disabled = busy;
+  if (!busy) renderBlePlan();
+}
+
+function bleShowError(text) {
+  $("ble-error").textContent = text || "";
+  $("ble-error").hidden = !text;
+}
+
+function bleSteps(current, failed = false, skip = []) {
+  $("ble-steps").hidden = current < 0;
+  $("ble-steps").replaceChildren(...BLE_STEPS.map((name, index) => {
+    let state = index < current ? "done" : index === current ? (failed ? "failed" : "active") : "";
+    if (skip.includes(index)) state = "";
+    return el("li", { class: state, text: skip.includes(index) ? `${name} (skipped)` : name });
+  }));
+}
+
+function renderBlePlan() {
+  const ready = Boolean(bleTarget);
+  $("ble-write").disabled = bleRunning || !ready || !bleConnected;
+  if (!ready) {
+    $("ble-plan").textContent = $("sim-open").hidden || publicStatus?.dns_ready !== false
+      ? "Get an address above first (on a SIM: open the public address)."
+      : "Waiting for Cloudflare to publish the address (see above).";
+    return;
+  }
+  const { scheme, host, port, id } = bleTarget;
+  const parts = [`server ${scheme}://${host}`, `port ${port}`];
+  parts.push(id ? `charger ID ${id}` : "the charger ID unchanged (type one above to set it)");
+  $("ble-plan").textContent = `Will write ${parts.join(", ")}. The charger dials /ocpp/<charger ID> on that server.`;
+}
+
+function renderBleLink(result) {
+  bleConnected = Boolean(result.connected);
+  bleAddress = bleConnected ? result.address : null;
+  $("ble-connected").hidden = !bleConnected;
+  $("ble-link").textContent = bleConnected ? `Connected to ${result.name || result.address} over Bluetooth.` : "";
+  if (result.settings) {
+    $("ble-settings").replaceChildren(...result.settings.map((row) => el("tr", {},
+      el("td", { text: row.label }),
+      el("td", { class: row.error ? "ble-bad" : "", text: row.error ? `Can't read: ${row.error}` : (row.value || "(blank)") }))));
+    const cpid = result.settings.find((row) => row.item === "ocpp_cpid");
+    if (cpid && cpid.value && !$("charger-id").value.trim()) {
+      $("charger-id").value = cpid.value;
+      rerenderConnect();
+    }
+  }
+  renderBlePlan();
+}
+
+async function bleRequest(path, body, busyText) {
+  bleShowError("");
+  bleBusy(busyText);
+  try {
+    const result = await api(path, body || {});
+    if (!result.ok) bleShowError(result.error || "Failed");
+    return result;
+  } catch (error) {
+    bleShowError("Could not reach the CSMS");
+    return { ok: false };
+  } finally {
+    bleBusy("");
+  }
+}
+
+// Chargers first (their BLE name ends in _ and 4 hex digits, e.g. LCMERGERTEST_D6DC), the
+// one set up last from this PC at the top and chosen.
+const looksLikeCharger = (device) => /_[0-9A-F]{4}$/i.test(device.name);
+
+async function bleScan() {
+  const result = await bleRequest("/api/ble/scan", {}, "Looking for chargers over Bluetooth...");
+  if (!result.ok) return [];
+  const last = recall(BLE_LAST);
+  const rank = (d) => (d.address === last ? 0 : looksLikeCharger(d) ? 1 : 2);
+  const devices = (result.devices || []).slice().sort((x, y) => rank(x) - rank(y));
+  $("ble-devices").replaceChildren(...devices.map((d) => el("option", {
+    value: d.address, text: `${d.name} (${d.address}${d.rssi != null ? `, ${d.rssi} dBm` : ""})`,
+  })));
+  $("ble-devices").hidden = devices.length === 0;
+  $("ble-status").textContent = devices.length ? "" : "No Bluetooth devices found. Is the charger powered and Bluetooth on?";
+  return devices;
+}
+
+async function bleConnect() {
+  const select = $("ble-devices");
+  const option = select.selectedOptions[0];
+  if (!option) return false;
+  $("ble-result-wrap").hidden = true;
+  const name = option.textContent.split(" (")[0];
+  const result = await bleRequest("/api/ble/connect", { address: select.value, name }, `Connecting to ${name}...`);
+  renderBleLink(result);
+  return bleConnected;
+}
+
+async function bleReread() {
+  renderBleLink(await bleRequest("/api/ble/read", {}, "Reading the charger's settings..."));
+}
+
+// Write bleTarget; true when every value was stored. restart: from the checkbox if not given.
+async function bleWrite(restart) {
+  if (!bleTarget) return false;
+  if (typeof restart !== "boolean") restart = $("ble-restart").checked;
+  const body = { scheme: bleTarget.scheme, host: bleTarget.host, port: bleTarget.port, charger_id: bleTarget.id, restart };
+  const result = await bleRequest("/api/ble/configure", body, "Writing the address to the charger. A busy charger can take up to a minute...");
+  if (!result.rows) {
+    renderBleLink(result);
+    return false;
+  }
+  $("ble-result-wrap").hidden = false;
+  $("ble-result").replaceChildren(...result.rows.map((row) => el("tr", {},
+    el("td", { text: row.label }),
+    el("td", {}, el("code", { text: String(row.wanted) })),
+    el("td", {}, el("code", { text: row.read_back == null ? "-" : row.read_back || "(blank)" })),
+    el("td", { class: row.ok ? "ble-ok" : "ble-bad", text: row.ok ? "Stored" : row.error }))));
+  if (result.ok) {
+    if (bleAddress) remember(BLE_LAST, bleAddress);
+    const allowed = result.allowed ? ` ${result.allowed} is now allowed to connect.` : "";
+    toast(result.restarted
+      ? `Address written. The charger is restarting and should connect here in a minute or two.${allowed}`
+      : `Address written. Restart the charger to use it.${allowed}`);
+  }
+  if (result.restarted) renderBleLink({ connected: false });
+  else if (result.ok) await bleReread(); // show what the charger holds now
+  return Boolean(result.ok);
+}
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+async function bleSetup() {
+  bleShowError("");
+  bleRunning = true;
+  bleBusy("");
+  let step = 0;
+  const fail = (text) => {
+    bleSteps(step, true);
+    bleShowError(text);
+    return false;
+  };
+  try {
+    bleSteps(step);
+    if (!$("ble-devices").value) {
+      const devices = await bleScan();
+      if (!devices.length) return fail("No charger found over Bluetooth. Is it powered, with this PC within a few metres?");
+      const chargers = devices.filter(looksLikeCharger);
+      const known = devices[0].address === recall(BLE_LAST);
+      if (!known && chargers.length !== 1) {
+        bleSteps(-1);
+        $("ble-status").textContent = "Pick your charger in the list, then press Set up charger again.";
+        $("ble-devices").focus();
+        return false;
+      }
+      if (!known) $("ble-devices").value = chargers[0].address;
+    }
+    step = 1;
+    bleSteps(step);
+    if (!(bleConnected && bleAddress === $("ble-devices").value) && !(await bleConnect())) {
+      return fail($("ble-error").textContent || "Could not connect over Bluetooth.");
+    }
+    step = 2;
+    bleSteps(step);
+    const id = $("charger-id").value.trim();
+    if (connectMode === "sim" && (!publicStatus || publicStatus.state === "off")) {
+      if (!id) return fail("The charger has no ID and none is typed above. Type its ID, then press Set up charger again.");
+      $("ble-status").textContent = "Opening the public address...";
+      const error = await setPublic(true, [id]);
+      if (error) return fail(error);
+    }
+    const until = Date.now() + BLE_READY_WAIT_MS;
+    const lanBy = Date.now() + 3000; // a LAN address is there at once, or not at all
+    while (!bleTarget) {
+      if (connectMode === "lan" && Date.now() > lanBy) {
+        return fail("This PC has no address on the charger's network. Connect it to the charger's Wi-Fi, LAN or hotspot, or choose Charger on a SIM.");
+      }
+      if (Date.now() > until) return fail("The address wasn't ready in time. See the Network log, then try again.");
+      const left = Math.ceil((until - Date.now()) / 1000);
+      $("ble-status").textContent = publicStatus?.dns_ready === false
+        ? `Waiting for Cloudflare to publish the address, so the charger finds it at once (can take a few minutes, up to ${left} s more)...`
+        : publicStatus?.state === "starting" || publicStatus?.state === "retrying"
+          ? "Opening the public address (bore.pub, or a Cloudflare tunnel if bore.pub is down)..."
+          : "Waiting for the address...";
+      await sleep(1000);
+    }
+    step = 3;
+    bleSteps(step);
+    bleRunning = false;
+    const restart = $("ble-restart").checked;
+    const written = await bleWrite(restart);
+    bleRunning = true;
+    if (!written) return fail($("ble-error").textContent || "Some values were not stored.");
+    step = restart ? 5 : 4;
+    bleSteps(step, false, restart ? [] : [4]);
+    $("ble-status").textContent = restart
+      ? "Done. The charger is restarting; its page opens here when it connects."
+      : "Done. Restart the charger to use the new address.";
+    return true;
+  } finally {
+    bleRunning = false;
+    bleBusy("");
+  }
+}
+
+async function bleDisconnect() {
+  renderBleLink(await bleRequest("/api/ble/disconnect", {}, "Disconnecting..."));
+  $("ble-result-wrap").hidden = true;
 }
 
 function rerenderConnect() {
@@ -1650,7 +1879,9 @@ function renderListenWarnings(server) {
   $("network-banner").hidden = !server.all_networks && !server.bind_problem;
   $("network-banner").textContent = server.all_networks
     ? "Listening on ALL networks: any device on any network this PC is on can reach the CSMS. Untick 'Allow all networks' in Settings when the test is done."
-    : `Chargers can't connect: ${server.bind_problem || ""}`;
+    : `Chargers on this PC's own networks (Wi-Fi, LAN, hotspot) can't connect: ${server.bind_problem || ""} `
+      + "Chargers on a SIM are not affected: they use the public address. To use the bench network, "
+      + "turn the hotspot or adapter on, or choose another adapter in Rootline's settings, then restart the CSMS.";
   const anyId = server.accept_any_id || !(server.allowed_ids || []).length;
   $("any-id-banner").hidden = !anyId;
   $("any-id-banner").textContent = server.accept_any_id
@@ -1755,7 +1986,7 @@ document.querySelectorAll(".tab").forEach((tab) => {
 $("open-connect").addEventListener("click", showConnect);
 $("public-pill").addEventListener("click", () => { connectMode = "sim"; showConnect(); rerenderConnect(); });
 document.querySelectorAll("#connect-mode button").forEach((button) => {
-  button.addEventListener("click", () => { connectMode = button.dataset.mode; rerenderConnect(); });
+  button.addEventListener("click", () => { connectMode = button.dataset.mode; remember("csms.connectMode", connectMode); rerenderConnect(); });
 });
 $("charger-id").value = recall(CHARGER_ID_KEY) || "";
 $("charger-id").addEventListener("input", () => {
@@ -1772,6 +2003,11 @@ $("public-start").addEventListener("click", startPublic);
 $("public-allow").addEventListener("click", allowPublicId);
 $("public-stop").addEventListener("click", stopPublic);
 $("net-test").addEventListener("click", testPublic);
+$("ble-scan").addEventListener("click", bleScan);
+$("ble-setup").addEventListener("click", bleSetup);
+$("ble-reread").addEventListener("click", bleReread);
+$("ble-write").addEventListener("click", () => bleWrite());
+$("ble-disconnect").addEventListener("click", bleDisconnect);
 
 $("open-network").addEventListener("click", showNetwork);
 $("net-filter").addEventListener("input", renderNetwork);

@@ -55,6 +55,7 @@ export function Topbar({ onToggleNav, onOpenCommandPalette }: TopbarProps) {
           onClick={onOpenCommandPalette}
           className="flex h-7 items-center gap-1 rounded-full bg-white/10 px-3 text-xs font-semibold ring-1 ring-white/15 transition-colors hover:bg-white/15"
           title="Quick create"
+          aria-label="Quick create"
         >
           <Plus className="size-3.5" aria-hidden />
           <span className="hidden sm:inline">Quick Create</span>

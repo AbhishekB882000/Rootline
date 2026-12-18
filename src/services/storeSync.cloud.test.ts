@@ -85,7 +85,8 @@ async function load() {
     await sync.flush()
   }
   const newTask = async (title: string) => tasksService.create({ title, description: '', category: 'validation', priority: 'medium', planned: true, links: [] } as never)
-  return { ...sync, ...dbm, newTask, settle, current: () => dbm.CURRENT_USER }
+  const editTask = async (id: string, title: string) => tasksService.update(id, { title })
+  return { ...sync, ...dbm, newTask, editTask, settle, current: () => dbm.CURRENT_USER }
 }
 
 beforeEach(() => {
@@ -133,6 +134,39 @@ describe('shared records (cloud)', () => {
     await s.settle()
     expect(s.getSyncState().conflict).toBe(false)
     expect(JSON.parse(cloud.file!).tasks.map((t: { title: string }) => t.title).sort()).toEqual(['mine', 'theirs'])
+  })
+
+  it('an edit is still there after the page is reloaded', async () => {
+    cloud.file = JSON.stringify({ tasks: [task('task-1', 'before', '2026-12-10T00:00:00.000Z')] })
+    let s = await load()
+    await s.initStore()
+    await s.editTask('task-1', 'after')
+    await s.settle()
+    s = await load() // reload
+    await s.initStore()
+    expect(s.db.tasks[0].title).toBe('after')
+  })
+
+  it('leaving during the save delay: the save starts at once and the browser asks first', async () => {
+    cloud.file = JSON.stringify({ tasks: [task('task-1', 'before', '2026-12-10T00:00:00.000Z')] })
+    let s = await load()
+    await s.initStore()
+    const quiet = { preventDefault: vi.fn(), returnValue: 'x' }
+    s.onBeforeUnload(quiet)
+    expect(quiet.preventDefault).not.toHaveBeenCalled() // nothing pending: no prompt
+    await s.editTask('task-1', 'quick edit')
+    await new Promise((r) => setTimeout(r, 0)) // the store hands the change over at the end of the tick
+    expect(s.hasUnsavedChanges()).toBe(true)
+    const leaving = { preventDefault: vi.fn(), returnValue: 'x' }
+    s.onBeforeUnload(leaving)
+    expect(leaving.preventDefault).toHaveBeenCalled()
+    expect(leaving.returnValue).toBe('')
+    await new Promise((r) => setTimeout(r, 20)) // far less than the 500 ms save delay
+    expect(s.hasUnsavedChanges()).toBe(false)
+    expect(JSON.parse(cloud.file!).tasks[0].title).toBe('quick edit')
+    s = await load() // reload
+    await s.initStore()
+    expect(s.db.tasks[0].title).toBe('quick edit')
   })
 
   it('not signed in, or the login not set up: read-only, with the reason and the fix', async () => {

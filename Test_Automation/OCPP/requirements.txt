@@ -3,5 +3,7 @@
 jsonschema>=4.23,<5
 websockets>=13,<14
 flask>=3,<4
+# Configure the charger over BLE (csms/ble_config.py, reusing EVAC's driver): as EVAC
+bleak>=0.22,<2
 # rootline_common (paths, config, sessions): its own dependencies, so requirements.lock pins them too
 -r ../_common/requirements.in

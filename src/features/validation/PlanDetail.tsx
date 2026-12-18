@@ -233,7 +233,7 @@ function PlanBody({ detail }: { detail: PlanDetailData }) {
                 {!isFolded && <div className="overflow-x-auto">
                   <table className="w-full min-w-[760px] table-fixed text-left text-xs">
                     <thead>
-                      <tr className="border-y border-border bg-surface-2 text-2xs text-fg-muted">
+                      <tr className="border-y border-border bg-surface-2 text-xs text-fg-muted">
                         <th className="w-20 py-1.5 pl-3 font-medium">Case</th>
                         <th className="py-1.5 font-medium">Title</th>
                         <th className="w-24 py-1.5 font-medium">Priority</th>
@@ -253,7 +253,11 @@ function PlanBody({ detail }: { detail: PlanDetailData }) {
                       )}
                       {rows.map(({ testCase, latest }) => (
                         <tr key={testCase.id} onClick={() => navigate(`/validation/${testCase.id}`)} className="cursor-pointer border-b border-border last:border-b-0 hover:bg-surface-2">
-                          <td className="py-2 pl-3 font-mono text-2xs font-semibold text-accent-strong">{testCase.key}</td>
+                          <td className="py-2 pl-3 font-mono text-2xs font-semibold">
+                            <Link to={`/validation/${testCase.id}`} onClick={(ev) => ev.stopPropagation()} className="text-accent-strong hover:underline">
+                              {testCase.key}
+                            </Link>
+                          </td>
                           <td className="py-2 pr-2">
                             <span className="flex items-center gap-1.5">
                               <span className="truncate font-medium text-fg">{testCase.title}</span>

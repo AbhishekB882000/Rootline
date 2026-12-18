@@ -160,7 +160,7 @@ function CasesTab({ planOptions }: { planOptions: { value: string; label: string
       <div className={cn('mt-2 overflow-x-auto', isFetching && !isPending && 'opacity-70')}>
         <table className="w-full min-w-[820px] text-left text-xs">
           <thead>
-            <tr className="border-y border-border bg-surface-2 text-2xs text-fg-muted">
+            <tr className="border-y border-border bg-surface-2 text-xs text-fg-muted">
               <th className="w-20 py-2 pl-3 font-medium">Case</th>
               <th className="py-2 font-medium">Title</th>
               <th className="w-44 py-2 font-medium">Plan · Suite</th>
@@ -173,7 +173,11 @@ function CasesTab({ planOptions }: { planOptions: { value: string; label: string
           <tbody>
             {data?.items.map(({ testCase, suite, plan, latest }) => (
               <tr key={testCase.id} onClick={() => navigate(`/validation/${testCase.id}`)} className="cursor-pointer border-b border-border hover:bg-surface-2">
-                <td className="py-2 pl-3 font-mono text-2xs font-semibold text-accent-strong">{testCase.key}</td>
+                <td className="py-2 pl-3 font-mono text-2xs font-semibold">
+                  <Link to={`/validation/${testCase.id}`} onClick={(ev) => ev.stopPropagation()} className="text-accent-strong hover:underline">
+                    {testCase.key}
+                  </Link>
+                </td>
                 <td className="py-2 pr-2">
                   <span className="flex items-center gap-1.5">
                     <span className="font-medium text-fg">{testCase.title}</span>
@@ -229,7 +233,7 @@ function ExecutionsTab({ planOptions }: { planOptions: { value: string; label: s
       <div className={cn('mt-2 overflow-x-auto', isFetching && !isPending && 'opacity-70')}>
         <table className="w-full min-w-[860px] text-left text-xs">
           <thead>
-            <tr className="border-y border-border bg-surface-2 text-2xs text-fg-muted">
+            <tr className="border-y border-border bg-surface-2 text-xs text-fg-muted">
               <th className="w-20 py-2 pl-3 font-medium">Run</th>
               <th className="py-2 font-medium">Case</th>
               <th className="w-24 py-2 font-medium">Result</th>
@@ -241,7 +245,11 @@ function ExecutionsTab({ planOptions }: { planOptions: { value: string; label: s
           <tbody>
             {data?.items.map(({ execution: e, testCase }) => (
               <tr key={e.id} onClick={() => navigate(`/validation/${e.id}`)} className="cursor-pointer border-b border-border hover:bg-surface-2">
-                <td className="py-2 pl-3 font-mono text-2xs font-semibold text-accent-strong">{e.key}</td>
+                <td className="py-2 pl-3 font-mono text-2xs font-semibold">
+                  <Link to={`/validation/${e.id}`} onClick={(ev) => ev.stopPropagation()} className="text-accent-strong hover:underline">
+                    {e.key}
+                  </Link>
+                </td>
                 <td className="py-2 pr-2">
                   <span className="font-mono text-2xs text-fg-muted">{testCase.key}</span> <span className="font-medium text-fg">{testCase.title}</span>
                   {e.notes && <span className="block truncate text-2xs text-fg-subtle">{e.notes}</span>}

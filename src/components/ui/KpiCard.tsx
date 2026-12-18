@@ -23,7 +23,7 @@ export function KpiCard({ label, value, icon: Icon, to, detail, alert, className
       <span className="flex items-center gap-2">
         <span
           className={cn(
-            'flex size-6 shrink-0 items-center justify-center rounded-full text-white',
+            'flex size-6 shrink-0 items-center justify-center rounded-full text-kpi-icon-fg',
             alert ? 'bg-danger-ink' : 'bg-kpi-icon',
           )}
         >

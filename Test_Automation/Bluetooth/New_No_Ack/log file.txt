@@ -1,0 +1,61 @@
+0.002  file LightSPinAir_NAND_5.2.bin: 743064 bytes, CRC-32 167542E1
+
+    4.154  connected 0C:58:7B:16:A2:60, MTU 527, write with response
+
+    4.155  link: interval 15.00 ms, latency 0, timeout 9600 ms, PHY 1M
+
+    4.156  requested ThroughputOptimized (15 ms): status 1
+
+    5.166  link now: interval 15.00 ms, latency 0, timeout 9600 ms, PHY 1M
+
+    5.166  TX 10 AC E7 01 00 00 00 00
+
+    5.369  RX 10 AC E7 01 00 00 00 00
+
+    5.369  TX 10 AC 41 01 00 00 00 00
+
+    5.473  RX 10 AC 41 01 00 00 00 00
+
+    5.473  TX 03 20 20
+
+    5.638  RX 00 CC
+
+    5.638  TX 0B 00 21 00 00 00 00 00 0B 56 98 00 16 75 42 E1
+
+    5.683  RX 00 CC
+
+    5.683  TX 03 23 23
+
+    5.728  RX 00 CC 03 40 40
+
+    5.728  TX CC 00 00 00 00
+
+    5.962  streaming 1481 packets of up to 502 bytes
+
+   10.979    packet 149 / 1481 (10 %), 149 frames written, 0 rewinds, 14.5 KB/s
+
+   15.988    packet 301 / 1481 (20 %), 301 frames written, 0 rewinds, 14.7 KB/s
+
+   21.014    packet 452 / 1481 (31 %), 452 frames written, 0 rewinds, 14.7 KB/s
+
+   26.038    packet 597 / 1481 (40 %), 597 frames written, 0 rewinds, 14.6 KB/s
+
+   31.049    packet 745 / 1481 (50 %), 745 frames written, 0 rewinds, 14.5 KB/s
+
+   36.059    packet 894 / 1481 (60 %), 894 frames written, 0 rewinds, 14.5 KB/s
+
+   41.069    packet 1048 / 1481 (71 %), 1048 frames written, 0 rewinds, 14.6 KB/s
+
+   46.109    packet 1201 / 1481 (81 %), 1201 frames written, 0 rewinds, 14.7 KB/s
+
+   51.134    packet 1349 / 1481 (91 %), 1349 frames written, 0 rewinds, 14.6 KB/s
+
+   55.469  all 1481 packets sent (1481 frames written, 0 rewinds) -> 03 25 25
+
+   55.469  TX 03 25 25
+
+   56.159  RX 24 24 24
+
+   56.159  result: PASS(sent=1481, packets=1481, rewinds=0, seconds=50.2, KB_per_s=14.46)
+
+   56.159  BLE disconnected

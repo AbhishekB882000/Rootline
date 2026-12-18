@@ -72,7 +72,7 @@ export function FieldList({ onCreate }: { onCreate: () => void }) {
         <div className={cn('mt-2 overflow-x-auto', isFetching && !isPending && 'opacity-70')}>
           <table className="w-full min-w-[900px] text-left text-xs">
             <thead>
-              <tr className="border-y border-border bg-surface-2 text-2xs text-fg-muted">
+              <tr className="border-y border-border bg-surface-2 text-xs text-fg-muted">
                 <th className="w-20 py-2 pl-3 font-medium">Key</th>
                 <th className="py-2 font-medium">Case</th>
                 <th className="w-52 py-2 font-medium">Site</th>
@@ -95,7 +95,11 @@ export function FieldList({ onCreate }: { onCreate: () => void }) {
                 const open = c.pendingActions.filter((a) => !a.done).length
                 return (
                   <tr key={c.id} onClick={() => navigate(`/field/${c.id}`)} className="cursor-pointer border-b border-border hover:bg-surface-2">
-                    <td className="py-2 pl-3 font-mono text-2xs font-semibold text-accent-strong">{c.key}</td>
+                    <td className="py-2 pl-3 font-mono text-2xs font-semibold">
+                      <Link to={`/field/${c.id}`} onClick={(ev) => ev.stopPropagation()} className="text-accent-strong hover:underline">
+                        {c.key}
+                      </Link>
+                    </td>
                     <td className="py-2 pr-2">
                       <span className="font-medium text-fg">{c.title}</span>
                       {c.suspectedCause && <span className="block truncate text-2xs text-fg-subtle">Suspected: {c.suspectedCause}</span>}

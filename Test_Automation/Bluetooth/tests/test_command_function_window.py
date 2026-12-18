@@ -243,8 +243,7 @@ class MainWindowButton(unittest.TestCase):
         try:
             main = MainWindow(controller)
             texts = [b.text() for b in main.findChildren(QPushButton) if b.property("variant") == "header"]
-            self.assertEqual(texts, ["⇪  Software Update", "⇪  Software No Ack", "⟳  Firmware Brownout",
-                                     "⟳  Brownout No Ack", "BLE_APP", "ⓘ  Info"])
+            self.assertEqual(texts, ["⇪  Software Update", "⇪  Software No Ack", "⇉  Combined Software Update", "⟳  Firmware Brownout", "⟳  Brownout No Ack", "BLE_APP", "ⓘ  Info"])
             main._shut_down = True
             main.close()
         finally:

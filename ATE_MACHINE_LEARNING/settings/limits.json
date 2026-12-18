@@ -1,0 +1,36 @@
+{
+  "_about": "Brain (layer 3) limits and lookup tables. Pass/fail comes only from these values. Section numbers refer to ATE_SPEC.md.",
+  "models": {"35.32": "Spin LC", "35.24": "Spin HC", "35.39": "Spin NAND", "35.46": "Spin GD"},
+  "_models_source": "section 4: the first two parts of the software version give the Spin model",
+  "ratings": {
+    "3.3": {"phases": 1, "max_current_a": 15},
+    "7.4": {"phases": 1, "max_current_a": 32},
+    "11": {"phases": 3, "max_current_a": 16},
+    "22": {"phases": 3, "max_current_a": 32}
+  },
+  "_ratings_source": "section 4 rating table",
+  "pwm_amps_per_percent": 0.6,
+  "_pwm_rule": "section 4: current (A) = duty (%) x 0.6, so the expected duty = max current / 0.6",
+  "pwm_tolerance_pp": 2.0,
+  "pwm_wait_s": 5.0,
+  "start_limit_s": 5.0,
+  "no_start_watch_s": 10.0,
+  "stop_limit_s": 5.0,
+  "boot_line_limit_s": 20.0,
+  "reply_after_boot_s": 60.0,
+  "standby_band_a": 0.5,
+  "current_tolerance_pct": 5.0,
+  "cp_step_s": 1.0,
+  "_provisional": "pwm_tolerance_pp, start/stop/no-start/boot/reply limits, standby_band_a and current_tolerance_pct are Provisional in the spec. pwm_wait_s and cp_step_s are Provisional assumptions (section 13)",
+  "delivery_mode": "arrival",
+  "_delivery_mode": "open item default (section 11): restore the mode the charger arrived in. Or 0 / 1",
+  "station": {
+    "resistive_load_fitted": false,
+    "resistive_load_rated_a": null,
+    "regen_test_current_a": null,
+    "_regen_test_current_a": "null = the rating's max current (assumption, section 13)"
+  },
+  "electrical_safety_tests": ["earth leakage", "overcurrent", "earth continuity"],
+  "_electrical_safety_tests": "not designed yet (section 11): listed as NOT_TESTED, not required for the overall result",
+  "database": "data/ate.sqlite"
+}

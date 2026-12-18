@@ -89,7 +89,7 @@ export function SavedFilters({ current, onApply }: SavedFiltersProps) {
             onChange={(e) => setName(e.target.value)}
             onBlur={() => !name && setNaming(false)}
             placeholder="View name"
-            className="h-6 w-32 rounded-full border border-accent bg-surface px-2.5 text-2xs text-fg outline-none"
+            className="h-6 w-32 rounded-full border border-accent bg-surface px-2.5 text-2xs text-fg outline-none focus:border-ring focus:ring-1 focus:ring-ring"
           />
         </form>
       ) : (

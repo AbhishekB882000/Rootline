@@ -52,7 +52,7 @@ export function StatusChange<S extends string>({ recordKey, current, statuses, s
           value=""
           disabled={pending}
           onChange={(e) => e.target.value && setTarget(e.target.value as S)}
-          className="h-7 rounded-sm border border-border-strong bg-surface px-2 text-xs text-fg outline-none focus:border-accent"
+          className="h-7 rounded-sm border border-border-strong bg-surface px-2 text-xs text-fg outline-none focus:border-ring focus:ring-1 focus:ring-ring"
         >
           <option value="">Set status…</option>
           {statuses

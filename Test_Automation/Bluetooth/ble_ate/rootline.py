@@ -1,7 +1,7 @@
 """Bluetooth ATE and the Rootline data folder [A1-001, A1-002, A3-001, A3-006].
 
-* Test data: one Rootline session per test run (Firmware Brownout, Brownout No Ack, All
-  Command Test), in ``{dataRoot}\\BLE-ATE\\<YYYY-MM>\\<session>\\``, started when the run starts.
+* Test data: one Rootline session per test run (Firmware Brownout, All Command
+  Test), in ``{dataRoot}\\BLE-ATE\\<YYYY-MM>\\<session>\\``, started when the run starts.
   A save or export outside a run (command log, configuration snapshot, BLE app values) is a
   short session of its own holding just that file. Names never collide (naming.unique).
 * Settings (Brownout sequences): config.json ``tools.BLE-ATE``. The command list you edit:
@@ -33,7 +33,7 @@ CODE = "BLE-ATE"
 OLD_DATA_DIR = config.APP_DIR / "data"
 SHIPPED_COMMANDS_FILE = config.COMMANDS_FILE
 #: Settings sections in tools.BLE-ATE, and the per-PC files they came from before Rootline 2.
-SETTINGS_FILES = {"brownout": "brownout.json", "brownout_no_ack": "brownout_no_ack.json"}
+SETTINGS_FILES = {"brownout": "brownout.json"}
 
 
 def user_dir() -> Path:

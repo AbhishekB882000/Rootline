@@ -1,0 +1,2339 @@
+#!/usr/bin/env python3
+
+"""
+
+SpinAir BLE firmware update test tool (desktop stand-in for the phone app).
+
+ 
+
+Sends a .bin to the charger over BLE using the update protocol in
+
+BLE_OTA_MODE.pdf (mode 0: packet number + CRC-16 + NACK) or the old acked
+
+protocol (mode 1), and runs negative test cases against the charger firmware.
+
+ 
+
+Install once:   pip install bleak
+
+Examples:
+
+  python ble_ota_tool.py scan
+
+  python ble_ota_tool.py update --name EXICOM --bin LightSPinAir_v500.bin
+
+  python ble_ota_tool.py update --address AA:BB:CC:DD:EE:FF --bin app.bin --mode 1
+
+  python ble_ota_tool.py test   --name EXICOM --bin app.bin                  (all tests)
+
+  python ble_ota_tool.py test   --name EXICOM --bin app.bin --case drop_one,duplicate
+
+  python ble_ota_tool.py test   --list
+
+  python ble_ota_tool.py test   --sim --bin app.bin       (no charger: built-in simulated charger)
+
+ 
+
+Protocol summary (charger firmware, merged tree 2026-12-14)
+
+  10 AC E7 00 00 00 00 00        read update mode    -> 10 AC E7 00 00 00 00 MM
+
+  10 AC E7 01 00 00 00 MM        set mode (01 = acked, else mode 0); refused while armed
+
+  10 AC 41 01 00 00 00 00        arm firmware update -> echo, or FF FF FF FF if charging
+
+  03 20 20                       start (deletes old file)           -> 00 CC
+
+  0B 00 21 .. size(7-10, BE) .. CRC-32(12-15, BE)                   -> 00 CC
+
+  03 23 23                                                          -> 00 CC 03 40 40
+
+  CC 00 00 00 00                 data phase starts (no reply)
+
+  mode 0 data: LL LL 24 NN NN <1..502 bytes> CC CC   no reply; 00 EE NN NN = resend from NN NN
+
+  mode 1 data: FB 00 24 <248 bytes> / 07 00 24 <4 bytes>, each answered 00 CC
+
+  03 25 25                       -> 24 24 24 (pass, charger reboots) | EE EE (failed)
+
+                                    | 00 EE NN NN (mode 0, bytes missing)
+
+  EE AA                          charger gave up: nothing stored for 10 s
+
+"""
+
+ 
+
+import argparse
+
+import asyncio
+
+import binascii
+
+import os
+
+import random
+
+import sys
+
+import time
+
+import zlib
+
+ 
+
+SERVICE_UUID = "49535343-fe7d-4ae5-8fa9-9fafd205e455"
+
+WRITE_UUID   = "49535343-8841-43f4-a8d4-ecbe34729bb3"   # app -> charger
+
+NOTIFY_UUID  = "49535343-1e4d-4bd9-ba61-23c647249616"   # charger -> app
+
+ 
+
+MAX_FRAME, HEADER, CRC_LEN = 509, 5, 2
+
+MAX_PAYLOAD = MAX_FRAME - HEADER - CRC_LEN               # 502
+
+ACK_PAYLOAD = 248
+
+ 
+
+REPLY_ACK  = b"\x00\xCC"
+
+REPLY_PASS = b"\x24\x24\x24"
+
+ 
+
+ 
+
+# --------------------------------------------------------------------------
+
+# Frames and checksums
+
+# --------------------------------------------------------------------------
+
+def crc16(data: bytes) -> int:
+
+    """CRC-16/CCITT-FALSE (poly 0x1021, init 0xFFFF), as BLE_OTA_Crc16()."""
+
+    return binascii.crc_hqx(data, 0xFFFF)
+
+ 
+
+ 
+
+def file_crc32(data: bytes) -> int:
+
+    """What the charger's Verify_SD_File_CRC() computes: STM32 hardware CRC-32
+
+    (IEEE, word input reversed, output reversed, final XOR) fed 32-bit words,
+
+    the last partial word padded with 0xFF."""
+
+    return zlib.crc32(data + b"\xFF" * ((-len(data)) % 4)) & 0xFFFFFFFF
+
+ 
+
+ 
+
+def packet(n: int, payload: bytes) -> bytes:
+
+    length = len(payload) + HEADER + CRC_LEN
+
+    frame = bytes([length & 0xFF, length >> 8, 0x24, n & 0xFF, (n >> 8) & 0xFF]) + payload
+
+    c = crc16(frame)
+
+    return frame + bytes([c & 0xFF, c >> 8])
+
+ 
+
+ 
+
+def size_frame(size: int, crc: int) -> bytes:
+
+    return bytes([0x0B, 0x00, 0x21, 0, 0, 0, 0]) + size.to_bytes(4, "big") + b"\x00" + crc.to_bytes(4, "big")
+
+ 
+
+ 
+
+def cmd(c: int, sub: int, value: int = 0) -> bytes:
+
+    return bytes([0x10, 0xAC, c, sub]) + value.to_bytes(4, "big")
+
+ 
+
+ 
+
+def is_nack(d: bytes) -> bool:
+
+    return len(d) == 4 and d[0] == 0x00 and d[1] == 0xEE
+
+ 
+
+ 
+
+def nack_no(d: bytes) -> int:
+
+    return d[2] | (d[3] << 8)
+
+ 
+
+ 
+
+def is_fail(d: bytes) -> bool:
+
+    return len(d) == 2 and d[0] == 0xEE
+
+ 
+
+ 
+
+def hexs(d: bytes, n: int = 16) -> str:
+
+    s = d[:n].hex(" ").upper()
+
+    return s + (" ..(%d B)" % len(d) if len(d) > n else "")
+
+ 
+
+ 
+
+# --------------------------------------------------------------------------
+
+# Logging
+
+# --------------------------------------------------------------------------
+
+class Log:
+
+    def __init__(self, path):
+
+        self.t0 = time.monotonic()
+
+        self.f = open(path, "w", encoding="utf-8") if path else None
+
+ 
+
+    def __call__(self, msg, show=True):
+
+        line = "%9.3f  %s" % (time.monotonic() - self.t0, msg)
+
+        if show:
+
+            print(line, flush=True)
+
+        if self.f:
+
+            self.f.write(line + "\n")
+
+            self.f.flush()
+
+ 
+
+ 
+
+# --------------------------------------------------------------------------
+
+# BLE link to a real charger (bleak)
+
+# --------------------------------------------------------------------------
+
+# A repeated NACK for the packet we just went back to was sent before our resend
+
+# reached the charger.  The charger repeats NACKs at most once per second, so a real
+
+# repeat (resend lost again) comes later than this and is still acted on.
+
+STALE_NACK_S = 0.5
+
+ 
+
+HANDSHAKE_REPLY_S = 2.0     # handshake replies come in < 0.1 s
+
+ARM_READY_S = 60            # how long to retry a refused arm (charger still booting)
+
+ARM_RETRY_S = 3
+
+ 
+
+ 
+
+class BleLink:
+
+    def __init__(self, address, log, verbose=False, fast_conn=True):
+
+        self.address, self.log, self.verbose = address, log, verbose
+
+        self.fast_conn = fast_conn
+
+        self.client = None
+
+        self.rx = asyncio.Queue()
+
+        self.connected = False
+
+        self.mtu = 23
+
+ 
+
+    async def connect(self, timeout=20.0):
+
+        from bleak import BleakClient
+
+        self.rx = asyncio.Queue()
+
+        self.client = BleakClient(self.address, disconnected_callback=self._on_disconnect, timeout=timeout)
+
+        await self.client.connect()
+
+        self.connected = True
+
+        wchar = nchar = None
+
+        for s in self.client.services:
+
+            for c in s.characteristics:
+
+                if c.uuid.lower() == WRITE_UUID:
+
+                    wchar = c
+
+                if c.uuid.lower() == NOTIFY_UUID:
+
+                    nchar = c
+
+        if wchar is None or nchar is None:
+
+            raise RuntimeError("charger GATT characteristics not found (service %s)" % SERVICE_UUID)
+
+        self.wchar = wchar
+
+        self.write_no_rsp = "write-without-response" in wchar.properties
+
+        await self.client.start_notify(nchar, self._on_notify)
+
+        self.mtu = getattr(self.client, "mtu_size", 23) or 23
+
+        self.log("connected %s, MTU %d, write %s" % (self.address, self.mtu,
+
+                 "without response" if self.write_no_rsp else "with response"))
+
+        await self._tune_connection()
+
+ 
+
+    def _windows_device(self):
+
+        backend = getattr(self.client, "_backend", None)
+
+        dev = getattr(backend, "_requester", None)
+
+        return dev if dev is not None and hasattr(dev, "get_connection_parameters") else None
+
+ 
+
+    def _log_connection(self, prefix):
+
+        dev = self._windows_device()
+
+        try:
+
+            cp, phy = dev.get_connection_parameters(), dev.get_connection_phy()
+
+            tx = "2M" if phy.transmit_info.is_uncoded_2m_phy else ("1M" if phy.transmit_info.is_uncoded_1m_phy else "coded")
+
+            self.log("%s: interval %.2f ms, latency %d, timeout %d ms, PHY %s" % (
+
+                prefix, cp.connection_interval * 1.25, cp.connection_latency, cp.link_timeout * 10, tx))
+
+        except Exception as e:
+
+            self.log("%s: connection parameters not readable (%s)" % (prefix, e))
+
+ 
+
+    async def _tune_connection(self):
+
+        """Windows connects with its Balanced preset (30-60 ms interval). A write with
+
+        response costs about three connection events, so ask for ThroughputOptimized
+
+        (15 ms) the way a phone app asks for high connection priority."""
+
+        if self._windows_device() is None:
+
+            return
+
+        self._log_connection("link")
+
+        if not self.fast_conn:
+
+            return
+
+        try:
+
+            from winrt.windows.devices.bluetooth import BluetoothLEPreferredConnectionParameters as Pref
+
+            result = self._windows_device().request_preferred_connection_parameters(Pref.throughput_optimized)
+
+            self.log("requested ThroughputOptimized (15 ms): status %s" % getattr(result, "status", result))
+
+            await asyncio.sleep(1.0)
+
+            self._log_connection("link now")
+
+        except Exception as e:
+
+            self.log("connection-parameter request not supported here (%s)" % e)
+
+ 
+
+    def _on_disconnect(self, _client):
+
+        self.connected = False
+
+        self.log("BLE disconnected")
+
+ 
+
+    def _on_notify(self, _sender, data: bytearray):
+
+        self.rx.put_nowait(bytes(data))
+
+ 
+
+    async def write(self, data: bytes, quiet=False):
+
+        if not quiet or self.verbose:
+
+            self.log("TX " + hexs(data), show=self.verbose or not quiet)
+
+        try:
+
+            await asyncio.wait_for(self.client.write_gatt_char(self.wchar, data, response=not self.write_no_rsp), 10.0)
+
+        except asyncio.TimeoutError:
+
+            raise RuntimeError("BLE write of %d bytes not completed in 10 s" % len(data))
+
+ 
+
+    async def disconnect(self):
+
+        if self.client is not None:
+
+            try:
+
+                await self.client.disconnect()
+
+            except Exception:
+
+                pass
+
+        self.connected = False
+
+ 
+
+ 
+
+async def find_address(name, timeout=10.0):
+
+    from bleak import BleakScanner
+
+    found = await BleakScanner.discover(timeout=timeout, return_adv=True)
+
+    for dev, adv in found.values():
+
+        n = dev.name or adv.local_name or ""
+
+        if name.lower() in n.lower():
+
+            return dev.address
+
+    return None
+
+ 
+
+ 
+
+async def scan(timeout):
+
+    from bleak import BleakScanner
+
+    found = await BleakScanner.discover(timeout=timeout, return_adv=True)
+
+    for dev, adv in sorted(found.values(), key=lambda x: -x[1].rssi):
+
+        uuids = [u.lower() for u in adv.service_uuids]
+
+        mark = "  <- charger service" if SERVICE_UUID in uuids else ""
+
+        print("%s  %4d dBm  %s%s" % (dev.address, adv.rssi, dev.name or adv.local_name or "-", mark))
+
+ 
+
+ 
+
+# --------------------------------------------------------------------------
+
+# Simulated charger (port of the merged-tree firmware logic) for --sim
+
+# --------------------------------------------------------------------------
+
+class SimLink:
+
+    """Stands in for BleLink; the charger logic follows Command_Parser.c /
+
+    BLE_Module.c (2026-12-14).  BLE writes are delivered whole, so module-side
+
+    splitting and gluing are not reproduced."""
+
+ 
+
+    def __init__(self, log, verbose=False, charging=False):
+
+        self.log, self.verbose, self.charging = log, verbose, charging
+
+        self.rx = asyncio.Queue()
+
+        self.connected = False
+
+        self.mtu = 517
+
+        self.mode = 0
+
+        self.dl = 0
+
+        self.rebooting_until = 0.0
+
+        self.files = {}
+
+        self.installed = None
+
+        self._task = None
+
+        self._reset_transfer()
+
+ 
+
+    def _now(self):
+
+        return asyncio.get_event_loop().time() * 1000.0
+
+ 
+
+    def _reset_transfer(self):
+
+        self.dl, self.size, self.crc, self.received = 0, 0, 0, 0
+
+        self.expected, self.nack_sent, self.nack_tick, self.last = 0, False, 0.0, 0.0
+
+        self.file = bytearray()
+
+ 
+
+    async def connect(self, timeout=20.0):
+
+        if asyncio.get_event_loop().time() < self.rebooting_until:
+
+            raise RuntimeError("sim charger rebooting")
+
+        self.rx = asyncio.Queue()
+
+        self.connected = True
+
+        if self._task is None:
+
+            self._task = asyncio.ensure_future(self._service_loop())
+
+        self.log("connected (simulated charger), MTU %d" % self.mtu)
+
+ 
+
+    async def disconnect(self):
+
+        self.connected = False
+
+ 
+
+    def _notify(self, d):
+
+        if self.connected:
+
+            self.rx.put_nowait(bytes(d))
+
+ 
+
+    async def write(self, data: bytes, quiet=False):
+
+        if not quiet or self.verbose:
+
+            self.log("TX " + hexs(data), show=self.verbose or not quiet)
+
+        if not self.connected:
+
+            raise RuntimeError("not connected")
+
+        await asyncio.sleep(0)
+
+        self._rx(bytes(data))
+
+ 
+
+    # charger side -------------------------------------------------------
+
+    def _frame_len(self, f):
+
+        if len(f) < 3 or f[2] != 0x24:
+
+            return 0
+
+        if self.mode == 1:
+
+            return f[0] if f[0] in (0xFB, 0x07, 0x0B) else 0
+
+        fl = f[0] | (f[1] << 8)
+
+        return fl if 8 <= fl <= MAX_FRAME else 0
+
+ 
+
+    def _fail(self, code):
+
+        self._reset_transfer()
+
+        self._notify(bytes([0xEE, code]))
+
+ 
+
+    def _nack(self, force=False):
+
+        now = self._now()
+
+        if not force and self.nack_sent and now - self.nack_tick < 1000:
+
+            return
+
+        self._notify(bytes([0x00, 0xEE, self.expected & 0xFF, self.expected >> 8]))
+
+        self.nack_sent, self.nack_tick = True, now
+
+ 
+
+    def _rx(self, d):
+
+        if len(d) >= 3 and d[0] == 0x10 and d[1] == 0xAC:
+
+            r = bytearray(d[:8].ljust(8, b"\x00"))
+
+            if d[2] == 0xE7:
+
+                if d[3] == 1 and self.dl == 0:
+
+                    self.mode = 1 if d[7] == 1 else 0
+
+                r[4:8] = bytes([0, 0, 0, self.mode])
+
+            elif d[2] == 0x41:
+
+                if self.charging:
+
+                    r[4:8] = b"\xFF" * 4
+
+                elif d[3] == 1:
+
+                    self.dl, self.last = 1, self._now()
+
+            self._notify(r)
+
+            return
+
+        if self.dl == 0:
+
+            return
+
+        fl = self._frame_len(d) if self.dl >= 2 else 0
+
+        if fl and len(d) >= fl:
+
+            self._data(d[:fl])
+
+        elif d[:3] == b"\x03\x20\x20":
+
+            self.size = self.crc = self.received = self.expected = 0
+
+            self.file = bytearray()
+
+            self._notify(REPLY_ACK)
+
+        elif d[:3] == b"\x03\x23\x23":
+
+            self._notify(b"\x00\xCC\x03\x40\x40")
+
+        elif d[:3] == b"\x03\x25\x25":
+
+            if self.mode == 0 and self.dl == 2:
+
+                self._nack(force=True)
+
+            elif file_crc32(bytes(self.file)) == self.crc:
+
+                self.installed = bytes(self.file)
+
+                self._notify(REPLY_PASS)
+
+                self._reset_transfer()
+
+                self.rebooting_until = asyncio.get_event_loop().time() + 2.0
+
+                self.connected = False
+
+                self.log("sim charger: CRC pass, rebooting")
+
+            else:
+
+                self._fail(0xEE)
+
+        elif d[0] == 0xCC:
+
+            self.dl, self.last, self.nack_sent = 2, self._now(), False
+
+        elif d[0] == 0x0B and len(d) >= 16 and d[2] == 0x21:
+
+            self.size = int.from_bytes(d[7:11], "big")
+
+            self.crc = int.from_bytes(d[12:16], "big")
+
+            self._notify(REPLY_ACK)
+
+ 
+
+    def _data(self, f):
+
+        if self.mode == 1:
+
+            if self.dl != 2:
+
+                return
+
+            self.file += f[3:]
+
+            self.received += len(f) - 3
+
+            self.last = self._now()
+
+            self._notify(REPLY_ACK)
+
+            if self.received == self.size:
+
+                self.dl = 3
+
+            return
+
+        n = f[3] | (f[4] << 8)
+
+        if crc16(f[:-2]) != (f[-2] | (f[-1] << 8)):
+
+            if self.dl == 2:
+
+                self._nack()
+
+            return
+
+        if n < self.expected:
+
+            return
+
+        if self.dl != 2:
+
+            self._fail(0xEE)
+
+            return
+
+        if n > self.expected:
+
+            self._nack()
+
+            return
+
+        p = f[HEADER:-CRC_LEN]
+
+        if self.received + len(p) > self.size:
+
+            self._fail(0xEE)
+
+            return
+
+        self.file += p
+
+        self.received += len(p)
+
+        self.expected += 1
+
+        self.nack_sent, self.last = False, self._now()
+
+        if self.received == self.size:
+
+            self.dl = 3
+
+ 
+
+    async def _service_loop(self):
+
+        while True:
+
+            await asyncio.sleep(0.1)
+
+            if self.dl == 2:
+
+                idle = self._now() - self.last
+
+                if idle > 10000:
+
+                    self._fail(0xAA)
+
+                elif self.mode == 0 and idle >= 1000:
+
+                    self._nack()
+
+            elif self.dl in (1, 3) and self._now() - self.last > 60000:
+
+                self._reset_transfer()
+
+ 
+
+ 
+
+# --------------------------------------------------------------------------
+
+# Charger session: commands, handshake, streaming
+
+# --------------------------------------------------------------------------
+
+class Result:
+
+    def __init__(self, outcome, **kw):
+
+        self.outcome = outcome          # PASS | FAIL_EE | NACK_PAST_END | TIMEOUT | DISCONNECTED | SENT
+
+        self.__dict__.update(kw)
+
+ 
+
+    def __repr__(self):
+
+        extra = ", ".join("%s=%s" % (k, v) for k, v in self.__dict__.items() if k != "outcome")
+
+        return "%s(%s)" % (self.outcome, extra)
+
+ 
+
+ 
+
+class Session:
+
+    def __init__(self, link, log):
+
+        self.link, self.log = link, log
+
+        self.nacks = []                 # (time, packet number)
+
+        self.fails = []                 # (time, code)
+
+ 
+
+    def _record(self, d):
+
+        t = time.monotonic()
+
+        if is_nack(d):
+
+            self.nacks.append((t, nack_no(d)))
+
+            self.log("RX NACK %d" % nack_no(d))
+
+        elif is_fail(d):
+
+            self.fails.append((t, d[1]))
+
+            self.log("RX EE %02X" % d[1])
+
+        else:
+
+            self.log("RX " + hexs(d))
+
+ 
+
+    async def expect(self, pred, timeout):
+
+        end = time.monotonic() + timeout
+
+        while True:
+
+            left = end - time.monotonic()
+
+            if left <= 0:
+
+                return None
+
+            try:
+
+                d = await asyncio.wait_for(self.link.rx.get(), left)
+
+            except asyncio.TimeoutError:
+
+                return None
+
+            self._record(d)
+
+            if pred(d):
+
+                return d
+
+ 
+
+    def poll(self):
+
+        out = []
+
+        while not self.link.rx.empty():
+
+            d = self.link.rx.get_nowait()
+
+            self._record(d)
+
+            out.append(d)
+
+        return out
+
+ 
+
+    async def command(self, c, sub, value=0, timeout=5.0):
+
+        await self.link.write(cmd(c, sub, value))
+
+        return await self.expect(lambda d: len(d) >= 8 and d[0] == 0x10 and d[1] == 0xAC and d[2] == c, timeout)
+
+ 
+
+    async def read_mode(self):
+
+        r = await self.command(0xE7, 0x00)
+
+        return None if r is None else r[7]
+
+ 
+
+    async def set_mode(self, mode):
+
+        r = await self.command(0xE7, 0x01, mode)
+
+        return None if r is None else r[7]
+
+ 
+
+    async def arm(self):
+
+        """True = armed, False = refused (charging), None = no reply."""
+
+        r = await self.command(0x41, 0x01)
+
+        if r is None:
+
+            return None
+
+        return r[4:8] != b"\xFF\xFF\xFF\xFF"
+
+ 
+
+    async def handshake(self, size, crc, attempts=3):
+
+        """03 20 20 / 0B 21 / 03 23 23 / CC.  A frame without a reply (lost on the way
+
+        or its reply lost) restarts the handshake from 03 20 20, which resets the
+
+        charger's download state -- the same rule the app should follow."""
+
+        for attempt in range(1, attempts + 1):
+
+            for frame in (b"\x03\x20\x20", size_frame(size, crc), b"\x03\x23\x23"):
+
+                await self.link.write(frame)
+
+                if await self.expect(lambda d: d[:2] == REPLY_ACK, HANDSHAKE_REPLY_S) is None:
+
+                    self.log("no reply to %s (attempt %d of %d)" % (hexs(frame), attempt, attempts))
+
+                    break
+
+            else:
+
+                await self.link.write(b"\xCC\x00\x00\x00\x00")
+
+                await asyncio.sleep(0.2)
+
+                return True
+
+            if not self.link.connected:
+
+                return False
+
+        return False
+
+ 
+
+    async def arm_when_ready(self, wait_s=ARM_READY_S):
+
+        """After a reboot the charger refuses the arm (FF FF FF FF) until its gun state
+
+        machine leaves BOOTING (~10 s after BLE comes up).  Retry, as the app should."""
+
+        end = time.monotonic() + wait_s
+
+        while True:
+
+            armed = await self.arm()
+
+            if armed is not False or time.monotonic() > end:
+
+                return armed
+
+            self.log("arm refused (charger booting or busy), retrying in %d s" % ARM_RETRY_S)
+
+            await asyncio.sleep(ARM_RETRY_S)
+
+ 
+
+    async def start(self, data, mode, size=None, crc=None):
+
+        """0xE7 + arm + handshake.  Returns None if ready, else a failing Result."""
+
+        m = await self.set_mode(mode)
+
+        if m != mode:
+
+            return Result("SETUP", detail="0xE7 set %d -> reply %s" % (mode, m))
+
+        armed = await self.arm_when_ready()
+
+        if armed is not True:
+
+            return Result("SETUP", detail="arm " + ("refused for %d s (charging?)" % ARM_READY_S
+
+                                                    if armed is False else "no reply"))
+
+        size = len(data) if size is None else size
+
+        crc = file_crc32(data) if crc is None else crc
+
+        if not await self.handshake(size, crc):
+
+            return Result("SETUP", detail="handshake")
+
+        return None
+
+ 
+
+    async def stream_mode0(self, data, payload=MAX_PAYLOAD, pace=0.065, inject=None,
+
+                           finish=True, stop_after=None, end_timeout=6.0, ignore_nacks=0):
+
+        """Mode 0 sender with go-back-N.  payload: int or list of sizes.
+
+        inject(n, frame) -> list of byte strings (or float = pause seconds) to send instead (first time only).
+
+        ignore_nacks: act as if the first N NACKs were lost."""
+
+        if isinstance(payload, int):
+
+            sizes = [payload] * ((len(data) + payload - 1) // payload)
+
+        else:
+
+            sizes = list(payload)
+
+        offsets, pos = [], 0
+
+        for s in sizes:
+
+            if pos >= len(data):
+
+                break
+
+            offsets.append((pos, min(s, len(data) - pos)))
+
+            pos += s
+
+        total = len(offsets)
+
+        nxt, sent, rewinds, injected, end_tries = 0, 0, 0, set(), 0
+
+        rewound_to, rewound_at = -1, 0.0
+
+        t0 = last_report = time.monotonic()
+
+        self.log("streaming %d packets of up to %d bytes" % (total, max(ln for _, ln in offsets)))
+
+        while True:
+
+            for d in self.poll():
+
+                if is_nack(d):
+
+                    n = nack_no(d)
+
+                    if ignore_nacks > 0:
+
+                        ignore_nacks -= 1
+
+                        self.log("  NACK %d ignored on purpose (simulated lost NACK)" % n)
+
+                        continue
+
+                    if n >= total:
+
+                        return Result("NACK_PAST_END", packet=n, total=total, sent=sent)
+
+                    if n == rewound_to and time.monotonic() - rewound_at < STALE_NACK_S:
+
+                        self.log("  NACK %d already acted on (sent before our resend), ignored" % n)
+
+                        continue
+
+                    if n < nxt:
+
+                        nxt, rewinds = n, rewinds + 1
+
+                        rewound_to, rewound_at = n, time.monotonic()
+
+                elif is_fail(d):
+
+                    return Result("FAIL_EE", code="%02X" % d[1], sent=sent, rewinds=rewinds)
+
+            if not self.link.connected:
+
+                return Result("DISCONNECTED", sent=sent)
+
+            if stop_after is not None and nxt >= stop_after:
+
+                return Result("SENT", sent=sent, next=nxt)
+
+            if nxt < total:
+
+                off, ln = offsets[nxt]
+
+                frame = packet(nxt, data[off:off + ln])
+
+                out = [frame]
+
+                if inject is not None and nxt not in injected:
+
+                    injected.add(nxt)
+
+                    out = inject(nxt, frame)
+
+                for f in out:
+
+                    if isinstance(f, (int, float)):
+
+                        self.log("  pausing %.1f s at packet %d (resume only on NACK)" % (f, nxt))
+
+                        await asyncio.sleep(f)
+
+                    else:
+
+                        await self.link.write(f, quiet=True)
+
+                        sent += 1
+
+                nxt += 1
+
+                if time.monotonic() - last_report >= 5.0:
+
+                    last_report = time.monotonic()
+
+                    self.log("  packet %d / %d (%.0f %%), %d frames written, %d rewinds, %.1f KB/s"
+
+                             % (nxt, total, 100.0 * nxt / total, sent, rewinds,
+
+                                offsets[nxt - 1][0] / 1024 / (last_report - t0)))
+
+                await asyncio.sleep(pace)
+
+                continue
+
+            if not finish:
+
+                return Result("SENT", sent=sent, next=nxt)
+
+            if end_tries >= 4:
+
+                return Result("TIMEOUT", detail="no reply to 03 25 25", sent=sent)
+
+            end_tries += 1
+
+            self.log("all %d packets sent (%d frames written, %d rewinds) -> 03 25 25" % (total, sent, rewinds))
+
+            await self.link.write(b"\x03\x25\x25")
+
+            r = await self.expect(lambda d: d == REPLY_PASS or is_fail(d) or is_nack(d), end_timeout)
+
+            if r is None:
+
+                if not self.link.connected:
+
+                    return Result("PASS_NO_REPLY", sent=sent, detail="disconnected after 03 25 25 (charger rebooting?)")
+
+                continue
+
+            if r == REPLY_PASS:
+
+                dt = time.monotonic() - t0
+
+                return Result("PASS", sent=sent, packets=total, rewinds=rewinds, seconds=round(dt, 1),
+
+                              KB_per_s=round(len(data) / 1024 / dt, 2))
+
+            if is_fail(r):
+
+                return Result("FAIL_EE", code="%02X" % r[1], sent=sent, rewinds=rewinds)
+
+            n = nack_no(r)
+
+            if n >= total:
+
+                return Result("NACK_PAST_END", packet=n, total=total, sent=sent)
+
+            nxt, rewinds = n, rewinds + 1
+
+ 
+
+    async def stream_mode1(self, data, ack_timeout=5.0):
+
+        if len(data) % 4:
+
+            return Result("SETUP", detail="mode 1 needs a file size that is a multiple of 4")
+
+        t0, pos, frames = time.monotonic(), 0, 0
+
+        last_report = t0
+
+        while pos < len(data):
+
+            if time.monotonic() - last_report >= 5.0:
+
+                last_report = time.monotonic()
+
+                self.log("  %d / %d bytes (%.0f %%), %.1f KB/s" % (pos, len(data), 100.0 * pos / len(data),
+
+                                                                   pos / 1024 / (last_report - t0)))
+
+            chunk = data[pos:pos + ACK_PAYLOAD] if len(data) - pos >= ACK_PAYLOAD else data[pos:pos + 4]
+
+            head = 0xFB if len(chunk) == ACK_PAYLOAD else 0x07
+
+            await self.link.write(bytes([head, 0x00, 0x24]) + chunk, quiet=True)
+
+            frames += 1
+
+            r = await self.expect(lambda d: d == REPLY_ACK or is_fail(d), ack_timeout)
+
+            if r is None:
+
+                return Result("TIMEOUT", detail="no 00 CC for frame %d" % frames)
+
+            if is_fail(r):
+
+                return Result("FAIL_EE", code="%02X" % r[1], frames=frames)
+
+            pos += len(chunk)
+
+        await self.link.write(b"\x03\x25\x25")
+
+        r = await self.expect(lambda d: d == REPLY_PASS or is_fail(d), 8.0)
+
+        if r == REPLY_PASS:
+
+            dt = time.monotonic() - t0
+
+            return Result("PASS", frames=frames, seconds=round(dt, 1), KB_per_s=round(len(data) / 1024 / dt, 2))
+
+        if r is None:
+
+            return Result("PASS_NO_REPLY" if not self.link.connected else "TIMEOUT", frames=frames)
+
+        return Result("FAIL_EE", code="%02X" % r[1], frames=frames)
+
+ 
+
+    async def wait_fail(self, code, timeout):
+
+        """Wait for EE <code>; returns seconds waited or None."""
+
+        t = time.monotonic()
+
+        r = await self.expect(lambda d: is_fail(d) and d[1] == code, timeout)
+
+        return None if r is None else time.monotonic() - t
+
+ 
+
+ 
+
+# --------------------------------------------------------------------------
+
+# Test cases
+
+# --------------------------------------------------------------------------
+
+class Ctx:
+
+    def __init__(self, args, log, make_link, data):
+
+        self.args, self.log, self.make_link, self.data = args, log, make_link, data
+
+        self.link = None
+
+ 
+
+    def payload(self):
+
+        p = self.args.payload or MAX_PAYLOAD
+
+        limit = self.link.mtu - 3 - HEADER - CRC_LEN
+
+        if p > limit:
+
+            self.log("MTU %d allows only %d payload bytes (asked %d)" % (self.link.mtu, limit, p))
+
+            p = max(1, limit)
+
+        return p
+
+ 
+
+    async def ensure_connected(self, wait=None):
+
+        if self.link is not None and self.link.connected:
+
+            return
+
+        wait = self.args.reboot_wait if wait is None else wait
+
+        end = time.monotonic() + wait
+
+        while True:
+
+            try:
+
+                if self.link is not None:
+
+                    await self.link.disconnect()
+
+                self.link = await self.make_link()
+
+                await self.link.connect()
+
+                return
+
+            except Exception as e:
+
+                if time.monotonic() > end:
+
+                    raise RuntimeError("cannot connect: %s" % e)
+
+                self.log("connect failed (%s), retrying" % e)
+
+                await asyncio.sleep(3)
+
+ 
+
+    def session(self):
+
+        return Session(self.link, self.log)
+
+ 
+
+    def finish_ok(self, r):
+
+        """Full transfer ended as expected (installs, or EE EE with --no-install)."""
+
+        if self.args.no_install:
+
+            return r.outcome == "FAIL_EE" and r.code == "EE"
+
+        return r.outcome in ("PASS", "PASS_NO_REPLY")
+
+ 
+
+    def file_crc(self):
+
+        """CRC for the 0B 21 frame: wrong on purpose with --no-install."""
+
+        c = file_crc32(self.data)
+
+        return c ^ 0x5A5A5A5A if self.args.no_install else c
+
+ 
+
+ 
+
+TESTS = []
+
+ 
+
+ 
+
+def test(name, desc, installs=False, manual=False):
+
+    def deco(fn):
+
+        TESTS.append((name, desc, installs, manual, fn))
+
+        return fn
+
+    return deco
+
+ 
+
+ 
+
+async def full_mode0(ctx, inject=None, payload=None, pace=None):
+
+    s = ctx.session()
+
+    bad = await s.start(ctx.data, 0, crc=ctx.file_crc())
+
+    if bad:
+
+        return s, bad
+
+    r = await s.stream_mode0(ctx.data, payload or ctx.payload(),
+
+                             pace=ctx.args.pace_ms / 1000 if pace is None else pace, inject=inject)
+
+    return s, r
+
+ 
+
+ 
+
+def nacks_for(s, n):
+
+    return [t for t, k in s.nacks if k == n]
+
+ 
+
+ 
+
+@test("mode_cmd", "0xE7 read / set 1 / set 0 (no update)")
+
+async def t_mode_cmd(ctx):
+
+    s = ctx.session()
+
+    a = await s.read_mode()
+
+    b = await s.set_mode(1)
+
+    c = await s.read_mode()
+
+    d = await s.set_mode(0)
+
+    ok = (b == 1 and c == 1 and d == 0)
+
+    return ok, "read %s, set1 -> %s, read %s, set0 -> %s" % (a, b, c, d)
+
+ 
+
+ 
+
+@test("mode_locked", "0xE7 refused while armed; 10 s silence after CC -> EE AA")
+
+async def t_mode_locked(ctx):
+
+    s = ctx.session()
+
+    if await s.set_mode(0) != 0 or await s.arm() is not True:
+
+        return False, "setup failed"
+
+    m = await s.set_mode(1)
+
+    if not await s.handshake(len(ctx.data), file_crc32(ctx.data)):
+
+        return False, "handshake failed"
+
+    waited = await s.wait_fail(0xAA, 15)
+
+    ok = (m == 0) and waited is not None and 8.5 <= waited <= 13
+
+    return ok, "mode while armed -> %s (want 0), EE AA after %s s (want ~10, NACKs on the way: %d)" % (
+
+        m, None if waited is None else round(waited, 1), len(s.nacks))
+
+ 
+
+ 
+
+@test("silence", "stop mid-transfer: NACK after ~1 s, repeated ~1 s, EE AA after ~10 s")
+
+async def t_silence(ctx):
+
+    s = ctx.session()
+
+    bad = await s.start(ctx.data, 0)
+
+    if bad:
+
+        return False, repr(bad)
+
+    stop = 10
+
+    r = await s.stream_mode0(ctx.data, ctx.payload(), pace=ctx.args.pace_ms / 1000, stop_after=stop)
+
+    t_stop = time.monotonic()
+
+    waited = await s.wait_fail(0xAA, 15)
+
+    ns = [round(t - t_stop, 1) for t, k in s.nacks if k == stop]
+
+    ok = (r.outcome == "SENT" and waited is not None and 8.5 <= waited <= 13 and len(ns) >= 5
+
+          and 0.5 <= ns[0] <= 2.5)
+
+    return ok, "NACK %d at %s s, EE AA after %s s" % (stop, ns, None if waited is None else round(waited, 1))
+
+ 
+
+ 
+
+@test("wrong_crc32", "header carries a wrong file CRC-32 -> EE EE at the end, nothing installed")
+
+async def t_wrong_crc(ctx):
+
+    s = ctx.session()
+
+    bad = await s.start(ctx.data, 0, crc=file_crc32(ctx.data) ^ 0x1)
+
+    if bad:
+
+        return False, repr(bad)
+
+    r = await s.stream_mode0(ctx.data, ctx.payload(), pace=ctx.args.pace_ms / 1000)
+
+    return (r.outcome == "FAIL_EE" and r.code == "EE"), repr(r)
+
+ 
+
+ 
+
+@test("size_small", "header size 600 bytes too small -> packet past end -> EE EE")
+
+async def t_size_small(ctx):
+
+    s = ctx.session()
+
+    bad = await s.start(ctx.data, 0, size=max(1, len(ctx.data) - 600))
+
+    if bad:
+
+        return False, repr(bad)
+
+    r = await s.stream_mode0(ctx.data, ctx.payload(), pace=ctx.args.pace_ms / 1000)
+
+    return (r.outcome == "FAIL_EE" and r.code == "EE"), repr(r)
+
+ 
+
+ 
+
+@test("size_large", "header size 1000 bytes too large -> 03 25 25 answered NACK <past end>, then EE AA")
+
+async def t_size_large(ctx):
+
+    s = ctx.session()
+
+    bad = await s.start(ctx.data, 0, size=len(ctx.data) + 1000)
+
+    if bad:
+
+        return False, repr(bad)
+
+    r = await s.stream_mode0(ctx.data, ctx.payload(), pace=ctx.args.pace_ms / 1000)
+
+    waited = await s.wait_fail(0xAA, 15) if r.outcome == "NACK_PAST_END" else None
+
+    return (r.outcome == "NACK_PAST_END" and waited is not None), "%r, EE AA after %s s" % (
+
+        r, None if waited is None else round(waited, 1))
+
+ 
+
+ 
+
+@test("disconnect", "BLE drops mid-transfer -> charger aborts (EE AA unseen) -> fresh update works", installs=True)
+
+async def t_disconnect(ctx):
+
+    s = ctx.session()
+
+    bad = await s.start(ctx.data, 0, crc=ctx.file_crc())
+
+    if bad:
+
+        return False, repr(bad)
+
+    await s.stream_mode0(ctx.data, ctx.payload(), pace=ctx.args.pace_ms / 1000, stop_after=20)
+
+    await ctx.link.disconnect()
+
+    ctx.log("disconnected on purpose, waiting 13 s for the charger's 10 s abort")
+
+    await asyncio.sleep(13)
+
+    await ctx.ensure_connected(wait=30)
+
+    s, r = await full_mode0(ctx)
+
+    return ctx.finish_ok(r), repr(r)
+
+ 
+
+ 
+
+@test("drop_one", "one packet lost -> one NACK -> resend -> update completes", installs=True)
+
+async def t_drop_one(ctx):
+
+    k = 7
+
+    s, r = await full_mode0(ctx, inject=lambda n, f: [] if n == k else [f])
+
+    return ctx.finish_ok(r) and len(nacks_for(s, k)) >= 1, "%r, NACK %d x%d" % (r, k, len(nacks_for(s, k)))
+
+ 
+
+ 
+
+@test("drop_burst", "5 packets lost in a row -> NACKs rate-limited (<=2 in first second) -> completes", installs=True)
+
+async def t_drop_burst(ctx):
+
+    k = 5
+
+    s, r = await full_mode0(ctx, inject=lambda n, f: [] if k <= n < k + 5 else [f])
+
+    times = nacks_for(s, k)
+
+    burst = len([t for t in times if times and t - times[0] < 0.95])
+
+    return ctx.finish_ok(r) and 1 <= burst <= 2, "%r, NACK %d: %d in first second" % (r, k, burst)
+
+ 
+
+ 
+
+@test("bad_crc16", "one packet damaged (bad CRC-16) -> NACK -> resend -> completes", installs=True)
+
+async def t_bad_crc16(ctx):
+
+    k = 4
+
+ 
+
+    def inj(n, f):
+
+        if n != k:
+
+            return [f]
+
+        b = bytearray(f)
+
+        b[HEADER + 10] ^= 0xFF
+
+        return [bytes(b)]
+
+    s, r = await full_mode0(ctx, inject=inj)
+
+    return ctx.finish_ok(r) and len(nacks_for(s, k)) >= 1, "%r, NACK %d x%d" % (r, k, len(nacks_for(s, k)))
+
+ 
+
+ 
+
+@test("duplicate", "every 5th packet sent twice -> dropped silently, no NACK -> completes", installs=True)
+
+async def t_duplicate(ctx):
+
+    s, r = await full_mode0(ctx, inject=lambda n, f: [f, f] if n % 5 == 0 else [f])
+
+    return ctx.finish_ok(r) and not s.nacks, "%r, NACKs %d (want 0)" % (r, len(s.nacks))
+
+ 
+
+ 
+
+@test("reorder", "packets 6 and 7 swapped -> NACK 6 -> completes", installs=True)
+
+async def t_reorder(ctx):
+
+    s = ctx.session()
+
+    bad = await s.start(ctx.data, 0, crc=ctx.file_crc())
+
+    if bad:
+
+        return False, repr(bad)
+
+    p = ctx.payload()
+
+    extra = packet(7, ctx.data[7 * p:8 * p])
+
+    r = await s.stream_mode0(ctx.data, p, pace=ctx.args.pace_ms / 1000,
+
+                             inject=lambda n, f: [extra, f] if n == 6 else [f])
+
+    return ctx.finish_ok(r) and len(nacks_for(s, 6)) >= 1, "%r, NACK 6 x%d" % (r, len(nacks_for(s, 6)))
+
+ 
+
+ 
+
+@test("last_lost", "last packet lost -> 03 25 25 answered NACK <last> -> resend -> completes", installs=True)
+
+async def t_last_lost(ctx):
+
+    p = None
+
+    s = ctx.session()
+
+    bad = await s.start(ctx.data, 0, crc=ctx.file_crc())
+
+    if bad:
+
+        return False, repr(bad)
+
+    p = ctx.payload()
+
+    last = (len(ctx.data) + p - 1) // p - 1
+
+    r = await s.stream_mode0(ctx.data, p, pace=ctx.args.pace_ms / 1000,
+
+                             inject=lambda n, f: [] if n == last else [f])
+
+    return ctx.finish_ok(r) and len(nacks_for(s, last)) >= 1, "%r, NACK %d x%d" % (r, last, len(nacks_for(s, last)))
+
+ 
+
+ 
+
+@test("bad_frames", "short / truncated / garbage frames in the stream -> ignored or NACKed -> completes", installs=True)
+
+async def t_bad_frames(ctx):
+
+    rnd = random.Random(1)
+
+ 
+
+    def inj(n, f):
+
+        if n == 3:
+
+            return [b"\x07\x00\x24\x03\x00\x00\x00", f]                    # length 7 < 8
+
+        if n == 6:
+
+            return [f[:300], 0.6, f]                                        # cut frame, gap > 500 ms
+
+        if n == 9:
+
+            return [bytes(rnd.getrandbits(8) for _ in range(100)), f]       # garbage
+
+        if n == 12:
+
+            b = bytearray(f)
+
+            b[0] = (b[0] + 5) & 0xFF                                         # wrong length field
+
+            return [bytes(b), f]
+
+        return [f]
+
+    s, r = await full_mode0(ctx, inject=inj)
+
+    return ctx.finish_ok(r), "%r, NACKs %s" % (r, sorted(set(k for _, k in s.nacks)))
+
+ 
+
+ 
+
+@test("variable_size", "random payload size 1..502 per packet -> completes", installs=True)
+
+async def t_variable(ctx):
+
+    rnd = random.Random(2)
+
+    limit = ctx.payload()
+
+    sizes, total = [], 0
+
+    while total < len(ctx.data):
+
+        sizes.append(rnd.randint(1, limit))
+
+        total += sizes[-1]
+
+    s, r = await full_mode0(ctx, payload=sizes)
+
+    return ctx.finish_ok(r), repr(r)
+
+ 
+
+ 
+
+@test("small_mtu", "175-byte payload (phone with MTU 185) -> completes", installs=True)
+
+async def t_small(ctx):
+
+    s, r = await full_mode0(ctx, payload=175)
+
+    return ctx.finish_ok(r), repr(r)
+
+ 
+
+ 
+
+def resume_report(s, r, k, total):
+
+    """Resend count after a gap at packet k: go-back-N resends k and whatever was in flight."""
+
+    extra = r.sent - total if hasattr(r, "sent") else None
+
+    return extra, "%r, NACK %d x%d, extra frames %s" % (r, k, len(nacks_for(s, k)), extra)
+
+ 
+
+ 
+
+def total_packets(ctx):
+
+    p = ctx.payload()
+
+    return (len(ctx.data) + p - 1) // p
+
+ 
+
+ 
+
+@test("drop_mid", "packet in the middle lost -> NACK <that packet> -> resend from it only -> completes", installs=True)
+
+async def t_drop_mid(ctx):
+
+    total = total_packets(ctx)
+
+    k = total // 2
+
+    s, r = await full_mode0(ctx, inject=lambda n, f: [] if n == k else [f])
+
+    extra, msg = resume_report(s, r, k, total)
+
+    first_nack = [n for _, n in s.nacks][:1]
+
+    ok = ctx.finish_ok(r) and first_nack == [k] and extra is not None and 0 <= extra <= 3
+
+    return ok, msg
+
+ 
+
+ 
+
+@test("pause_resume", "app stops sending mid-transfer for 3 s -> NACK <next> every ~1 s -> resume from it -> completes",
+
+      installs=True)
+
+async def t_pause_resume(ctx):
+
+    total = total_packets(ctx)
+
+    k = total // 3
+
+    s, r = await full_mode0(ctx, inject=lambda n, f: [3.0] if n == k else [f])
+
+    extra, msg = resume_report(s, r, k, total)
+
+    n_k = len(nacks_for(s, k))
+
+    ok = ctx.finish_ok(r) and 2 <= n_k <= 4 and extra == 0
+
+    return ok, msg + " (want 2-4 NACKs, 0 extra)"
+
+ 
+
+ 
+
+@test("pause_9s", "app stops for 9 s (just inside the 10 s abort) -> still resumes -> completes", installs=True)
+
+async def t_pause_9s(ctx):
+
+    total = total_packets(ctx)
+
+    k = total // 4
+
+    s, r = await full_mode0(ctx, inject=lambda n, f: [9.0] if n == k else [f])
+
+    extra, msg = resume_report(s, r, k, total)
+
+    return ctx.finish_ok(r) and extra == 0, msg
+
+ 
+
+ 
+
+@test("skip_and_pause", "packet lost, then app stops (waits) -> charger keeps NACKing -> resend -> completes",
+
+      installs=True)
+
+async def t_skip_and_pause(ctx):
+
+    total = total_packets(ctx)
+
+    k = total // 2
+
+    s, r = await full_mode0(ctx, inject=lambda n, f: [] if n == k else ([f, 3.0] if n == k + 1 else [f]))
+
+    extra, msg = resume_report(s, r, k, total)
+
+    return ctx.finish_ok(r) and len(nacks_for(s, k)) >= 1 and extra is not None and extra <= 2, msg
+
+ 
+
+ 
+
+@test("nack_lost_stream", "packet lost and its first NACK lost while app keeps streaming -> repeat NACK ~1 s later -> completes",
+
+      installs=True)
+
+async def t_nack_lost_stream(ctx):
+
+    total = total_packets(ctx)
+
+    k = total // 2
+
+    s = ctx.session()
+
+    bad = await s.start(ctx.data, 0, crc=ctx.file_crc())
+
+    if bad:
+
+        return False, repr(bad)
+
+    r = await s.stream_mode0(ctx.data, ctx.payload(), pace=ctx.args.pace_ms / 1000, ignore_nacks=1,
+
+                             inject=lambda n, f: [] if n == k else [f])
+
+    extra, msg = resume_report(s, r, k, total)
+
+    times = nacks_for(s, k)
+
+    gap = round(times[1] - times[0], 2) if len(times) >= 2 else None
+
+    ok = ctx.finish_ok(r) and len(times) >= 2
+
+    return ok, msg + ", repeat after %s s" % gap
+
+ 
+
+ 
+
+@test("nack_lost_pause", "app paused and misses the first 2 NACKs -> acts on the 3rd -> completes", installs=True)
+
+async def t_nack_lost_pause(ctx):
+
+    total = total_packets(ctx)
+
+    k = total // 3
+
+    s = ctx.session()
+
+    bad = await s.start(ctx.data, 0, crc=ctx.file_crc())
+
+    if bad:
+
+        return False, repr(bad)
+
+    r = await s.stream_mode0(ctx.data, ctx.payload(), pace=ctx.args.pace_ms / 1000, ignore_nacks=2,
+
+                             inject=lambda n, f: [4.0] if n == k else [f])
+
+    extra, msg = resume_report(s, r, k, total)
+
+    return ctx.finish_ok(r) and len(nacks_for(s, k)) >= 3, msg
+
+ 
+
+ 
+
+@test("fast_pace", "10 ms between packets (stress the module / queue) -> completes, maybe with NACKs", installs=True)
+
+async def t_fast(ctx):
+
+    s, r = await full_mode0(ctx, pace=0.010)
+
+    return ctx.finish_ok(r), "%r, NACKs %d" % (r, len(s.nacks))
+
+ 
+
+ 
+
+@test("mode1", "old acked protocol (mode 1) full update -> completes", installs=True)
+
+async def t_mode1(ctx):
+
+    if len(ctx.data) % 4:
+
+        return False, "skipped: mode 1 frames carry 248 or 4 bytes, the file size %d is not a multiple of 4" % len(ctx.data)
+
+    s = ctx.session()
+
+    bad = await s.start(ctx.data, 1, crc=ctx.file_crc())
+
+    if bad:
+
+        return False, repr(bad)
+
+    r = await s.stream_mode1(ctx.data)
+
+    if ctx.link.connected:
+
+        await s.set_mode(0)            # no reboot (--no-install / failure): back to mode 0; a reboot resets it anyway
+
+    return ctx.finish_ok(r), repr(r)
+
+ 
+
+ 
+
+@test("normal", "plain mode 0 update -> 24 24 24 and reboot", installs=True)
+
+async def t_normal(ctx):
+
+    s, r = await full_mode0(ctx)
+
+    return ctx.finish_ok(r) and not s.nacks, "%r, NACKs %d" % (r, len(s.nacks))
+
+ 
+
+ 
+
+@test("charging", "arm while a charging session is on -> FF FF FF FF (start charging first)", manual=True)
+
+async def t_charging(ctx):
+
+    s = ctx.session()
+
+    a = await s.arm()
+
+    return a is False, "arm -> %s (want refused)" % ("armed" if a else "refused" if a is False else "no reply")
+
+ 
+
+ 
+
+async def settle(ctx, seconds):
+
+    """Let the charger fall back to idle after a test that left it mid-update."""
+
+    ctx.log("settling %d s" % seconds)
+
+    await asyncio.sleep(seconds)
+
+    if ctx.link is not None and ctx.link.connected:
+
+        while not ctx.link.rx.empty():
+
+            ctx.link.rx.get_nowait()
+
+ 
+
+ 
+
+async def run_tests(args, log, make_link, data):
+
+    names = [t[0] for t in TESTS]
+
+    if args.case:
+
+        chosen = [c.strip() for c in args.case.split(",") if c.strip()]
+
+        for c in chosen:
+
+            if c not in names:
+
+                raise SystemExit("unknown test %s (see --list)" % c)
+
+    else:
+
+        chosen = [t[0] for t in TESTS if not t[3] or args.charging]
+
+    ctx = Ctx(args, log, make_link, data)
+
+    results = []
+
+    for name, desc, installs, manual, fn in TESTS:
+
+        if name not in chosen:
+
+            continue
+
+        log("=" * 70)
+
+        log("TEST %s: %s" % (name, desc))
+
+        try:
+
+            await ctx.ensure_connected()
+
+            ok, detail = await fn(ctx)
+
+        except Exception as e:
+
+            ok, detail = False, "exception: %r" % e
+
+        log("%s  %s: %s" % ("PASS" if ok else "FAIL", name, detail))
+
+        results.append((name, ok, detail))
+
+        if installs and not args.no_install and ok:
+
+            log("charger installs the image and reboots: waiting up to %d s" % args.reboot_wait)
+
+            if ctx.link is not None:
+
+                await ctx.link.disconnect()
+
+            await asyncio.sleep(args.reboot_pause)
+
+        elif not ok:
+
+            await settle(ctx, 65)                  # covers the 60 s stage watchdog
+
+    log("=" * 70)
+
+    for name, ok, detail in results:
+
+        log("%-14s %s  %s" % (name, "PASS" if ok else "FAIL", detail))
+
+    log("%d / %d passed" % (sum(1 for r in results if r[1]), len(results)))
+
+    if ctx.link is not None:
+
+        await ctx.link.disconnect()
+
+    return all(r[1] for r in results)
+
+ 
+
+ 
+
+# --------------------------------------------------------------------------
+
+# main
+
+# --------------------------------------------------------------------------
+
+async def amain(args):
+
+    log = Log(args.log)
+
+    if args.command == "scan":
+
+        await scan(args.scan_time)
+
+        return True
+
+    if args.command == "test" and args.list:
+
+        for name, desc, installs, manual, _ in TESTS:
+
+            print("%-14s %s%s%s" % (name, desc, "  [installs + reboot]" if installs else "",
+
+                                     "  [manual: run with --charging]" if manual else ""))
+
+        return True
+
+ 
+
+    with open(args.bin, "rb") as f:
+
+        data = f.read()
+
+    log("file %s: %d bytes, CRC-32 %08X" % (os.path.basename(args.bin), len(data), file_crc32(data)))
+
+ 
+
+    if args.sim:
+
+        sim = SimLink(log, args.verbose, charging=args.charging)
+
+ 
+
+        async def make_link():
+
+            return sim
+
+    else:
+
+        address = args.address
+
+        if address is None:
+
+            if not args.name:
+
+                raise SystemExit("give --address or --name")
+
+            log("scanning for '%s'" % args.name)
+
+            address = await find_address(args.name, args.scan_time)
+
+            if address is None:
+
+                raise SystemExit("charger '%s' not found" % args.name)
+
+ 
+
+        async def make_link():
+
+            return BleLink(address, log, args.verbose, fast_conn=not args.default_conn)
+
+ 
+
+    if args.command == "update":
+
+        link = await make_link()
+
+        await link.connect()
+
+        ctx = Ctx(args, log, make_link, data)
+
+        ctx.link = link
+
+        s = Session(link, log)
+
+        bad = await s.start(data, args.mode)
+
+        if bad:
+
+            log("update not started: %r" % bad)
+
+            return False
+
+        if args.mode == 0:
+
+            r = await s.stream_mode0(data, ctx.payload(), pace=args.pace_ms / 1000)
+
+        else:
+
+            r = await s.stream_mode1(data)
+
+        log("result: %r" % r)
+
+        await link.disconnect()
+
+        return r.outcome in ("PASS", "PASS_NO_REPLY")
+
+ 
+
+    return await run_tests(args, log, make_link, data)
+
+ 
+
+ 
+
+def main():
+
+    ap = argparse.ArgumentParser(description="SpinAir BLE firmware update test tool")
+
+    sub = ap.add_subparsers(dest="command", required=True)
+
+    for name in ("scan", "update", "test"):
+
+        p = sub.add_parser(name)
+
+        p.add_argument("--scan-time", type=float, default=8.0)
+
+        p.add_argument("--log", default=None, help="log file (default ble_ota_<time>.log)")
+
+        if name == "scan":
+
+            continue
+
+        p.add_argument("--bin", required=not (name == "test" and "--list" in sys.argv))
+
+        p.add_argument("--address", help="charger BLE address")
+
+        p.add_argument("--name", help="part of the charger's BLE name (used if no --address)")
+
+        p.add_argument("--payload", type=int, default=0, help="mode 0 payload bytes per packet (default 502, cut to fit MTU)")
+
+        p.add_argument("--pace-ms", type=float, default=0.0, help="mode 0 extra gap between packets (default 0)")
+
+        p.add_argument("--default-conn", action="store_true",
+
+                       help="keep the Windows Balanced connection interval (no 15 ms request), for comparison")
+
+        p.add_argument("--sim", action="store_true", help="no charger: use the built-in simulated charger")
+
+        p.add_argument("--charging", action="store_true", help="a charging session is on (enables the 'charging' test)")
+
+        p.add_argument("--verbose", action="store_true", help="log every data frame")
+
+        p.add_argument("--reboot-wait", type=float, default=150.0, help="max wait for the charger after it reboots")
+
+        p.add_argument("--reboot-pause", type=float, default=20.0, help="pause before reconnecting after a reboot")
+
+        if name == "update":
+
+            p.add_argument("--mode", type=int, choices=(0, 1), default=0)
+
+        else:
+
+            p.add_argument("--case", help="comma-separated test names (default: all except manual)")
+
+            p.add_argument("--list", action="store_true", help="list the tests")
+
+            p.add_argument("--no-install", action="store_true",
+
+                           help="send a wrong file CRC-32 in recovery tests: they must end in EE EE, "
+
+                                "nothing is installed and the charger does not reboot (fast runs)")
+
+    args = ap.parse_args()
+
+    if args.command != "scan" and args.log is None and not getattr(args, "list", False):
+
+        args.log = "ble_ota_%s.log" % time.strftime("%Y%m%d_%H%M%S")
+
+    if getattr(args, "sim", False):
+
+        args.reboot_pause = min(args.reboot_pause, 2.5)
+
+    try:
+
+        ok = asyncio.run(amain(args))
+
+    except KeyboardInterrupt:
+
+        ok = False
+
+    sys.exit(0 if ok else 1)
+
+ 
+
+ 
+
+if __name__ == "__main__":
+
+    main()

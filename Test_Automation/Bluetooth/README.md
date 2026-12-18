@@ -5,8 +5,14 @@ Runs on **Windows 10/11 only** (Python 3.12). On another OS it stops with a mess
 Desktop tool for BLE validation of EV charger units: scan for nearby devices, select the
 unit under test, connect / disconnect, and verify the configured GATT characteristics.
 
-**Header:** Software Update, Software No Ack, Firmware Brownout, Brownout No Ack, BLE_APP and
-Info.
+**Header:** Software Update, Software No Ack, Combined Software Update, Firmware Brownout, Brownout No Ack, BLE_APP and Info.
+
+**Software No Ack** sends the firmware with BLE OTA mode 0 (packet number + CRC-16 per packet, the
+charger NACKs a lost packet and the app resends from there). It is a port of the reference script
+`New_No_Ack/Python logic no ack sw update.txt` (`update --mode 0`), in `ble_ate/ota/no_ack.py`: same
+frames, handshake, arm retry, streaming, stale-NACK rule and end handling, and the same 5 s progress
+line in the log. The file is sent as it is (not padded). The gap (default 0 ms) is the script's
+`--pace-ms`. `New_No_Ack/log file.txt` is a reference run (743,064 bytes in 50 s, 14.5 KB/s).
 
 **Current scope:** discovery, connection, GATT verification, a TX/RX terminal, and a
 configurable command library with response parsing, BLE software update, and the Firmware
@@ -218,10 +224,32 @@ Software Update and Firmware Brownout select mode 1 first:
   Filters show retries and failures only, or full packet bytes. Every line, with full
   bytes, also goes to the app log `BLE-ATE.log` (`ble_ate.ota.trace`; turn it off with
   `OTA_TRACE_LOG`).
+- **Progress line units:** the **Units** boxes on the Progress card set how the line under
+  the bar shows sizes (bytes, KB or MB) and speed (B/s, KB/s or kbit/s). The change applies at
+  once. Software Update remembers its choice in config.json. The
+  defaults are `OTA_PROGRESS_SIZE_UNIT` and `OTA_PROGRESS_RATE_UNIT` in `ble_ate/config.py`.
+  KB and MB are 1024-based, like the file size; kbit is 1000 bits.
 - **Gap between data packets** is the minimum time from one packet to the next (default
   50 ms). Each packet still waits for its ACK, so the gap only adds a wait when the ACK comes
   back sooner than that. 0 ms adds no wait.
 - All timeouts and retry counts are `OTA_*` values in `ble_ate/config.py`.
+
+## Combined Software Update
+
+Sends several software files in one run, each with the mechanism it supports. Every file row has:
+
+- **Software name**: your label for the file, shown in the log, trace and report.
+- **Firmware file (.bin)** and **Expected version**: as in Firmware Brownout.
+- **Supports ACK** checkbox. Checked: the ACK mechanism (BLE OTA mode 1, as Software Update; image
+  padded to 4 bytes). Unchecked: the No-ACK mechanism (BLE OTA mode 0, as Software No Ack; file sent
+  as it is).
+
+The files are sent in the order listed and never rotated. After each file the charger reboots, and its
+Software Version (10 AC 52) must match the expected version before the next file is sent. Retries,
+cycles, the packet trace, the PDF report and the Rootline session work as in Firmware Brownout. There
+are two gaps between data packets: one for ACK files (default 50 ms) and one for No-ACK files
+(default 0 ms). Settings are kept in config.json (`tools.BLE-ATE.combined_update`). Code:
+`brownout/runner_combined.py`, `ui/combined_dialog.py`.
 
 ## Firmware Brownout
 
@@ -295,63 +323,14 @@ folder** shows it. The PDF contains:
 Closing the app during a run asks first, then stops the run and saves the report.
 All timings are `BROWNOUT_*` values in `ble_ate/config.py`.
 
-## Software No Ack and Brownout No Ack
+## Firmware Brownout No Ack
 
-**Software No Ack** and **Brownout No Ack** (top right) update the charger with **BLE OTA mode 0**
-(firmware SD 35.32.10.2 / NAND 35.39.5.2 and later). The specification is in `New_No_Ack/`:
-`App_Team_BLE_OTA_Spec.md` (the contract), `BLE_OTA_MODE.pdf` (the firmware team's definition)
-and `4_Validation_Python_BLE_OTA_Guide.md` (Python reference and test cases). **Software Update**
-and **Firmware Brownout** use mode 1, the acked 248-byte frames (see Software update).
-
-Mode 0, in short:
-
-1. `10 AC E7 01 00 00 00 00` selects mode 0; byte 7 of the reply must be `00`. Otherwise an earlier
-   update is still armed: the app waits 12 s and asks again (for up to 72 s).
-2. `10 AC 41 01 …` arms the update. `FF FF FF FF` means busy (charging, or ~10 s after a reboot):
-   retried every 3 s for up to 60 s.
-3. Handshake `03 20 20` → `00 CC`, `0B 00 21 …` (real size and CRC-32, big-endian) → `00 CC`,
-   `03 23 23` → `00 CC 03 40 40`, each within 2 s, else the handshake restarts from `03 20 20`
-   (3 attempts). Then `CC 00 00 00 00` and 200 ms.
-4. Data packets `LL LL 24 NN NN <payload> CC CC` back to back, one write with response at a time.
-   Each carries a packet number and a CRC-16; payload = min(502, MTU − 10), one size per transfer.
-   A good packet gets no reply. The charger NACKs a lost or damaged one (`00 EE NN NN`) and the app
-   resends **from that packet on** (go-back-N). A NACK for the packet just resent is ignored for
-   500 ms (stale).
-5. `03 25 25`: `24 24 24` = file CRC-32 passed, the charger reboots and installs (about 1 minute);
-   `EE EE` = refused; `00 EE NN NN` = resend from NN, then `03 25 25` again. No reply in 6 s: sent
-   again, up to 4 times. A disconnect right after it most likely means it passed: the version
-   read after the reconnect confirms it.
-
-The image is sent as it is: it is not padded. Only the CRC-32 covers the file padded with `FF` to a
-multiple of 4, as the charger computes it. There is no gap setting: the write responses pace the
-transfer (about 51 s for 712 KB at a 15 ms connection interval, about 3 min at Windows' 60 ms).
-All timeouts and retry counts are the documented values, in `ble_ate/ota/protocol_no_ack.py`.
-
-- The packet trace shows every frame with its packet number as sent (from 0, as in the charger's
-  NACKs and serial log). Each go-back-N is a RETRY line; Brownout No Ack counts them as packet retries.
-- `EE EE` at `03 25 25` (the charger received the file and refused it) is a FAIL at once in Brownout
-  No Ack, as a CRC rejection is in Firmware Brownout. Other failures are retried.
-- Brownout No Ack keeps its sequence and cycle count in `config.json`
-  (`tools.BLE-ATE.brownout_no_ack`; the shipped defaults are `data/brownout_no_ack.defaults.json`).
-
-### Validating mode 0 on a charger
-
-`validation/` runs the 27 cases of the validation guide (section 7) with the same sender:
-
-```
-.venv\Scripts\python.exe -m validation.ble_ota_mode0 --address AA:BB:CC:DD:EE:FF --file app.bin
-```
-
-Keep the charger's serial log (Docklight) running. By default the cases that should complete use the
-guide's wrong-CRC trick (section 6): the charger receives the whole file, replies `EE EE` and installs
-nothing; its log's "calculated" CRC must equal the file's CRC-32, which the report prints. `--install`
-installs for real instead. Case 25 installs, and case 27 (arm right after boot) needs to run right after it.
-Case 26 needs a charging session started by hand (`--cases 26 --charging`). After a failed or aborted
-case the run waits 65 s for the charger's watchdog (`--settle`). The report (`.md`) and log go to `logs/`.
-`--simulate` runs the same cases against a simulated charger (`validation/mode0_sim.py`, a model of the
-documents, not of the firmware); `tests/test_no_ack_validation.py` does that on every test run.
-
-Only one update or brownout can run at a time; the others have **Start** disabled.
+The Firmware Brownout with every file sent by BLE OTA mode 0 (as Software No Ack: packet number +
+CRC-16, NACK and resend, the file sent unpadded). The sequence, cycles, rotation to the charger's
+current version, version check, retries, trace, report and session are the same. The gap between data
+packets defaults to 0 ms. An EE EE refusal of the file is a FAIL at once and is not resent. Settings are
+kept in config.json (`tools.BLE-ATE.brownout_no_ack`). Code: `brownout/runner_no_ack.py`,
+`ui/no_ack_brownout_dialog.py`.
 
 ## BLE Command Function
 
@@ -504,7 +483,7 @@ Edit the CSV and re-copy it to change the commands; a test checks the two copies
   - Engineer reset: the window waits for the reboot and reconnect.
   - Start / stop charge (`3C 01` / `3C 10`): the password goes into D4..D7. Digits are sent as a
     uint32 (1234567 → `00 12 D6 87`); type `0x` first to send hex as-is.
-- **FOTA / OTA:** opens Software Update / Software No Ack for the binary, and can send the ARM frame.
+- **FOTA / OTA:** opens Software Update for the binary, and can send the ARM frame.
 - **One request at a time:** the terminal, BLE Command Function and BLE_APP wait for each other.
   Timeouts and gaps come from `data/ble_command_function.json`.
 - **Export values** (log pane) saves every value read as CSV. **Export CSV** saves the frame log.
@@ -516,17 +495,16 @@ portal under Settings.
 
 | What | Where |
 |------|-------|
-| Test runs: Firmware Brownout, Brownout No Ack, All Command Test | `{dataRoot}\BLE-ATE\<YYYY-MM>\BLE-ATE_<charger>_<date>_<time>_UTC+HHMM\`: one session folder per run, with `session.json`, the trace, the PDF or CSV/JSON report |
+| Test runs: Firmware Brownout, All Command Test | `{dataRoot}\BLE-ATE\<YYYY-MM>\BLE-ATE_<charger>_<date>_<time>_UTC+HHMM\`: one session folder per run, with `session.json`, the trace, the PDF or CSV/JSON report |
 | Exports: command log (**Export CSV**), configuration snapshot, BLE_APP values | A short session of its own in the same place, holding just that file (`…_command_log.csv`, `…_config_snapshot.json`, `…_ble_app_values.csv`). Names never collide; nothing is overwritten |
-| Brownout and Brownout No Ack settings | `%APPDATA%\Rootline\config.json`, `tools.BLE-ATE` |
+| Brownout settings | `%APPDATA%\Rootline\config.json`, `tools.BLE-ATE` |
 | Your command list | `%APPDATA%\Rootline\BLE-ATE\commands.json` (the shipped `data/commands.json` is the default) |
 | App log | `%LOCALAPPDATA%\Rootline\Logs\BLE-ATE.log` (Rootline: **Open logs**) |
 
 `{dataRoot}` is the Rootline data folder set in Rootline. Without it no run starts and nothing is
 exported (the app asks for it). Nothing is written in the program folder:
 `data/ble_command_function.json` and the shipped `data/*.json` are read only, and `firmware/` is
-an input. On the first start the old per-PC `data/brownout.json` and `data/brownout_no_ack.json`
-move into `config.json` (renamed `*.migrated`). Old `reports/` and `logs/` folders are left as
+an input. On the first start the old per-PC `data/brownout.json` moves into `config.json` (renamed `*.migrated`). Old `reports/` and `logs/` folders are left as
 they are.
 
 ## Tests
@@ -551,13 +529,10 @@ ble_ate/
   ota/
     protocol.py            mode 1 update packets, CRC-32, chunking, reply stream (pure; BLE_OTA_Protocol.md)
     session.py             mode 1 update: mode → arm → init → file info → data → verify (restart on a lost ACK)
-    protocol_no_ack.py     BLE OTA mode 0 frames, CRC-16 / CRC-32, replies, documented timings (pure)
-    session_no_ack.py      mode 0 procedure: mode → arm → handshake → go-back-N data → 03 25 25
     trace.py               packet events (TX/RX/RETRY/FAIL with address) + failure causes (pure)
   brownout/
     model.py               sequence steps, history/events, report snapshot, version matching (pure)
     runner.py              Firmware Brownout state machine (flash → reconnect → verify → retry)
-    runner_no_ack.py       Firmware Brownout No Ack: the same, sending with BLE OTA mode 0
     report.py              PDF report (ReportLab)
   commands/
     model.py               CommandDefinition + option tables (functions, types, formats)
@@ -593,15 +568,10 @@ ble_ate/
     commands_dialog.py     command editor + Set value prompt
     update_dialog.py       Software Update window: file selection, start/cancel, progress
     brownout_dialog.py     Firmware Brownout window: sequence, cycles, progress, event log, report
-    no_ack_dialogs.py      Software No Ack and Brownout No Ack windows, built on the two above
     packet_trace.py        live TX/RX packet trace panel (Software Update + Firmware Brownout)
     device_model.py        device table model + filter/sort proxy
     widgets.py             Card, Banner, status pill/chip, buttons
     theme.py               colour tokens, palette, stylesheet
-validation/                BLE OTA mode 0 validation (4_Validation_Python_BLE_OTA_Guide.md section 7)
-  ble_ota_mode0.py         command line: run the cases on a charger (bleak) or --simulate; .md report
-  mode0_cases.py           the 27 cases, fault injection, the guide's 5.2 primitives
-  mode0_sim.py             simulated charger (the documents' charger rules), time-scaled
 ```
 
 ### Threading model

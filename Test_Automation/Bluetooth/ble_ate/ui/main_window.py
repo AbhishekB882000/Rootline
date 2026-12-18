@@ -34,6 +34,7 @@ from .. import config, rootline
 from ..ble_controller import BleController
 from ..brownout.model import BrownoutState
 from ..brownout.runner import BrownoutRunner
+from ..brownout.runner_combined import CombinedUpdateRunner
 from ..brownout.runner_no_ack import NoAckBrownoutRunner
 from ..commands.model import CommandDefinition
 from ..commands.runner import CommandResult, CommandRunner
@@ -43,11 +44,13 @@ from ..firmware import FirmwareImage, format_size
 from ..ota.protocol import pad_image
 from ..models import CharacteristicCheck, ConnectionState, DeviceInfo, ServiceInfo
 from .brownout_dialog import BrownoutDialog
+from .combined_dialog import CombinedUpdateDialog
+from .no_ack_brownout_dialog import NoAckBrownoutDialog
 from .commands_dialog import SetValueDialog
 from .device_model import DeviceFilterProxy, DeviceTableModel
 from .info_dialog import STATE_TONES, InfoDialog
-from .no_ack_dialogs import NoAckBrownoutDialog, NoAckUpdateDialog
 from .terminal import TerminalPanel
+from .no_ack_dialog import NoAckUpdateDialog
 from .update_dialog import UpdateDialog
 from .widgets import Banner, Card, ToneLabel, fit_to_screen, make_button, muted_label
 
@@ -96,9 +99,16 @@ class MainWindow(QMainWindow):
         self._brownout_runner = BrownoutRunner(controller, self._runner, lambda: self._commands, self)
         self._brownout_runner.state_changed.connect(self._on_brownout_state)
         self._brownout = BrownoutDialog(self._brownout_runner, self)
+        self._combined_runner = CombinedUpdateRunner(controller, self._runner, lambda: self._commands, self)
+        self._combined_runner.state_changed.connect(self._on_combined_state)
+        self._combined = CombinedUpdateDialog(self._combined_runner, self)
         self._brownout_no_ack_runner = NoAckBrownoutRunner(controller, self._runner, lambda: self._commands, self)
         self._brownout_no_ack_runner.state_changed.connect(self._on_brownout_no_ack_state)
         self._brownout_no_ack = NoAckBrownoutDialog(self._brownout_no_ack_runner, self)
+        # Sequence automations: each owns the charger while it runs (window, runner, name).
+        self._automations = ((self._brownout, self._brownout_runner, "Firmware Brownout"),
+                             (self._brownout_no_ack, self._brownout_no_ack_runner, "Firmware Brownout No Ack"),
+                             (self._combined, self._combined_runner, "Combined Software Update"))
         self._ble_app = BleAppWindow(controller, self._ble_app_blocker, self,
                                      open_update=self._update.open_window,
                                      open_update_no_ack=self._update_no_ack.open_window)
@@ -164,16 +174,20 @@ class MainWindow(QMainWindow):
                              "first on firmware 35.32.10.1 or later")
         update.clicked.connect(self._update.open_window)
         update_no_ack = make_button("⇪  Software No Ack", "header",
-                                    "Software update with BLE OTA mode 0: packet number + CRC, NACK and "
-                                    "resend (firmware SD 35.32.10.2 / NAND 35.39.5.2 or later)")
+                                    "Software update with BLE OTA mode 0: packet number + CRC-16, NACK and "
+                                    "resend (as the reference script)")
         update_no_ack.clicked.connect(self._update_no_ack.open_window)
+        combined = make_button("⇉  Combined Software Update", "header",
+                               "Send several software files in order; each file is marked ACK (BLE OTA mode 1) "
+                               "or No-ACK (mode 0) and sent with that mechanism, then its version is verified")
+        combined.clicked.connect(self._combined.open_window)
         brownout = make_button("⟳  Firmware Brownout", "header",
                                "Flash a firmware sequence for N cycles and verify each version "
                                "(BLE OTA mode 1, acked)")
         brownout.clicked.connect(self._brownout.open_window)
         brownout_no_ack = make_button("⟳  Brownout No Ack", "header",
-                                      "Firmware Brownout with BLE OTA mode 0 (firmware SD 35.32.10.2 / "
-                                      "NAND 35.39.5.2 or later)")
+                                      "Flash a firmware sequence for N cycles and verify each version "
+                                      "(BLE OTA mode 0, no ack: NACK and resend)")
         brownout_no_ack.clicked.connect(self._brownout_no_ack.open_window)
         ble_app = make_button("BLE_APP", "header",
                               "The Engineer app's BLE commands (App_Implementation/ENGINEER_BLE_COMMANDS.md): "
@@ -189,6 +203,7 @@ class MainWindow(QMainWindow):
         layout.addWidget(self._pill)
         layout.addWidget(update)
         layout.addWidget(update_no_ack)
+        layout.addWidget(combined)
         layout.addWidget(brownout)
         layout.addWidget(brownout_no_ack)
         layout.addWidget(ble_app)
@@ -382,9 +397,9 @@ class MainWindow(QMainWindow):
             return
         self._update_target = self._update_no_ack
         # Mode 0 sends the file as it is (no FF padding): the charger pads it only for the CRC-32.
-        self._log("INFO", f"Starting firmware update (BLE OTA mode 0) with {image.path} "
+        self._log("INFO", f"Starting firmware update (Software No Ack, mode 0) with {image.path} "
                           f"(CRC32 0x{image.crc32:08X}).")
-        self._controller.start_update_no_ack(image.data)
+        self._controller.start_update_no_ack(image.data, gap_s=self._update_no_ack.gap_s)
 
     def _prepare_image(self, image: FirmwareImage) -> bytes:
         data = pad_image(image.data, config.OTA_PAD_TO)
@@ -419,11 +434,11 @@ class MainWindow(QMainWindow):
         self._terminal.append_error(f"Firmware update {'complete' if ok else 'failed'}: {message}")
         self._banner.show_message(f"Firmware update {'complete' if ok else 'failed'}: {message}",
                                   "success" if ok else "danger")
-        if not ok or self._brownout_runner.running or self._brownout_no_ack_runner.running:
-            return  # the brownout reads and checks the version itself
+        if not ok or any(runner.running for _, runner, _ in self._automations):
+            return  # the brownout / combined update reads and checks the version itself
         if self._update_target is self._update_no_ack:
-            # Mode 0: 24 24 24 comes 0.5 s before the charger resets, so the link may still be up
-            # here. Read the version once it is back (App spec 6.6: reconnect after about 50 s).
+            # 24 24 24 comes just before the charger resets, so the link may still be up here: read the
+            # version once it is back.
             self._verify_after_reconnect = True
             self._update_target.set_verification(
                 "Waiting for the charger to install the firmware and reconnect (about 1 minute). If it "
@@ -461,6 +476,10 @@ class MainWindow(QMainWindow):
     def _on_brownout_no_ack_state(self, state: BrownoutState) -> None:
         self._on_any_brownout_state(state, "Firmware Brownout No Ack", self._update_no_ack)
 
+    @Slot(object)
+    def _on_combined_state(self, state: BrownoutState) -> None:
+        self._on_any_brownout_state(state, "Combined Software Update", self._update)
+
     def _on_any_brownout_state(self, state: BrownoutState, name: str, window: UpdateDialog) -> None:
         if state.running:
             self._update_target = window
@@ -471,8 +490,7 @@ class MainWindow(QMainWindow):
     def _sync_update_locks(self) -> None:
         """Only one update or brownout can use the charger: lock the Start of all the others."""
         updates = ((self._update, "Software Update"), (self._update_no_ack, "Software No Ack"))
-        brownouts = ((self._brownout, self._brownout_runner, "Firmware Brownout"),
-                     (self._brownout_no_ack, self._brownout_no_ack_runner, "Firmware Brownout No Ack"))
+        brownouts = self._automations
         brownout = next((name for _, runner, name in brownouts if runner.running), None)
         update = next((name for window, name in updates if window.running), None)
         for window, name in updates:
@@ -636,8 +654,8 @@ class MainWindow(QMainWindow):
         self._info.set_connection(state, device)
         self._update.set_connection(state, device)
         self._update_no_ack.set_connection(state, device)
-        self._brownout.set_connection(state, device)
-        self._brownout_no_ack.set_connection(state, device)
+        for window, _, _ in self._automations:
+            window.set_connection(state, device)
         self._ble_app.set_connection(state, device)
         self._refresh_controls()
 
@@ -650,8 +668,9 @@ class MainWindow(QMainWindow):
             return "A terminal command is waiting for its response."
         if self._update.running or self._update_no_ack.running:
             return "A firmware update is running."
-        if self._brownout_runner.running or self._brownout_no_ack_runner.running:
-            return "A firmware brownout is running."
+        running = next((name for _, runner, name in self._automations if runner.running), None)
+        if running:
+            return f"{running} is running."
         return ""
 
     def _refresh_controls(self) -> None:
@@ -707,7 +726,7 @@ class MainWindow(QMainWindow):
         return None
 
     def closeEvent(self, event: QCloseEvent) -> None:  # noqa: N802 - Qt override
-        running = next((runner.automation_name for runner in (self._brownout_runner, self._brownout_no_ack_runner)
+        running = next((runner.automation_name for _, runner, _ in self._automations
                         if runner.running), None)
         if not self._shut_down and running:
             answer = QMessageBox.question(
@@ -726,8 +745,8 @@ class MainWindow(QMainWindow):
             self._update.close()
             self._update_no_ack.close()
             self._ble_app.close()
-            self._brownout.shutdown()
-            self._brownout_no_ack.shutdown()
+            for window, _, _ in self._automations:
+                window.shutdown()
             QApplication.processEvents()
             self._controller.shutdown()
         super().closeEvent(event)

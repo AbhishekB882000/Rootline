@@ -263,6 +263,10 @@ hotspot setting), `cfg.ocpp_cpid` (empty = the charger's own ID, else its serial
     and the tunnel closes when the run ends. Only the charger under test (its serial and charge
     point ID) is accepted; the address is new for every run. There is no secret path: the firmware
     ignores the OCPP path setting and always dials `/ocpp/<charge point ID>`.
+    EVAC gives the charger the new address only once public DNS resolves it (up to 5 min, checked
+    over HTTPS with Google and Cloudflare DNS). A charger that asks too early gets "not found", and
+    its mobile operator can keep that answer for minutes (bench 2026-12-16: 3 min of `Host name
+    resolution failed` in the UART log, so TC_02 missed its 180 s OCPP wait).
 
   The tunnel is TLS (`wss`): the charger firmware must accept the tunnel's public certificate. If it
   does not, OCPP never connects; use a `ws://` port forward instead. The OCPP server name must fit
@@ -319,7 +323,9 @@ setup dialog. The choice is saved as `cfg.net_mode` in the profile. Only the sel
      - status, once.
 
    The PC and the charger use the same client certificate. If the broker refuses the PC
-   (`Quota exceeded`), the RMS row says so.
+   (`Quota exceeded`), the RMS row says so. That is a test setup problem, not the charger's: the RMS
+   values are not compared, and TC_02 ends as ERROR (judge `setup_ok`), not FAIL, unless something
+   else fails. The fix is a monitoring certificate of EVAC's own in `instruments.rms`.
    Each step's BLE / OCPP / RMS reading waits for the charger to settle first. The limits are in
    `config/sync_map.json` `session`:
    - After an IO card change: at least `ev_settle_s` (3 s).

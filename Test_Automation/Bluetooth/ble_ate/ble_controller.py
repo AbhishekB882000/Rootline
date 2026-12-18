@@ -32,10 +32,9 @@ from .gatt import snapshot_services, verify_characteristics
 from .models import CharacteristicCheck, ConnectionState, DeviceInfo
 from .ota import protocol
 from .ota import trace
-from .ota import protocol_no_ack
+from .ota import no_ack
+from .ota.no_ack import NoAckUpdateError, NoAckUpdateSession
 from .ota.session import UpdateError, UpdateSession, UpdateSettings
-from .ota.session_no_ack import CAUSES as NO_ACK_CAUSES
-from .ota.session_no_ack import NoAckUpdateError, NoAckUpdateSession
 from .ota.trace import PacketEvent
 
 logger = logging.getLogger(__name__)
@@ -90,6 +89,9 @@ class BleController(QObject):
         self._update_task: asyncio.Task[Any] | None = None
         self._update_session: UpdateSession | NoAckUpdateSession | None = None
         self._update_abort_reason = ""
+        # Windows "throughput optimized" (15 ms) request, held for the whole connection: the
+        # update speed is set by the connection interval (60 ms: ~6 KB/s, 15 ms: ~13 KB/s).
+        self._link_request: Any = None
 
         self._thread.start()
 
@@ -122,10 +124,10 @@ class BleController(QObject):
         """
         self._submit(self._run_update(image, packet_retries, gap_s))
 
-    def start_update_no_ack(self, image: bytes) -> None:
-        """Send a firmware image with BLE OTA mode 0 (packet number + CRC-16, NACK, go-back-N;
-        New_No_Ack/App_Team_BLE_OTA_Spec.md). ``image`` is the file as it is: not padded."""
-        self._submit(self._run_update_no_ack(image))
+    def start_update_no_ack(self, image: bytes, gap_s: float = 0.0) -> None:
+        """Software No Ack: BLE OTA mode 0, as the reference script (ota/no_ack.py). ``image`` is the
+        file as it is (not padded); ``gap_s`` is an extra wait after each data packet."""
+        self._submit(self._run_update_no_ack(image, gap_s))
 
     def cancel_update(self) -> None:
         self._submit(self._cancel_update("Cancelled by the operator."))
@@ -279,6 +281,9 @@ class BleController(QObject):
         self._reconnect_address = address if config.AUTO_RECONNECT else None
         self._set_state(ConnectionState.CONNECTED, address)
         self._emit_log("SUCCESS", f"Connected to {address}.")
+        if config.OTA_FAST_LINK:
+            self._release_fast_link()
+            self._link_request = await self._request_fast_link(client)
         checks = self._discover_gatt(client)
         if checks is not None:
             await self._prepare_io(client, checks)
@@ -465,11 +470,10 @@ class BleController(QObject):
         self._emit_log("INFO", f"Firmware update started: {len(image):,} bytes in "
                                f"{session.packet_count:,} packets (link write size {max_write} bytes).")
         self.update_started.emit(len(image), protocol.BLOCK_SIZE)
-        link_request: Any = None
         started = time.monotonic()
         try:
             if config.OTA_FAST_LINK:
-                link_request = await self._request_fast_link(client)
+                await self._ensure_fast_link(client)
             started = time.monotonic()
             confirmed = await session.run()
         except asyncio.CancelledError:
@@ -501,11 +505,8 @@ class BleController(QObject):
         finally:
             self._update_session = None
             self._update_task = None
-            self._release_fast_link(link_request)
 
-    async def _run_update_no_ack(self, image: bytes) -> None:
-        """Software No Ack: BLE OTA mode 0 (ota/session_no_ack.py). Kept apart from _run_update, so
-        the ACK update (Software Update, Firmware Brownout) is not affected by it."""
+    async def _run_update_no_ack(self, image: bytes, gap_s: float) -> None:
         client, char = self._client, self._tx_char
         if self._update_task is not None:
             self._emit_log("WARNING", "A firmware update is already running.")
@@ -513,71 +514,65 @@ class BleController(QObject):
         if client is None or char is None or not client.is_connected:
             self.update_finished.emit(False, "Not connected to a charger with a usable TX characteristic.")
             return
-        # App spec 2: the write characteristic takes write with response only; each write's
-        # response is what paces the transfer.
-        if "write" not in char.properties:
-            self.update_finished.emit(False, (
-                f"Mode 0 needs write with response on {char.uuid}; it only offers "
-                f"{', '.join(char.properties) or 'nothing'}."))
-            return
         mtu = client.mtu_size
-        payload = protocol_no_ack.payload_for_mtu(mtu)  # one size for the whole transfer
+        payload = no_ack.payload_for_mtu(mtu)
+        # As the script: write without response only if the characteristic offers it. This charger's
+        # offers write with response only (data sent without response is dropped: checked 2026-12-17).
+        response = "write-without-response" not in char.properties
+
+        async def write(frame: bytes) -> None:
+            c, ch = self._client, self._tx_char
+            if c is None or ch is None or not c.is_connected:
+                raise ConnectionError("The connection to the charger was lost.")
+            await c.write_gatt_char(ch, frame, response=response)
+
         try:
-            session = NoAckUpdateSession(
-                image, self._update_write,
-                on_stage=self._on_update_stage,
-                on_progress=self.update_progress.emit,
-                on_log=self._emit_log,
-                on_packet=self._on_update_packet,
-                payload=payload,
-            )
+            session = NoAckUpdateSession(image, write, payload=payload, gap_s=gap_s,
+                                         on_stage=self._on_update_stage,
+                                         on_progress=self.update_progress.emit,
+                                         on_log=self._emit_log, on_packet=self._on_update_packet)
         except ValueError as exc:
             self.update_finished.emit(False, str(exc))
             return
         self._update_task = asyncio.current_task()
         self._update_abort_reason = ""
         self._update_session = session
-        self._emit_log("INFO", f"Firmware update (mode 0) started: {len(image):,} bytes in "
-                               f"{session.packet_count:,} packets of {payload} bytes (MTU {mtu}).")
+        self._emit_log("INFO", f"Firmware update (Software No Ack, mode 0) started: {len(image):,} bytes in "
+                               f"{session.packet_count:,} packets of {payload} bytes (MTU {mtu}, write "
+                               f"{'with' if response else 'without'} response), gap {gap_s * 1000:g} ms.")
         self.update_started.emit(len(image), payload)
-        link_request: Any = None
-        started = time.monotonic()
         try:
             if config.OTA_FAST_LINK:
-                link_request = await self._request_fast_link(client)
-            started = time.monotonic()
+                await self._ensure_fast_link(client)
             confirmed = await session.run()
         except asyncio.CancelledError:
             reason = self._update_abort_reason or "Cancelled."
-            cause = NO_ACK_CAUSES["LINK_LOST" if "lost" in reason.lower() else "CANCELLED"]
-            session.report_failure(f"Update stopped: {reason}", cause)
+            session.report_failure(f"Update stopped: {reason}")
             self._emit_log("WARNING", f"Firmware update stopped: {reason}")
-            self.update_finished.emit(False, f"{reason} {cause}.")
-        except NoAckUpdateError as exc:  # the session has already reported it as a FAIL event
+            self.update_finished.emit(False, f"{reason} The charger aborts after 10 s without data and "
+                                             "keeps its firmware.")
+        except NoAckUpdateError as exc:
             self._emit_log("ERROR", f"Firmware update failed: {exc}")
             self.update_finished.emit(False, str(exc))
         except Exception as exc:  # noqa: BLE001 - reported to the operator
             message = describe_error(exc)
-            session.report_failure(f"Write failed: {message}", NO_ACK_CAUSES["WRITE_FAILED"])
+            session.report_failure(f"Write failed: {message}")
             self._emit_log("ERROR", f"Firmware update failed: {message}")
-            self.update_finished.emit(False, f"{message} {NO_ACK_CAUSES['WRITE_FAILED']}.")
+            self.update_finished.emit(False, f"Write failed: {message}")
         else:
-            elapsed = time.monotonic() - started
-            rate = len(image) / elapsed / 1024 if elapsed > 0 else 0.0
-            sent = f"Firmware sent in {elapsed:.0f} s ({rate:.1f} KB/s)"
+            st = session.stats
+            sent = f"Firmware sent in {st.seconds:g} s ({st.kb_per_s:g} KB/s, {st.rewinds} resend(s))"
             if confirmed:
-                message = (f"{sent}; the charger replied 24 24 24 (file CRC-32 passed) and is rebooting "
-                           f"to install it (about {protocol_no_ack.INSTALL_TIME_S:g} s).")
+                message = (f"{sent}; the charger replied 24 24 24 (file CRC-32 passed) and is rebooting to "
+                           f"install it (about {no_ack.INSTALL_TIME_S:g} s).")
             else:
-                message = (f"{sent}; the charger disconnected right after 03 25 25 without replying. It "
-                           "most likely passed and is installing: confirm the software version once it "
-                           "reconnects.")
+                message = (f"{sent}; the charger disconnected right after 03 25 25 without replying. It most "
+                           "likely passed and is installing: confirm the software version once it reconnects.")
             self._emit_log("SUCCESS" if confirmed else "WARNING", message)
             self.update_finished.emit(True, message)
         finally:
             self._update_session = None
             self._update_task = None
-            self._release_fast_link(link_request)
 
     async def _request_fast_link(self, client: BleakClient) -> Any:
         """Ask Windows for the shortest connection interval (the phone app's
@@ -603,15 +598,41 @@ class BleController(QObject):
                                           f"keeping the {before:g} ms connection interval.")
                 request.close()
                 return None
-            await asyncio.sleep(config.OTA_FAST_LINK_SETTLE_S)  # let the link renegotiate
-            after = device.get_connection_parameters().connection_interval * 1.25
+            # Let the link renegotiate (ble_ota_tool.py waits 1 s); stop early once it has.
+            after = before
+            deadline = time.monotonic() + config.OTA_FAST_LINK_SETTLE_S
+            while time.monotonic() < deadline:
+                await asyncio.sleep(0.1)
+                after = device.get_connection_parameters().connection_interval * 1.25
+                if after <= config.OTA_FAST_LINK_TARGET_MS:
+                    break
         except Exception as exc:  # noqa: BLE001 - the update still works at the default speed
             self._emit_log("WARNING", f"Could not request a faster link: {describe_error(exc)}")
             return None
-        self._emit_log("INFO", f"Connection interval {before:g} ms → {after:g} ms for the update.")
+        level = "INFO" if after <= config.OTA_FAST_LINK_TARGET_MS else "WARNING"
+        self._emit_log(level, f"Connection interval {before:g} ms → {after:g} ms (throughput optimized requested).")
         return request
 
-    def _release_fast_link(self, request: Any) -> None:
+    async def _ensure_fast_link(self, client: BleakClient) -> None:
+        """Before an update: the request made at connect should be in force. If the interval is still
+        slow (request refused or dropped), ask again once."""
+        interval = self._connection_interval_ms(client)
+        if interval is not None and interval <= config.OTA_FAST_LINK_TARGET_MS:
+            self._emit_log("INFO", f"Connection interval {interval:g} ms for the update.")
+            return
+        self._release_fast_link()
+        self._link_request = await self._request_fast_link(client)
+
+    @staticmethod
+    def _connection_interval_ms(client: BleakClient) -> float | None:
+        device = getattr(getattr(client, "_backend", None), "_requester", None)
+        try:
+            return device.get_connection_parameters().connection_interval * 1.25
+        except Exception:  # noqa: BLE001 - not on Windows, or not readable
+            return None
+
+    def _release_fast_link(self) -> None:
+        request, self._link_request = self._link_request, None
         if request is None:
             return
         with contextlib.suppress(Exception):
@@ -656,6 +677,7 @@ class BleController(QObject):
 
         # Clearing _client first marks the coming disconnect callback as expected.
         self._client = None
+        self._release_fast_link()
         self._tx_char = None
         self._set_state(ConnectionState.DISCONNECTING, client.address)
         self._emit_log("INFO", f"Disconnecting from {client.address}…")
@@ -676,6 +698,7 @@ class BleController(QObject):
         if client is not self._client:
             return  # expected: user disconnect, or a failed/cancelled attempt
         self._client = None
+        self._release_fast_link()
         self._tx_char = None
         address = client.address
         session = self._update_session

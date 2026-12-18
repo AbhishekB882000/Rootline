@@ -63,7 +63,7 @@
             <label class="stack" id="host-field" hidden>Network the charger is on <select id="charger-host"></select></label>
           </div>
           <div id="sim-setup" hidden>
-            <p class="meta">A charger on a SIM can't reach this PC directly. A public address sends its traffic here through the free relay <code>bore.pub</code>. It isn't encrypted, and anyone who finds the address can reach the charger port, so close it when you're done. This screen is never exposed.</p>
+            <p class="meta">A charger on a SIM can't reach this PC directly. A public address sends its traffic here through the free relay <code>bore.pub</code> (<code>ws://</code>), or through a Cloudflare quick tunnel (<code>wss://</code>) when bore.pub can't be reached. Through bore.pub it isn't encrypted, and anyone who finds the address can reach the charger port, so close it when you're done. This screen is never exposed.</p>
             <label class="check"><input type="checkbox" id="public-any"> Accept any charger ID (not recommended)</label>
             <p class="error" id="public-error" role="alert" hidden></p>
             <div class="toolbar form-actions"><button class="btn btn-primary" id="public-start" type="button">Open public address</button></div>
@@ -86,6 +86,37 @@
           </div>
           <p class="waiting" id="waiting" role="status"><span class="waiting-dot"></span><span id="waiting-text"></span></p>
         </section>
+        <section class="card" id="ble-card">
+          <h2>Set up the charger over Bluetooth</h2>
+          <p class="meta">One click instead of typing the address on the charger. It connects to the charger, uses the charger's own ID, opens the public address if the charger is on a SIM, waits until that address is ready, writes it and restarts the charger. Keep this PC within a few metres of the charger, with Bluetooth on.</p>
+          <div class="toolbar">
+            <select id="ble-devices" aria-label="Charger found over Bluetooth" hidden></select>
+            <button class="btn btn-primary" id="ble-setup" type="button">Set up charger</button>
+            <button class="btn btn-secondary" id="ble-scan" type="button">Find chargers</button>
+          </div>
+          <ol class="ble-steps" id="ble-steps" hidden></ol>
+          <p class="meta" id="ble-status" role="status"></p>
+          <p class="error" id="ble-error" role="alert" hidden></p>
+          <div class="table-wrap" id="ble-result-wrap" hidden><table>
+            <thead><tr><th>Setting</th><th>Written</th><th>Read back</th><th>Result</th></tr></thead>
+            <tbody id="ble-result"></tbody>
+          </table></div>
+          <details class="ble-details" id="ble-connected" hidden>
+            <summary>Charger settings and step-by-step</summary>
+            <p class="meta" id="ble-link"></p>
+            <div class="table-wrap"><table>
+              <thead><tr><th>Setting</th><th>On the charger now</th></tr></thead>
+              <tbody id="ble-settings"></tbody>
+            </table></div>
+            <p class="meta ble-plan" id="ble-plan"></p>
+            <label class="check"><input type="checkbox" id="ble-restart" checked> Restart the charger afterwards, so it uses the new address</label>
+            <div class="toolbar form-actions">
+              <button class="btn btn-secondary" id="ble-write" type="button">Write the address only</button>
+              <button class="btn btn-secondary" id="ble-reread" type="button">Read again</button>
+              <button class="btn btn-secondary" id="ble-disconnect" type="button">Disconnect</button>
+            </div>
+          </details>
+        </section>
         <section class="card" id="refused-box" hidden>
           <h2>Refused connections</h2>
           <ul class="refused-list" id="refused-list"></ul>
@@ -93,7 +124,7 @@
         <details class="help">
           <summary>Charger not connecting?</summary>
           <ul>
-            <li>Use <code>ws://</code>, not <code>wss://</code>. If the charger has separate fields, use the server, port and path above.</li>
+            <li>Use exactly the address shown: <code>ws://</code> on your own network and through bore.pub, <code>wss://</code> through Cloudflare. If the charger has separate fields, use the server, port and path above.</li>
             <li>The charger and this PC must be on the same network, unless it's on a SIM.</li>
             <li>Allow Python on this port in Windows Firewall, or in the company security software (such as Symantec).</li>
             <li>Open the <strong>Network log</strong>. If no connection appears while the charger retries, its traffic isn't reaching this PC.</li>

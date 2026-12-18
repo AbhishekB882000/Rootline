@@ -71,6 +71,7 @@ def tables(sync: dict[str, Any]) -> list[dict[str, Any]]:
         [("Missing data", INFO), (str(c.get("missing", 0)), WARNING if c.get("missing") else SUCCESS)],
         [("Communication failures", INFO), (str(c.get("comm", 0)), ERROR if c.get("comm") else SUCCESS)],
         [("Configuration errors", INFO), (str(c.get("config", 0)), ERROR if c.get("config") else SUCCESS)],
+        *([[("Test setup problems (not judged)", INFO), (str(c["setup"]), WARNING)]] if c.get("setup") else []),
     ]
     blocks.append({"title": "Summary", "head": ["Item", "Value"], "widths": [0.32, 0.68], "rows": summary,
                    "note": "BLE, OCPP and RMS were read at the same moments and compared item by item "

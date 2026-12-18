@@ -53,6 +53,14 @@ _ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 _PACKET_HEAD = re.compile(r"^topic: (\S+), qos: \d+")
 _NPM_SHIM_SCRIPT = re.compile(r'"%dp0%\\([^"]+\.js)"')
 _NOT_FOUND = "mqttx not found. Install it: npm install -g mqttx"
+# The broker's MQTT 5 reason 0x97: it allows one connection per client certificate,
+# and another client (usually the charger itself) holds it. Retrying cannot help.
+_QUOTA = "quota exceeded"
+QUOTA_FIX = (
+    "The broker allows one connection per certificate, and another client (usually "
+    "the charger itself, or another logger) is using this one. Load a monitoring "
+    "certificate of the PC's own, or take the other client off RMS, then start again."
+)
 
 
 class SessionError(Exception):
@@ -257,6 +265,7 @@ class MqttSession:
         self._packets = 0
         self._log_size = -1
         self.log_error = ""  # LOGGING FAILED: ... while set
+        self._refused = ""  # the broker's "Quota exceeded" line from the running MQTTX
 
     # What the routes ask
 
@@ -371,6 +380,7 @@ class MqttSession:
             self._packets = 0
             self._log_size = -1
             self.log_error = ""
+            self._refused = ""
             self._process = process
             self._wanted = True
             self._started = time.monotonic()
@@ -490,6 +500,8 @@ class MqttSession:
                 }
             )
         elif kind == "error":
+            if _QUOTA in event["text"].lower():
+                self._refused = event["text"]
             self._hub.broadcast({"type": "error", "line": event["text"], "ts": ts})
         else:
             message = {"type": "log", "line": event["text"], "ts": ts, "sys": True}
@@ -542,7 +554,12 @@ class MqttSession:
                 code = -1
             with self._lock:
                 wanted = self._wanted and not stop.is_set()
+                refused, self._refused = self._refused, ""
             if not wanted:
+                return
+            if refused:
+                self._give_up(stop, code, f"Broker refused the connection ({refused}). "
+                              f"Not retrying. {QUOTA_FIX}")
                 return
             self._hub.broadcast(
                 {
@@ -560,32 +577,33 @@ class MqttSession:
                 try:
                     process = self._spawn()
                 except (OSError, SessionError) as error:
-                    self._process = None
-                    self._wanted = False
-                    self._started = None
                     failure = str(error)
-                    run, self.run = self.run, None
                 else:
                     self._process = process
                     self._restarts += 1
                     failure = None
             if failure:
-                if self._guard:
-                    self._guard.restore()
-                if run is not None:
-                    self._end_run(run, "failed", f"Could not restart MQTTX: {failure}")
-                self._hub.broadcast(
-                    {
-                        "type": "error",
-                        "line": f"Could not restart MQTTX: {failure}",
-                        "ts": now_ts(),
-                    }
-                )
-                self._hub.broadcast({"type": "stopped", "code": code})
+                self._give_up(stop, code, f"Could not restart MQTTX: {failure}")
                 return
             self._hub.broadcast(
                 {"type": "reconnected", "msg": "MQTTX restarted", "ts": now_ts()[:8]}
             )
+
+    def _give_up(self, stop: threading.Event, code: int, reason: str) -> None:
+        """End the run as failed, without retrying, unless Stop got there first."""
+        with self._lock:
+            if not self._wanted or stop.is_set():
+                return
+            self._process = None
+            self._wanted = False
+            self._started = None
+            run, self.run = self.run, None
+        if self._guard:
+            self._guard.restore()
+        if run is not None:
+            self._end_run(run, "failed", reason)
+        self._hub.broadcast({"type": "error", "line": reason, "ts": now_ts()})
+        self._hub.broadcast({"type": "stopped", "code": code})
 
     # Publishing
 

@@ -26,7 +26,7 @@ function LogFailures({ onLog, pending, error }: { onLog: (failed: number, tested
     setFailed('')
     setTested('')
   }
-  const input = 'h-7 w-20 rounded-sm border border-border-strong bg-surface px-2 text-xs text-fg outline-none focus:border-accent'
+  const input = 'h-7 w-20 rounded-sm border border-border-strong bg-surface px-2 text-xs text-fg outline-none focus:border-ring focus:ring-1 focus:ring-ring'
   return (
     <form onSubmit={submit} className="mt-3 flex flex-wrap items-center gap-2 border-t border-border pt-3 text-2xs text-fg-muted">
       Log from today's shift:

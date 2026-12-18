@@ -250,6 +250,50 @@ class BenchReview20261210(unittest.TestCase):
             self.assertEqual(rows[k]["result"], sync.MATCH, k)
             self.assertNotIn("ref", rows[k]["values"])
 
+    def test_refused_pc_login_is_a_setup_problem_not_a_charger_failure(self) -> None:
+        """Bench 2026-12-16: the broker refused EVAC's own RMS login ('Quota exceeded', same certificate as
+        the charger) while the charger published fine. Not a communication failure, no RMS mismatches."""
+        d = self.data()
+        d["rms"] = {"packets": [], "subscribed": True, "online": False, "client_id": "X|Y"}
+        d["end"] = {"ble": {"rms_online": 1}, "ocpp_alive": True}
+        d["connect"] = [{"iface": "rms", "label": "RMS (charger to MQTT broker)", "ok": False, "setup": True,
+                         "nature": "The broker refused this PC's MQTT client", "cause": "", "fix": ""}]
+        base_comm = sync.build({**d, "connect": []})["counts"]["comm"]   # the data's own OCPP no-reply
+        res = sync.build(d)
+        self.assertEqual(res["counts"]["setup"], 1)
+        self.assertEqual(res["counts"]["comm"], base_comm)
+        rows = {r["key"]: r for r in res["identity"]}
+        self.assertNotEqual(rows["rms_link"]["result"], sync.MISMATCH)   # was "BLE 1 vs RMS no"
+        all_rows = res["identity"] + [r for st in res["state"] for r in st["rows"]] + res["session"]
+        self.assertFalse([r["key"] for r in all_rows if r["result"] == sync.MISMATCH and "rms" in r["values"]
+                          and "RMS" in (r.get("detail") or "")])
+        # the same refusal without the setup mark stays a communication failure
+        d["connect"][0].pop("setup")
+        self.assertEqual(sync.build(d)["counts"]["comm"], base_comm + 1)
+
+
+class SetupJudge(unittest.TestCase):
+    """setup_ok: a test setup problem makes the judge not evaluable (ERROR), never FAIL."""
+
+    def judge(self, value):
+        from evac.core.runner import verdict_of
+        from evac.steps.judges import setup_ok
+        arg = SimpleNamespace(value=lambda ctx, **kw: value, src="sync_setup_problems")
+        res = setup_ok(None, arg)
+        res.src = "setup_ok(sync_setup_problems)"
+        return res, verdict_of([res])
+
+    def test_no_problem_passes(self) -> None:
+        res, (verdict, _) = self.judge([])
+        self.assertTrue(res.passed)
+        self.assertEqual(str(verdict), "PASS")
+
+    def test_problem_is_error_with_the_reason(self) -> None:
+        res, (verdict, reason) = self.judge(["The broker refused this PC's MQTT client"])
+        self.assertIsNone(res.passed)
+        self.assertEqual(str(verdict), "ERROR")
+        self.assertIn("refused this PC", res.detail)
+
 
 class SimNetworkMode(unittest.TestCase):
     """cfg.net_mode 'sim': the charger stays on its SIM; the mock CSMS gets a public address."""

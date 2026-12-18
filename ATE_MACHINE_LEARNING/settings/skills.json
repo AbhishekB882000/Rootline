@@ -1,0 +1,61 @@
+{
+  "_about": "Skills layer settings (ATE_SPEC.md section 2, layer 2). Every frame, message and value names its source. Nothing here is invented.",
+  "ble_items_file": "../Test_Automation/EVAC Testing/config/ble_items.json",
+  "ble": {
+    "read_mode": "10acad00",
+    "mode_replies": {"10acad0000000000": 0, "10acad0000000001": 1},
+    "set_mode": {"0": "10acad0100000000", "1": "10acad0100000001"},
+    "_mode_source": "ATE_SPEC.md section 5.1",
+    "part_number_get": "10ac4d0000000000",
+    "_part_number_source": "Bluetooth/data/commands.json 'System Part Number' GET 10 AC 4D 00 00 00 00 00. Reply decoded hex to ASCII (owner, 2026-12-16): bytes after each frame's 4-byte header, printable only",
+    "items": {
+      "sw_version": "fw_version",
+      "mac": "mac",
+      "gun_state": "charger_state",
+      "start": "start",
+      "stop": "stop",
+      "reset": "soft_reset"
+    },
+    "_items_source": "EVAC Testing/config/ble_items.json (each name is checked against that file)"
+  },
+  "cms": {
+    "id_tag": "ATE_TEST",
+    "_id_tag_note": "ATE_TEST confirmed by the owner 2026-12-16. EVAC uses EVACTEST01",
+    "connector_id": 1,
+    "reset_type": "Soft",
+    "_source": "EVAC Testing/evac/steps/csms_steps.py build_payload (RemoteStartTransaction, RemoteStopTransaction, Reset)"
+  },
+  "rms": {
+    "reset_ctrl_type": 2,
+    "_source": "RMS/automation/runner.py HARD_RESET = 2 (ctrl.req type); ctrl.conf result 0 = Successful (RMS/decoder/enums.py)"
+  },
+  "uart": {
+    "boot_pattern": "bootloader",
+    "_boot_pattern_note": "Open item default (spec section 11): case-insensitive match on 'bootloader'. EVAC's verified banner 'Starting Bootloader Ver:' contains it",
+    "poll_s": 0.05
+  },
+  "meter": {
+    "poll_s": 0.2,
+    "standby_samples": 5,
+    "_provisional": "poll_s and standby_samples are Provisional starting values"
+  },
+  "methods": {
+    "start": {
+      "ble": {"enabled": true, "link": "ble"},
+      "cms": {"enabled": true, "link": "cms"},
+      "rfid": {"enabled": false, "planned": true, "link": "rfid"}
+    },
+    "stop": {
+      "ble": {"enabled": true, "link": "ble"},
+      "cms": {"enabled": true, "link": "cms"}
+    },
+    "reset": {
+      "ble": {"enabled": true, "link": "ble"},
+      "cms": {"enabled": true, "link": "cms"},
+      "rms": {"enabled": true, "link": "rms"}
+    },
+    "power_cut": {
+      "mains": {"enabled": false, "planned": true, "link": "mains"}
+    }
+  }
+}

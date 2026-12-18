@@ -207,7 +207,7 @@ def _set_kind(category: str, code: int | None, sub: int | None, pattern: str) ->
     if not p or code is None or "custom" in p or p.startswith("fillData"):
         note = "Appointment SETs are custom in the Engineer app (not catalogued)." if "custom" in p else ""
         if p.startswith("fillData"):
-            note = "Firmware binary: use Software Update / Software No Ack."
+            note = "Firmware binary: use Software Update."
         return SetPlan("none", note=note)
     sub_set = int(p[6:8], 16) if re.fullmatch(r"[0-9A-Fa-f]{2}", p[6:8]) else 0x01
     if "{pass}" in p:

@@ -15,6 +15,10 @@ import time
 from pathlib import Path
 from typing import Any
 
+# Shared with the OCPP test CSMS: wait until public DNS knows a new tunnel host.
+from rootline_common.quick_tunnel import DNS_WAIT_S as TUNNEL_DNS_WAIT_S
+from rootline_common.quick_tunnel import DOH_RESOLVERS, resolves_publicly, wait_until_resolvable  # noqa: F401
+
 from .. import netmode, paths
 from ..core.errors import EvacError
 from ..ocpp.csms import MockCsms
@@ -171,7 +175,14 @@ class BuiltinCsms(Driver):
                             fix="Check tunnel.log in the run folder; check this PC has internet; or set "
                                 "cfg.ocpp_public_url to an address that forwards to this PC's port "
                                 f"{self.port}.")
-        time.sleep(3.0)  # the new hostname needs a moment before it resolves
+        # Give the charger the host only once public DNS knows it (see wait_until_resolvable).
+        waited = wait_until_resolvable(found["host"])
+        if waited is None:
+            log.warning("tunnel host %s: not confirmed on public DNS within %g s (or this PC cannot ask); "
+                        "giving it to the charger anyway", found["host"], TUNNEL_DNS_WAIT_S)
+            time.sleep(3.0)
+        else:
+            log.info("tunnel host %s resolves on public DNS after %.0f s", found["host"], waited)
         # No secret path segment: the charger firmware ignores the OCPP path setting (0x60) and
         # always dials /ocpp/<charge point ID> (bench 2026-12-16, firmware 35.32.9.77: path stored
         # and read back, still /ocpp/<id> before and after a reboot), so a /<token>/ocpp path got

@@ -3,6 +3,7 @@ import {
   agentClient,
   AgentError,
   AgentNotRunning,
+  AgentRefusedOrigin,
   AlreadyRunning,
   compareVersions,
   DataRootNotSet,
@@ -99,6 +100,43 @@ describe('agentClient errors map to typed classes', () => {
     })
     expect(await agentClient.putDb('{}', '*')).toBe('"new"')
     expect(ifMatch).toBe('*')
+  })
+})
+
+describe('the agent refuses this page (its address is not in allowedOrigins)', () => {
+  /** The refusal has no CORS header: a normal request fails like a network error, a no-cors one gets an opaque reply. */
+  function refusingAgent() {
+    const modes: (RequestMode | undefined)[] = []
+    setTransport({ fetch: async (_u, init) => {
+      modes.push(init.mode)
+      if (init.mode === 'no-cors') return new Response(null, { status: 200 })
+      throw new TypeError('Failed to fetch')
+    } })
+    return modes
+  }
+
+  it('health: "refused" with this page\'s address, not "not running"', async () => {
+    const modes = refusingAgent()
+    const s = await agentClient.health()
+    expect(s.kind).toBe('refused')
+    expect(modes).toEqual([undefined, 'no-cors'])
+  })
+
+  it('pairStart: an error that says the agent is running and how to fix it (no "Start agent")', async () => {
+    refusingAgent()
+    const err = await agentClient.pairStart().catch((e: unknown) => e)
+    expect(err).toBeInstanceOf(AgentRefusedOrigin)
+    expect((err as AgentError).code).toBe('origin_not_allowed')
+    expect((err as Error).message).toMatch(/running, but it does not accept this page's address/)
+    expect((err as Error).message).toContain('allowedOrigins')
+  })
+
+  it('nothing listening: still "not running"', async () => {
+    useAgent(() => {
+      throw new TypeError('Failed to fetch')
+    })
+    expect(await agentClient.health()).toEqual({ kind: 'not_running' })
+    expect(await agentClient.pairStart().catch((e: unknown) => e)).toBeInstanceOf(AgentNotRunning)
   })
 })
 

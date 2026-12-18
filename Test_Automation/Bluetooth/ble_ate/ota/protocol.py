@@ -20,23 +20,26 @@ Source: BLE_OTA_Protocol.md (from the charger firmware developer). Summary:
 Firmware 35.32.10.1 and later has two update modes (New_No_Ack/App_Team_BLE_OTA_Spec.md §3.1, §7;
 BLE_OTA_MODE.pdf). The flow above is mode 1 ("old, acked", unchanged by that firmware); mode 0 is
 the default, so this update selects mode 1 with ``10 AC E7 01 00 00 00 01`` before ARM (reply
-byte 7 = the mode in force). The settings frame is built by protocol_no_ack, which owns it.
+byte 7 = the mode in force).
 """
 from __future__ import annotations
 
 import zlib
 
-from . import protocol_no_ack as p0
-
-MODE_1 = p0.MODE_1
-MODE_1_FRAME = p0.set_mode_frame(MODE_1)  # 10 AC E7 01 00 00 00 01 (App spec §7)
-MODE_REPLY_PREFIX = p0.SETTINGS_HEADER + bytes([p0.MODE_CMD, p0.SUB_SET])  # 10 AC E7 01 .. .. .. MM
-MODE_REPLY_LEN = p0.SETTINGS_FRAME_LEN
-MODE_REPLY_TIMEOUT_S = p0.REPLY_TIMEOUT_S  # 3 s (guide §5.2 set_mode)
+# 8-byte settings frame 10 AC <cmd> <sub> <b4..b7> (App spec §3.1): E7 01 sets the update mode.
+SETTINGS_HEADER = bytes([0x10, 0xAC])
+MODE_CMD = 0xE7
+SUB_SET = 0x01
+MODE_1 = 0x01
+MODE_1_FRAME = SETTINGS_HEADER + bytes([MODE_CMD, SUB_SET]) + MODE_1.to_bytes(4, "big")  # 10 AC E7 01 00 00 00 01
+MODE_REPLY_PREFIX = SETTINGS_HEADER + bytes([MODE_CMD, SUB_SET])  # 10 AC E7 01 .. .. .. MM
+MODE_REPLY_LEN = 8
+MODE_REPLY_TIMEOUT_S = 3.0  # guide §5.2 set_mode
 # Reply byte 7 is not 01: the charger still has an update armed (in the other mode). Wait 12 s and
-# try again, for at most 72 s (App spec §6.2; the same rule as mode 0).
-MODE_RETRY_S = p0.MODE_RETRY_S
-MODE_LOCK_MAX_S = p0.MODE_LOCK_MAX_S
+# try again, for at most 72 s: the charger clears an armed update after a 10 s data abort or its
+# 60 s watchdog (App spec §6.2 / §6.7).
+MODE_RETRY_S = 12.0
+MODE_LOCK_MAX_S = 60.0 + MODE_RETRY_S
 # Mode 1 data: no 00 CC within 2 s -> restart the whole update from 03 20 20; never resend the
 # frame (if only the 00 CC was lost, a resend stores the data twice) (App spec §7, guide §5.4).
 DATA_ACK_TIMEOUT_S = 2.0
@@ -46,15 +49,15 @@ INIT = bytes.fromhex("032020")  # A2: delete any old image, reset counters
 SYNC = bytes.fromhex("032323")  # A4
 # A5: enter the data phase. No reply; wait 200 ms before the next packet
 # (App spec §6.3). A reply from older firmware arrives within that wait and is discarded.
-START = p0.BEGIN_DATA  # CC 00 00 00 00
-START_DELAY_S = p0.DATA_START_DELAY_S
+START = bytes.fromhex("CC00000000")
+START_DELAY_S = 0.2
 VERIFY = bytes.fromhex("032525")  # A10: CRC check, then reboot; the last packet sent
 
 ACK = bytes.fromhex("00CC")
 SYNC_OK = bytes.fromhex("00CC034040")
 # Reply to VERIFY on a CRC match (new firmware sends it 0.5 s before the reset, App spec §3.4;
 # older firmware resets before it goes out, BLE_OTA_Protocol.md §8). Either way: success.
-PASS = p0.PASS
+PASS = bytes.fromhex("242424")
 
 FAILURES = {
     bytes.fromhex("EEEE"): "the charger rejected the image (CRC mismatch, or more bytes than declared)",
@@ -82,13 +85,14 @@ def crc32(image: bytes) -> int:
 
 def file_info_packet(size: int, crc: int) -> bytes:
     """A3: ``0B 00 21 00 00 00 00 <size BE> 00 <CRC-32 BE>`` (16 bytes), the mode 1 / mode 0
-    frame of the new documents (App spec §3.2, protocol_no_ack.size_frame).
+    frame of the new documents (App spec §3.2).
 
     LEN stays ``0B`` although the packet is 16 bytes: the dispatch filter and the handler
     match ``0B`` and the firmware reads size at 7..10 and CRC at 12..15; the other bytes are
     not read (BLE_OTA_Protocol.md §4 had ``0B DB 21 00 00 28 00`` from the phone app).
     """
-    return p0.size_frame(size, crc)
+    return (bytes([0x0B, 0x00, 0x21, 0, 0, 0, 0]) + size.to_bytes(4, "big") + b"\x00"
+            + crc.to_bytes(4, "big"))
 
 
 def data_packet(chunk: bytes) -> bytes:

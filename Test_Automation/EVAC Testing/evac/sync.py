@@ -270,6 +270,10 @@ def build(data: dict[str, Any], smap: dict[str, Any] | None = None) -> dict[str,
     rms = data.get("rms") or {}
     connect = list(data.get("connect") or [])
     offline = {c["iface"] for c in connect if not c.get("ok") and c.get("iface") in ("ocpp", "rms")}
+    # The PC could not watch a link itself (setup: e.g. the broker refused EVAC's own RMS login): its
+    # values are unknown, not "the charger is offline", so they are never compared.
+    if "rms" in {c["iface"] for c in connect if c.get("setup")}:
+        rms = {}
     problems: list[dict[str, str]] = []
 
     # ---- identity / configuration
@@ -364,7 +368,8 @@ def build(data: dict[str, Any], smap: dict[str, Any] | None = None) -> dict[str,
     # ---- problems (nature / cause / rectification)
     for c in connect:
         if not c.get("ok"):
-            problems.append({"kind": "comm", "nature": c.get("nature") or f"{c.get('label')} did not come online.",
+            problems.append({"kind": "setup" if c.get("setup") else "comm",
+                             "nature": c.get("nature") or f"{c.get('label')} did not come online.",
                              "cause": c.get("cause") or "", "fix": c.get("fix") or ""})
     if ocpp_lost:
         cell = None
@@ -416,7 +421,8 @@ def build(data: dict[str, Any], smap: dict[str, Any] | None = None) -> dict[str,
     counts = {"mismatch": sum(1 for p in problems if p["kind"] == "mismatch"),
               "missing": sum(1 for p in problems if p["kind"] == "missing"),
               "comm": sum(1 for p in problems if p["kind"] == "comm"),
-              "config": sum(1 for p in problems if p["kind"] == "config")}
+              "config": sum(1 for p in problems if p["kind"] == "config"),
+              "setup": sum(1 for p in problems if p["kind"] == "setup")}
     rows_all = identity + [r for st in state for r in st["rows"]] + session
     counts["match"] = sum(1 for r in rows_all if r["result"] == MATCH)
     counts["rows"] = len(rows_all)

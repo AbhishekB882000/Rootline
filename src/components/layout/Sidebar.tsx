@@ -1,5 +1,6 @@
 import { NavLink } from 'react-router'
 import { NAV_GROUPS } from '@/config/navigation'
+import { APP_VERSION } from '@/config'
 import { cn } from '@/lib/cn'
 
 interface SidebarProps {
@@ -19,9 +20,11 @@ export function Sidebar({ collapsed, mobileOpen, onCloseMobile }: SidebarProps) 
       />
       <aside
         className={cn(
-          'fixed bottom-0 left-0 top-11 z-40 flex w-56 flex-col border-r border-border bg-sidebar transition-[width,transform] duration-200',
-          'md:static md:translate-x-0',
-          mobileOpen ? 'translate-x-0' : '-translate-x-full',
+          'fixed bottom-0 left-0 top-11 z-40 flex w-56 flex-col border-r border-border bg-sidebar transition-[width,transform,visibility] duration-200',
+          'md:visible md:static md:translate-x-0',
+          // Off-screen on phones is not enough: `invisible` also takes the closed drawer's links
+          // out of the Tab order and the accessibility tree (the slide still animates).
+          mobileOpen ? 'translate-x-0' : 'invisible -translate-x-full',
           collapsed && 'md:w-14',
         )}
         aria-label="Primary"
@@ -60,7 +63,7 @@ export function Sidebar({ collapsed, mobileOpen, onCloseMobile }: SidebarProps) 
             </ul>
           ))}
         </nav>
-        <p className={cn('shrink-0 px-4 py-2 text-2xs text-fg-subtle', collapsed && 'md:hidden')}>Rootline v0.1 · Phase 1</p>
+        <p className={cn('shrink-0 px-4 py-2 text-2xs text-fg-subtle', collapsed && 'md:hidden')}>Rootline v{APP_VERSION}</p>
       </aside>
     </>
   )

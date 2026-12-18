@@ -1,0 +1,72 @@
+ROOTLINE - SKILL PROMPTS (copy-paste ready)
+==========================================
+
+Kaise use karein:
+1. Terminal kholo aur yeh chalao:
+     cd D:\Rootline\Rootline-new
+     claude
+2. Neeche se jo kaam chahiye, uska prompt copy karke paste karo.
+
+Tip: /skill-naam likhna zaroori nahi hai. Seedha bolo, jaise
+"homepage ka design behtar karo", aur Claude khud sahi skill chun lega.
+
+
+------------------------------------------
+WEBSITE KA DESIGN
+------------------------------------------
+
+[impeccable] Poori site ka UI check karke sudhaarne ke liye
+/impeccable audit the whole Rootline frontend, list the biggest design problems, then fix them one by one
+
+[ui-ux-pro-max] Colors, fonts aur layout ke liye
+/ui-ux-pro-max suggest the best color palette, font pairing and UI style for Rootline, then apply it to the homepage
+
+[ui-styling] Dark mode aur components ke liye (agar Rootline Tailwind use karta hai)
+/ui-styling add a clean dark mode to the whole site and make all forms, buttons and tables consistent
+
+[design-system] Poori site ke liye ek jaisa design setup
+/design-system create a design system for Rootline with color, spacing and typography tokens as CSS variables, and use it across the site
+
+
+------------------------------------------
+BRAND AUR MARKETING
+------------------------------------------
+
+[brand]
+/brand create a brand voice and style guide for Rootline
+
+[design] Logo ke liye (isko Gemini jaisi AI image key chahiye; woh khud bata dega)
+/design create 3 logo options for Rootline in different styles
+
+[banner-design]
+/banner-design make a website hero banner and a LinkedIn banner for Rootline, minimalist style
+
+[slides]
+/slides create a 10-slide pitch deck about Rootline
+
+
+------------------------------------------
+WRITING AUR RESEARCH
+------------------------------------------
+
+[humanizer]
+/humanizer rewrite all the text on the homepage and about page so it doesn't sound AI-written
+
+[last30days]
+/last30days what are users saying about tools like Rootline and what features do they want
+
+[scrapling-official] Pehli baar Python package install karne ki permission maangega
+/scrapling-official scrape the pricing pages of these competitor sites into a CSV: [links yahan daalo]
+
+
+------------------------------------------
+BAAKI 7 SKILLS
+------------------------------------------
+(hallmark, reverse-engineer-anything, ponytail, ponytail-audit, ponytail-debt,
+ponytail-gain, ponytail-help, ponytail-review, ponytail-task-to-pr)
+
+Inke liye pehle Claude se samjhwa lo:
+
+/ponytail-help
+
+Explain what the hallmark, reverse-engineer-anything, ponytail, ponytail-audit, ponytail-debt, ponytail-gain, ponytail-review and ponytail-task-to-pr skills do, and give me one example prompt for each that fits the Rootline project

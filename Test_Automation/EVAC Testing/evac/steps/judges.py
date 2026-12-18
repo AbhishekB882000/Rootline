@@ -22,6 +22,17 @@ def eq(ctx: Any, a: Arg, b: Arg) -> Any:
     return J(deep_eq(x, y), x, f"= {fmt(y)}")
 
 
+@judge("setup_ok")
+def setup_ok(ctx: Any, a: Arg) -> Any:
+    """setup_ok(list): the test setup could observe everything it needed. A non-empty list of reasons
+    (e.g. the broker refused EVAC's own RMS login) makes the judge not evaluable, so the test is ERROR,
+    not FAIL: the charger was not shown to be wrong."""
+    why = [str(x) for x in as_list(val(ctx, a)) if x]
+    if why:
+        return J(None, len(why), "no test setup problem", "test setup: " + " ".join(why))
+    return J(True, 0, "no test setup problem")
+
+
 def _cmp(op: Callable[[float, float], bool], sym: str):
     def fn(ctx: Any, a: Arg, b: Arg) -> Any:
         xa = val(ctx, a)

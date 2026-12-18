@@ -60,7 +60,7 @@ export function TaskRow({ task }: { task: Task }) {
           </p>
         )}
         {task.resumeNote && (task.status === 'in_progress' || task.status === 'blocked') && (
-          <p className="mt-1.5 flex items-start gap-1.5 rounded-sm border-l-2 border-accent bg-accent-soft/40 px-2 py-1 text-2xs text-fg">
+          <p className="mt-1.5 flex items-start gap-1.5 rounded-sm border border-accent/30 bg-accent-soft/60 px-2 py-1 text-2xs text-fg">
             <CornerDownRight className="mt-px size-3 shrink-0 text-accent-strong" aria-hidden />
             <span>
               {task.resumeNote}

@@ -452,3 +452,237 @@ async def test_local_connections_are_logged(tmp_path):
         assert _any(texts, "refused by the CSMS", "Unsupported subprotocol")
     finally:
         server.stop()
+
+
+class FakeQuickTunnel:
+    """Stands in for rootline_common.quick_tunnel.QuickTunnel: no cloudflared."""
+
+    def __init__(self):
+        self.started_on = None
+        self.running = False
+
+    dns_ready = True
+
+    def start(self, port, dns_wait_s=None):
+        self.started_on = port
+        self.running = True
+        self.host = "sample-words.trycloudflare.com"
+        return self.host
+
+    def alive(self):
+        return self.running
+
+    def stop(self):
+        self.running = False
+
+
+async def test_an_unreachable_relay_falls_back_to_cloudflare(echo):
+    quick = FakeQuickTunnel()
+    events = []
+    local_port = echo.sockets[0].getsockname()[1]
+    tunnel = PublicTunnel(
+        local_port,
+        relay=LOCALHOST,
+        control_port=1,  # nothing listens there
+        retry_delays=(0.05,),
+        fallback=lambda: quick,
+        on_event=lambda where, text, level: events.append(text),
+    )
+    tunnel.start()
+    try:
+        await _wait_for(lambda: tunnel.status()["state"] == "on")
+        status = tunnel.status()
+        assert status["via"] == "cloudflare"
+        assert status["scheme"] == "wss"
+        assert status["host"] == "sample-words.trycloudflare.com"
+        assert status["port"] == 443
+        assert quick.started_on == local_port
+        assert any("Cloudflare quick tunnel instead" in text for text in events)
+    finally:
+        tunnel.stop()
+    assert not quick.running
+    assert tunnel.status()["via"] == "relay"
+
+
+async def test_a_dns_failure_falls_back_at_once(echo, monkeypatch):
+    import socket
+
+    async def no_dns(*args, **kwargs):
+        raise socket.gaierror(11002, "getaddrinfo failed")
+
+    monkeypatch.setattr(asyncio, "open_connection", no_dns)
+    quick = FakeQuickTunnel()
+    tunnel = PublicTunnel(
+        echo.sockets[0].getsockname()[1],
+        relay="bore.invalid",
+        retry_delays=(5,),  # a retry would time the test out: it must not wait
+        fallback=lambda: quick,
+    )
+    tunnel.start()
+    try:
+        await _wait_for(lambda: tunnel.status()["state"] == "on", timeout=3)
+        assert tunnel.status()["via"] == "cloudflare"
+    finally:
+        tunnel.stop()
+
+
+def test_dns_errors_are_described_in_plain_words():
+    import socket
+
+    from csms.tunnel import describe
+
+    assert "DNS" in describe(socket.gaierror(11002, "getaddrinfo failed"))
+    assert "Errno" not in describe(socket.gaierror(11002, "getaddrinfo failed"))
+
+
+def test_the_charger_address_comes_from_cloudflare_only_through_its_tunnel():
+    tunnel = PublicTunnel(9091)
+    headers = {"Cf-Connecting-Ip": "203.0.113.7"}
+    assert (
+        tunnel.cloudflare_client(("127.0.0.1", 50000), headers) is None
+    )  # not on Cloudflare
+    tunnel._set(via="cloudflare")
+    assert tunnel.cloudflare_client(("127.0.0.1", 50000), headers) == "203.0.113.7"
+    # a charger on the LAN can't claim to be public by sending the header itself
+    assert tunnel.cloudflare_client(("192.168.1.20", 50000), headers) is None
+    assert tunnel.cloudflare_client(("127.0.0.1", 50000), {}) is None
+
+
+async def test_the_cloudflare_address_waits_for_public_dns(echo):
+    quick = FakeQuickTunnel()
+    quick.dns_ready = False
+    events = []
+    tunnel = PublicTunnel(
+        echo.sockets[0].getsockname()[1],
+        relay=LOCALHOST,
+        control_port=1,
+        retry_delays=(0.05,),
+        fallback=lambda: quick,
+        on_event=lambda where, text, level: events.append(text),
+    )
+    tunnel.start()
+    try:
+        await _wait_for(lambda: tunnel.status()["state"] == "on")
+        assert tunnel.status()["dns_ready"] is False
+        assert any("doesn't know the name yet" in text for text in events)
+        quick.dns_ready = True
+        await _wait_for(lambda: tunnel.status()["dns_ready"], timeout=3)
+        assert any(text.startswith("Ready: public DNS now knows") for text in events)
+    finally:
+        tunnel.stop()
+
+
+def test_the_https_self_test_goes_around_a_stale_dns_cache(monkeypatch):
+    import socket
+
+    from csms import tunnel as tunnel_module
+    from rootline_common import quick_tunnel
+
+    asked = []
+
+    def https_status(address, host, timeout):
+        asked.append(address)
+        if address == host:
+            raise socket.gaierror(11001, "getaddrinfo failed")
+        return 426
+
+    monkeypatch.setattr(tunnel_module, "_https_status", https_status)
+    monkeypatch.setattr(quick_tunnel, "public_addresses", lambda host: ["104.16.0.1"])
+    tunnel = PublicTunnel(9091)
+    tunnel._set(via="cloudflare", public_host="a-b-c.trycloudflare.com")
+    result = tunnel._self_test_https(5)
+    assert result["ok"], result
+    assert asked == ["a-b-c.trycloudflare.com", "104.16.0.1"]
+    assert "104.16.0.1" in result["text"]
+
+    monkeypatch.setattr(quick_tunnel, "public_addresses", lambda host: [])
+    result = tunnel._self_test_https(5)
+    assert not result["ok"] and "doesn't know" in result["text"]
+
+
+async def test_closing_keeps_the_cloudflare_address_for_the_next_open(echo):
+    made = []
+
+    def fallback():
+        made.append(FakeQuickTunnel())
+        return made[-1]
+
+    tunnel = PublicTunnel(
+        echo.sockets[0].getsockname()[1],
+        relay=LOCALHOST,
+        control_port=1,
+        retry_delays=(0.05,),
+        fallback=fallback,
+    )
+    through = {"Cf-Connecting-Ip": "203.0.113.7"}
+    tunnel.start()
+    try:
+        await _wait_for(lambda: tunnel.status()["state"] == "on")
+        assert not tunnel.closed_cloudflare(("127.0.0.1", 50000), through)
+        tunnel.stop(keep_address=True)
+        assert made[0].running  # kept, so the address stays published
+        assert tunnel.closed_cloudflare(("127.0.0.1", 50000), through)
+        assert not tunnel.closed_cloudflare(("127.0.0.1", 50000), {})  # local, fine
+        assert not tunnel.closed_cloudflare(("192.168.1.20", 50000), through)
+
+        tunnel.start()
+        await _wait_for(lambda: tunnel.status()["state"] == "on")
+        assert len(made) == 1  # the same tunnel, the same address
+        assert tunnel.status()["host"] == "sample-words.trycloudflare.com"
+    finally:
+        tunnel.stop()
+    assert not made[0].running  # a full stop ends it
+
+
+async def test_a_dead_kept_tunnel_is_replaced(echo):
+    made = []
+
+    def fallback():
+        made.append(FakeQuickTunnel())
+        return made[-1]
+
+    tunnel = PublicTunnel(
+        echo.sockets[0].getsockname()[1],
+        relay=LOCALHOST,
+        control_port=1,
+        retry_delays=(0.05,),
+        fallback=fallback,
+    )
+    tunnel.start()
+    try:
+        await _wait_for(lambda: tunnel.status()["state"] == "on")
+        tunnel.stop(keep_address=True)
+        made[0].running = False  # cloudflared ended meanwhile
+        tunnel.start()
+        await _wait_for(lambda: tunnel.status()["state"] == "on")
+        assert len(made) == 2
+    finally:
+        tunnel.stop()
+
+
+async def test_a_charger_through_a_closed_cloudflare_tunnel_is_refused(tmp_path):
+    from websockets.exceptions import InvalidStatusCode
+
+    store = Store(tmp_path / "state")
+    store.update_settings({"accept_any_id": True})
+    server = CsmsServer(store, host=LOCALHOST, port=0)
+    server.tunnel = PublicTunnel(server.port)  # closed: nothing may come through it
+    server.start()
+    try:
+        with pytest.raises(InvalidStatusCode) as refused:
+            async with websockets.connect(
+                f"ws://{LOCALHOST}:{server.port}/ocpp/CP001",
+                subprotocols=["ocpp1.6"],
+                extra_headers={"Cf-Connecting-Ip": "203.0.113.7"},
+            ):
+                pass
+        assert refused.value.status_code == 404
+        assert _any(_texts(store), "while the public address is closed")
+        # Without the header it's an ordinary local charger
+        async with websockets.connect(
+            f"ws://{LOCALHOST}:{server.port}/ocpp/CP001", subprotocols=["ocpp1.6"]
+        ) as ws:
+            await ws.send(json.dumps([2, "1", "Heartbeat", {}]))
+            assert json.loads(await asyncio.wait_for(ws.recv(), 5))[0] == 3
+    finally:
+        server.stop()

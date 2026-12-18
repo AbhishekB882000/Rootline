@@ -34,14 +34,17 @@
   --accent-hover: #17a9a3;
   /* Accent for text/numbers on white, darker for contrast (4.5:1 on white and accent-soft). */
   --accent-strong: #0c7b77;
-  --accent-fg: #ffffff;
+  /* Text on the accent fill. White on this bright teal is only 2.3:1; deep teal ink is 7.2:1. */
+  --accent-fg: #062320;
   --accent-soft: #e4f8f7;
 
   /* KPI card gradient (light cyan to teal). */
   --kpi-from: #d3f7f7;
   --kpi-mid: #96eaea;
   --kpi-to: #5ad9db;
-  --kpi-icon: #14aaa5;
+  /* Icon disc and its glyph: white on this teal is 4.2:1 (3:1 is the floor for icons). */
+  --kpi-icon: #0e8a85;
+  --kpi-icon-fg: #ffffff;
 
   /* Status / severity colours. Each has a solid tone and a soft background for badges. */
   --danger: #e03131;
@@ -72,7 +75,8 @@
   --violet-ink: #7c4dda;
   --neutral-ink: #676d7b;
 
-  --ring: #1fbfb866;
+  /* Focus indicator: solid, 5.1:1 on white (a translucent teal ring was 1.4:1 and easy to lose). */
+  --ring: #0c7b77;
 
   /* Categorical chart series (validated: CVD + contrast, light surface). */
   --chart-1: #0f9e98;
@@ -110,6 +114,7 @@
   --kpi-mid: #13474d;
   --kpi-to: #16595d;
   --kpi-icon: #3fd6cf;
+  --kpi-icon-fg: #062320;
 
   --danger: #f26b6b;
   --danger-soft: #3a1719;
@@ -135,7 +140,7 @@
   --violet-ink: var(--violet);
   --neutral-ink: var(--neutral);
 
-  --ring: #2ccdc580;
+  --ring: #2ccdc5;
 
   /* Validated separately against the dark surface. */
   --chart-1: #16a39d;
@@ -170,6 +175,7 @@
   --color-accent-fg: var(--accent-fg);
   --color-accent-soft: var(--accent-soft);
   --color-kpi-icon: var(--kpi-icon);
+  --color-kpi-icon-fg: var(--kpi-icon-fg);
 
   --color-danger: var(--danger);
   --color-danger-soft: var(--danger-soft);
@@ -239,5 +245,24 @@
 
   ::selection {
     background: var(--accent-soft);
+  }
+}
+
+/*
+ * Reduced motion: keep every state change, drop the movement. Skeletons hold still (dimmed, so
+ * they still read as placeholders), slides and fades become instant. Spinners keep turning: they
+ * are small and they are the only sign that a refresh or save is running.
+ */
+@media (prefers-reduced-motion: reduce) {
+  .animate-pulse {
+    animation: none;
+    opacity: 0.7;
+  }
+
+  *,
+  ::before,
+  ::after {
+    transition-duration: 0s !important;
+    scroll-behavior: auto !important;
   }
 }

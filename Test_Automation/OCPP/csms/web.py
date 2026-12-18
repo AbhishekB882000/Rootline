@@ -19,6 +19,7 @@ from rootline_common.errors import DataRootNotSet, DataRootUnavailable, Rootline
 from werkzeug.exceptions import HTTPException
 
 from csms import files, state
+from csms.ble_config import BleError, ChargerBle, target
 from csms.catalog import COMMANDS, request_schema
 from csms.oca import report
 from csms.oca.cases import TEST_CASES
@@ -50,9 +51,11 @@ def charger_addresses(server) -> list[str]:
     return [a for a in server.listening if not a.startswith("127.")]
 
 
-def create_app(store, server, on_exit: Callable[[], None] | None = None) -> Flask:
+def create_app(
+    store, server, on_exit: Callable[[], None] | None = None, charger_ble=None
+) -> Flask:
     """``on_exit``: run by POST /api/shutdown (the Rootline agent's Stop) before the
-    process ends."""
+    process ends. ``charger_ble``: a ble_config.ChargerBle (one is made if None)."""
     app = Flask(
         __name__,
         template_folder=str(APP_DIR / "templates"),
@@ -134,7 +137,7 @@ def create_app(store, server, on_exit: Callable[[], None] | None = None) -> Flas
         if on:
             tunnel.start(store.setting("public_port"))
         else:
-            tunnel.stop()
+            tunnel.stop(keep_address=True)  # reopening gives the same address
         return jsonify(ok=True, public=public_status())
 
     @app.post("/api/public/test")
@@ -144,6 +147,75 @@ def create_app(store, server, on_exit: Callable[[], None] | None = None) -> Flas
         if tunnel is None:
             return jsonify(ok=False, text="Not available in this CSMS")
         return jsonify(tunnel.self_test())
+
+    # Configure the charger over BLE (csms/ble_config.py)
+    if charger_ble is None:
+        charger_ble = ChargerBle(on_event=store.net_event)
+
+    def ble_call(action):
+        try:
+            return jsonify({"ok": True, **action()})  # configure sets its own "ok"
+        except BleError as error:
+            return jsonify(ok=False, error=str(error), **charger_ble.status())
+
+    @app.get("/api/ble")
+    def ble_status():
+        return jsonify(ok=True, **charger_ble.status())
+
+    @app.post("/api/ble/scan")
+    def ble_scan():
+        return ble_call(lambda: {"devices": charger_ble.scan()})
+
+    @app.post("/api/ble/connect")
+    def ble_connect():
+        data = body()
+        return ble_call(
+            lambda: charger_ble.connect(
+                str(data.get("address") or ""), data.get("name")
+            )
+        )
+
+    @app.post("/api/ble/read")
+    def ble_read():
+        return ble_call(charger_ble.read)
+
+    @app.post("/api/ble/configure")
+    def ble_configure():
+        """{"scheme": "ws"|"wss", "host", "port", "charger_id", "restart": bool}"""
+        data = body()
+
+        def run() -> dict:
+            values = target(
+                str(data.get("scheme") or ""),
+                str(data.get("host") or ""),
+                data.get("port"),
+                data.get("charger_id"),
+            )
+            result = charger_ble.configure(values, restart=data.get("restart") is True)
+            result["allowed"] = allow_configured(values.get("ocpp_cpid"), result["ok"])
+            return result
+
+        return ble_call(run)
+
+    def allow_configured(charger_id: str | None, ok: bool) -> str | None:
+        """The charger was just pointed here by hand: let its ID in, as EVAC does."""
+        if not ok or not charger_id:
+            return None
+        changes = {}
+        allowed = list(store.setting("allowed_ids"))
+        if not store.setting("accept_any_id") and charger_id not in allowed:
+            changes["allowed_ids"] = [*allowed, charger_id]
+        public_ids = list(store.setting("public_ids"))
+        if public_ids and charger_id not in public_ids:
+            changes["public_ids"] = [*public_ids, charger_id]
+        if not changes or store.update_settings(changes):
+            return None
+        server.announce()
+        return charger_id
+
+    @app.post("/api/ble/disconnect")
+    def ble_disconnect():
+        return ble_call(lambda: charger_ble.disconnect() or {})
 
     @app.get("/api/network")
     def network():
@@ -385,14 +457,18 @@ def create_app(store, server, on_exit: Callable[[], None] | None = None) -> Flas
         if not isinstance(allow_all, bool) or not (
             adapter_ip is None or isinstance(adapter_ip, str)
         ):
-            return jsonify(
-                ok=False, error="adapter_ip must be text, allow_all true or false"
-            ), 400
+            return (
+                jsonify(
+                    ok=False, error="adapter_ip must be text, allow_all true or false"
+                ),
+                400,
+            )
         known = {a["ip"] for a in netsel.list_adapters()}
         if adapter_ip and adapter_ip not in known:
-            return jsonify(
-                ok=False, error=f"{adapter_ip} is not an adapter of this PC"
-            ), 400
+            return (
+                jsonify(ok=False, error=f"{adapter_ip} is not an adapter of this PC"),
+                400,
+            )
         netsel.save_network(adapter_ip, allow_all)
         server.rebind()
         return jsonify(ok=True, network=network_choice())

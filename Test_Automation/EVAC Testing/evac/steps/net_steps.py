@@ -656,7 +656,8 @@ def net_wait_online(ctx: Any, wifi_s: Arg | None = None, ocpp_s: Arg | None = No
         rms_on = _try_read(ctx, "rms_online")
         refused = [e for e in getattr(rms, "errors", []) if "quota" in e.lower() or "not authori" in e.lower()]
         if refused:
-            rows.append(_connect_row(
+            # a test setup problem (EVAC's own login), not the charger's: the test becomes ERROR, not FAIL
+            rows.append({**_connect_row(
                 "rms", "RMS (charger to MQTT broker)", False, None,
                 f"BLE RMS online = {rms_on}; the PC's MQTT client: {refused[-1]}",
                 nature="The broker refused this PC's MQTT client, so EVAC could not see the charger's RMS packets "
@@ -665,7 +666,7 @@ def net_wait_online(ctx: Any, wifi_s: Arg | None = None, ocpp_s: Arg | None = No
                       "key_path) and the broker allows one connection per certificate ('Quota exceeded'): whichever "
                       "connects first locks the other out.",
                 fix="Give EVAC a monitoring certificate of its own (instruments.rms), different from the one "
-                    "installed in the charger."))
+                    "installed in the charger."), "setup": True})
             s["rms_refused"] = refused[-1]
         else:
             rows.append(_connect_row(
@@ -938,8 +939,10 @@ def sync_compare(ctx: Any) -> None:
         atomic_write_text(ctx.run.run_dir / "sync.json", json.dumps(res, indent=1, default=str))
     c = res["counts"]
     ctx.vars.update(sync_mismatches=c["mismatch"], sync_missing=c["missing"], sync_comm_failures=c["comm"],
-                    sync_config_errors=c["config"])
+                    sync_config_errors=c["config"],
+                    sync_setup_problems=[p["nature"] for p in res["problems"] if p["kind"] == "setup"])
     for p in res["problems"]:
         ctx.observe(p["nature"], p["cause"], p["fix"])
     ctx.log(f"cross-interface comparison: {c['match']} of {c['rows']} rows match; {c['mismatch']} mismatch(es), "
-            f"{c['missing']} gap(s), {c['comm']} communication failure(s), {c['config']} configuration error(s)")
+            f"{c['missing']} gap(s), {c['comm']} communication failure(s), {c['config']} configuration error(s)"
+            + (f", {c['setup']} test setup problem(s): not judged" if c.get("setup") else ""))
