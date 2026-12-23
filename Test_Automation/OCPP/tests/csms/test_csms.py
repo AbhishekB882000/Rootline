@@ -1134,8 +1134,9 @@ class TestWhoCanConnect:
 
 
 def test_ui_port_order_cli_then_config_then_default(tmp_path, monkeypatch):
-    """[AUDIT B2] The screen's port: --ui-port, then config.json ports.ocpp, then 5100. main() stops
-    at the busy-port check, so nothing is bound. The charger port (9091) is not part of this."""
+    """[AUDIT B2] The screen's port: --ui-port, then config.json ports.ocpp, then 5100.
+    main() stops at the busy-port check, so nothing is bound. The charger port (9091)
+    is not part of this."""
     from csms import __main__ as entry
     from rootline_common.testing import temp_rootline
 

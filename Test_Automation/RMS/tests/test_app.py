@@ -687,8 +687,8 @@ class TestPowerPlanAfterACrash:
 
 
 def test_web_port_order_cli_then_config_then_default(monkeypatch):
-    """[AUDIT B2] --port, then config.json ports.rms, then 5200. main() stops at the busy-port
-    check, so nothing is bound. (Each test has its own config.json: conftest.py.)"""
+    """[AUDIT B2] --port, then config.json ports.rms, then 5200. main() stops at the
+    busy-port check, so nothing is bound. (Each test has its own config.json.)"""
     import app
     from rootline_common import config
 
