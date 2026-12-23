@@ -518,7 +518,8 @@ def restore_power_plan() -> str:
 
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description="Exicom RMS Logger")
-    parser.add_argument("--port", type=int, default=DEFAULT_PORT)
+    parser.add_argument("--port", type=int, default=None,
+                        help=f"web port (default: ports.rms in config.json, else {DEFAULT_PORT})")
     parser.add_argument("--no-browser", action="store_true")
     parser.add_argument(
         "--keep-power-settings",
@@ -526,6 +527,8 @@ def main(argv=None) -> int:
         help="Don't change the Windows power plan during a session",
     )
     args = parser.parse_args(argv)
+    from rootline_common import config as rl_config
+    args.port = rl_config.web_port("rms", args.port, DEFAULT_PORT)  # --port, config.json, default [AUDIT B2]
     url = f"http://{HOST}:{args.port}"
 
     if not _port_free(args.port):

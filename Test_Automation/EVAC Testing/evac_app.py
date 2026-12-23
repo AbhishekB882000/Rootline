@@ -64,9 +64,13 @@ def port_taken(port: int) -> bool:
         return s.connect_ex(("127.0.0.1", port)) == 0
 
 
+DEFAULT_PORT = 5300
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="EVAC Testing")
-    ap.add_argument("--port", type=int, default=5300)
+    ap.add_argument("--port", type=int, default=None,
+                    help=f"web port (default: ports.evac in config.json, else {DEFAULT_PORT})")
     ap.add_argument("--no-browser", action="store_true")
     ap.add_argument("--run", metavar="PROFILE")
     ap.add_argument("--tests", nargs="*")
@@ -84,6 +88,8 @@ def main() -> int:
         return 1 if cat.error_count else 0
     if args.run:
         return headless(args.run, args.tests)
+    from rootline_common import config as rl_config
+    args.port = rl_config.web_port("evac", args.port, DEFAULT_PORT)  # --port, config.json, default [AUDIT B2]
     if port_taken(args.port):
         logging.getLogger("evac").error(f"EVAC Testing is already running on http://127.0.0.1:{args.port}/ (another window, or an older copy).\n"
               "Close that EVAC Testing window first, then start this one again, so the page runs the current code.\n"

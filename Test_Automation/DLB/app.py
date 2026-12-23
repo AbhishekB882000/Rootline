@@ -272,9 +272,12 @@ def serve_local(port: int) -> None:
 
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description="DLB Intercharger Monitor web dashboard")
-    parser.add_argument("--port", type=int, default=DEFAULT_PORT)
+    parser.add_argument("--port", type=int, default=None,
+                        help=f"web port (default: ports.dlb in config.json, else {DEFAULT_PORT})")
     parser.add_argument("--no-browser", action="store_true")
     args = parser.parse_args(argv)
+    from rootline_common import config as rl_config
+    args.port = rl_config.web_port("dlb", args.port, DEFAULT_PORT)  # --port, config.json, default [AUDIT B2]
     url = f"http://{HOST}:{args.port}"
 
     if not _port_free(args.port):

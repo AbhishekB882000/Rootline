@@ -196,5 +196,26 @@ class SocketTest(WebCase):
         self.assertEqual([e["name"] for e in client.get_received()], ["status_update"])
 
 
+class WebPortFromConfig(unittest.TestCase):
+    """[AUDIT B2] The web port: --port, then config.json ports.dlb, then 5000. main() stops at the
+    busy-port check, so nothing is bound."""
+
+    def port_used(self, argv, ports=None):
+        with tempfile.TemporaryDirectory() as tmp, temp_rootline(tmp):
+            if ports:
+                cfg = rl_config.load()
+                cfg["ports"].update(ports)
+                rl_config.save(cfg)
+            with mock.patch.object(web, "_port_free", return_value=False) as free, \
+                    mock.patch.object(web, "_already_running", return_value=False):
+                self.assertEqual(web.main(argv), 1)
+            return free.call_args.args[0]
+
+    def test_order(self):
+        self.assertEqual(self.port_used([]), 5000)
+        self.assertEqual(self.port_used([], {"dlb": 5099}), 5099)
+        self.assertEqual(self.port_used(["--port", "5077"], {"dlb": 5099}), 5077)
+
+
 if __name__ == "__main__":
     unittest.main()

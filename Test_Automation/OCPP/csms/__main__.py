@@ -62,7 +62,8 @@ def _log_to_file() -> None:
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description="OCPP test CSMS")
     parser.add_argument("--ws-port", type=int, help="Port charge points connect to")
-    parser.add_argument("--ui-port", type=int, default=DEFAULT_UI_PORT)
+    parser.add_argument("--ui-port", type=int, default=None,
+                        help=f"Port of this screen (default: ports.ocpp in config.json, else {DEFAULT_UI_PORT})")
     parser.add_argument("--no-browser", action="store_true")
     parser.add_argument(
         "--public",
@@ -70,6 +71,9 @@ def main(argv=None) -> int:
         help="Open the public address (via bore.pub) for chargers on a SIM",
     )
     args = parser.parse_args(argv)
+    # The screen only. The charger port (--ws-port / Settings, 9091) is not read from config.json.
+    from rootline_common import config as rl_config
+    args.ui_port = rl_config.web_port("ocpp", args.ui_port, DEFAULT_UI_PORT)  # [AUDIT B2]
     url = f"http://{UI_HOST}:{args.ui_port}"
 
     if not _port_free(args.ui_port):

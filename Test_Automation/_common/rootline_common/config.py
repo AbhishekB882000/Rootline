@@ -147,6 +147,19 @@ def port(name: str) -> int:
     return int(value)
 
 
+def web_port(name: str, cli: int | None, default: int) -> int:
+    """A web tool's port: ``--port`` when given, else ``ports.<name>`` in config.json, else the tool's
+    own default. An unreadable or invalid config.json gives the default: the tool's check_config()
+    reports that file with its own message [AUDIT B2]."""
+    if cli is not None:
+        return cli
+    try:
+        value = load().get("ports", {}).get(name)
+    except ConfigError:
+        return default
+    return default if value is None else int(value)
+
+
 def tool_settings(code: str) -> dict[str, Any]:
     return copy.deepcopy(load().get("tools", {}).get(code, {}))
 

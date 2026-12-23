@@ -684,3 +684,21 @@ class TestPowerPlanAfterACrash:
         ).test_client()
         assert web.get("/api/status").get_json()["notice"] == "Restored"
         assert "notice" not in web.get("/api/status").get_json()
+
+
+def test_web_port_order_cli_then_config_then_default(monkeypatch):
+    """[AUDIT B2] --port, then config.json ports.rms, then 5200. main() stops at the busy-port
+    check, so nothing is bound. (Each test has its own config.json: conftest.py.)"""
+    import app
+    from rootline_common import config
+
+    used = []
+    monkeypatch.setattr(app, "_port_free", lambda port: used.append(port) or False)
+    monkeypatch.setattr(app, "_already_running", lambda port: False)
+    assert app.main([]) == 1
+    cfg = config.load()
+    cfg["ports"]["rms"] = 5299
+    config.save(cfg)
+    assert app.main([]) == 1
+    assert app.main(["--port", "5277"]) == 1
+    assert used == [5200, 5299, 5277]

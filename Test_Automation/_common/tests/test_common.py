@@ -161,6 +161,19 @@ def test_concurrent_save_and_load_never_see_a_missing_or_locked_file(cfg_dir, tm
     assert not list(cfg_dir.glob("*.tmp"))
 
 
+def test_web_port_order_cli_then_config_then_default(cfg_dir):
+    """[AUDIT B2] --port, then config.json ports.<name>, then the tool's default."""
+    assert config.web_port("dlb", None, 5000) == 5000                    # no config.json
+    cfg = config.load()
+    cfg["ports"]["dlb"] = 5050
+    config.save(cfg)
+    assert config.web_port("dlb", None, 5000) == 5050                    # config.json
+    assert config.web_port("dlb", 5077, 5000) == 5077                    # --port wins
+    assert config.web_port("rms", None, 5200) == 5200                    # not in config.json
+    (cfg_dir / "config.json").write_text("{not json", encoding="utf-8")
+    assert config.web_port("dlb", None, 5000) == 5000                    # unreadable: the default
+
+
 def test_ports_and_tool_settings(cfg_dir):
     assert config.port("agent") == 47800
     cfg = config.load()

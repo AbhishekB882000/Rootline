@@ -1131,3 +1131,22 @@ class TestWhoCanConnect:
         line = rig.server.listen_line()
         assert line.startswith(f"CSMS listening on ws://127.0.0.1:{rig.server.port}")
         assert "allow-list=[CP1, CP2]" in line and line.endswith("auth=none")
+
+
+def test_ui_port_order_cli_then_config_then_default(tmp_path, monkeypatch):
+    """[AUDIT B2] The screen's port: --ui-port, then config.json ports.ocpp, then 5100. main() stops
+    at the busy-port check, so nothing is bound. The charger port (9091) is not part of this."""
+    from csms import __main__ as entry
+    from rootline_common.testing import temp_rootline
+
+    used = []
+    monkeypatch.setattr(entry, "_port_free", lambda port: used.append(port) or False)
+    monkeypatch.setattr(entry, "_already_running", lambda port: False)
+    with temp_rootline(tmp_path):
+        assert entry.main([]) == 1
+        cfg = config.load()
+        cfg["ports"]["ocpp"] = 5199
+        config.save(cfg)
+        assert entry.main([]) == 1
+        assert entry.main(["--ui-port", "5177"]) == 1
+    assert used == [5100, 5199, 5177]
