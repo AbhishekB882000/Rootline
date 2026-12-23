@@ -4,7 +4,8 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { test } from 'node:test'
-import { resolveFile } from '../../server/serve.mjs'
+import { createServer } from 'node:http'
+import { createPortalServer, isRootlinePortal, resolveFile } from '../../server/serve.mjs'
 
 test('serve: files in dist, app routes get index.html, missing assets and ../ get nothing', async () => {
   const base = await mkdtemp(path.join(os.tmpdir(), 'rl-serve-'))
@@ -23,6 +24,27 @@ test('serve: files in dist, app routes get index.html, missing assets and ../ ge
       assert.equal(await resolveFile(dist, evil), null, evil)
     }
   } finally {
+    await rm(base, { recursive: true, force: true })
+  }
+})
+
+test('serve --open, started again: it recognises a running Rootline portal, not another program [AUDIT B1]', async () => {
+  const base = await mkdtemp(path.join(os.tmpdir(), 'rl-serve-open-'))
+  const listen = (srv) => new Promise((resolve) => srv.listen(0, '127.0.0.1', () => resolve(srv.address().port)))
+  const close = (srv) => new Promise((resolve) => srv.close(() => resolve()))
+  const portal = createPortalServer(base)
+  const other = createServer((req, res) => res.end('<title>Something else</title>'))
+  try {
+    await writeFile(path.join(base, 'index.html'), '<!doctype html><title>Rootline · Validation Portal</title>')
+    const pp = await listen(portal)
+    const op = await listen(other)
+    assert.equal(await isRootlinePortal(pp), true)
+    assert.equal(await isRootlinePortal(op), false)
+    await close(other)
+    assert.equal(await isRootlinePortal(op), false) // nothing listening
+  } finally {
+    portal.closeAllConnections?.()
+    await close(portal)
     await rm(base, { recursive: true, force: true })
   }
 })

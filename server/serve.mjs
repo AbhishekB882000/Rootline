@@ -92,6 +92,12 @@ async function main() {
     await listen(v4, port, '127.0.0.1')
   } catch (err) {
     if (err.code === 'EADDRINUSE') {
+      // Rootline.bat started again while its portal runs: show that one, as before [AUDIT B1].
+      if (process.argv.includes('--open') && (await isRootlinePortal(port))) {
+        console.log(`Rootline is already running on http://localhost:${port}. Opening it in the browser.`)
+        openBrowser(`http://localhost:${port}`)
+        process.exit(0)
+      }
       console.error(`Port ${port} is used by ${await portOwner(port)}. Close it (another Rootline window?), or set "ports.portal" in %APPDATA%\\Rootline\\config.json.`)
       process.exit(1)
     }
@@ -100,6 +106,16 @@ async function main() {
   await listen(v6, port, '::1').catch(() => v6.close()) // no IPv6 loopback on this PC: 127.0.0.1 is enough
   console.log(`Rootline portal on http://localhost:${port} (also http://127.0.0.1:${port}). Close this window to stop it.`)
   if (process.argv.includes('--open')) openBrowser(`http://localhost:${port}`)
+}
+
+/** True when http://127.0.0.1:<port>/ answers with the Rootline portal page. */
+export async function isRootlinePortal(port) {
+  try {
+    const r = await fetch(`http://127.0.0.1:${port}/`, { signal: AbortSignal.timeout(1500) })
+    return r.ok && (await r.text()).includes('<title>Rootline')
+  } catch {
+    return false
+  }
 }
 
 /** The default browser, on Windows. explorer.exe gets the URL as one argument: no shell. */
