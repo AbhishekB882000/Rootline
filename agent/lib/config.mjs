@@ -5,6 +5,8 @@ import net from 'node:net'
 import path from 'node:path'
 import { AgentError, readJson, writeAtomic } from './util.mjs'
 
+// ocppWs and evacCsmsHttp are accepted but not used: the OCPP test CSMS listens for chargers on 9091
+// (its own Settings), and EVAC takes its mock CSMS ports from the test profile.
 export const DEFAULT_PORTS = Object.freeze({
   agent: 47800, portal: 5173, dlb: 5000, ocpp: 5100, ocppWs: 9000, rms: 5200, evac: 5300, evacCsmsHttp: 9080,
 })

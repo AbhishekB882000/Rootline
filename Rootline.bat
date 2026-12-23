@@ -7,7 +7,7 @@ set "NODE=node"
 if exist "%~dp0runtime\node\node.exe" set "NODE=%~dp0runtime\node\node.exe"
 "%NODE%" --version >nul 2>nul
 if errorlevel 1 (
-  echo Node.js not found. Install Node.js 22 LTS from https://nodejs.org and try again.
+  echo Node.js not found. Install Node.js 22 LTS ^(22.12 or a later 22.x^) from https://nodejs.org and try again.
   pause
   exit /b 1
 )
@@ -15,10 +15,12 @@ if errorlevel 1 (
 
 "%NODE%" -e "const [a,b]=process.versions.node.split('.').map(Number);process.exit(a>22||(a===22&&b>=12)?0:1)"
 if errorlevel 1 (
-  echo This Node.js version is too old. Install Node.js 22.12 or newer from https://nodejs.org and try again.
+  echo This Node.js version is too old. Install Node.js 22 LTS ^(22.12 or a later 22.x^) from https://nodejs.org and try again.
   pause
   exit /b 1
 )
+"%NODE%" -e "process.exit(Number(process.versions.node.split('.')[0])>22?1:0)"
+if errorlevel 1 echo Note: Rootline is supported on Node.js 22 LTS. This newer version is not tested; install Node.js 22 if something does not work.
 
 rem The Rootline agent (127.0.0.1:47800) launches the tools and keeps the records, for this page
 rem and for the hosted portal. One that is already running is reused.

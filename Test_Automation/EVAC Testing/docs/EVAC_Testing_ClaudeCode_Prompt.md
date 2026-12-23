@@ -1,9 +1,11 @@
 # Claude Code prompt – EVAC Testing module for Rootline
 
+> Paths below are relative to the Rootline folder. `docs/EVAC_Test_Spec.md` was never supplied: see `docs/ASSUMPTIONS.md` A-01.
+
 > Before running: export the test specification doc as Markdown and save it as
-> `D:\Automation\Rootline\Test_Automation\EVAC Testing\docs\EVAC_Test_Spec.md`.
+> `Test_Automation\EVAC Testing\docs\EVAC_Test_Spec.md`.
 > Also save `EVAC_Charger_Info_Sheet.xlsx` in the same `docs` folder,
-> and `test_catalogue.yaml` in `D:\Automation\Rootline\Test_Automation\EVAC Testing\catalogue\`.
+> and `test_catalogue.yaml` in `Test_Automation\EVAC Testing\catalogue\`.
 
 ---
 
@@ -13,13 +15,13 @@ You are building **EVAC Testing**, an R&D validation and test-automation module 
 
 | What | Path |
 |---|---|
-| Test specification (human view; section 6 defines the fields, step vocabulary, judge functions and lifecycle) | `D:\Automation\Rootline\Test_Automation\EVAC Testing\docs\EVAC_Test_Spec.md` |
-| **Test catalogue: what the runner executes** (120 tests, variants, named limits, instruments) | `D:\Automation\Rootline\Test_Automation\EVAC Testing\catalogue\test_catalogue.yaml` |
-| Charger variants and interface details | `D:\Automation\Rootline\Test_Automation\EVAC Testing\docs\EVAC_Charger_Info_Sheet.xlsx` |
-| BLE command set, OCPP URL config, provisioning, calibration, FOTA | `D:\Automation\Rootline\Test_Automation\Bluetooth` |
-| CAN load control (AnyConvert 22 kW regen load via IXXAT) | `D:\Automation\Rootline\Test_Automation\Load_Sim` |
-| RMS (MQTT) and RMS FOTA | `D:\Automation\Rootline\Test_Automation\RMS` |
-| Existing Rootline test modules (structure, registration, UI, shared utilities) | `D:\Automation\Rootline\Test_Automation\` (all other folders) and the Rootline root |
+| Test specification (human view; section 6 defines the fields, step vocabulary, judge functions and lifecycle) | `Test_Automation\EVAC Testing\docs\EVAC_Test_Spec.md` |
+| **Test catalogue: what the runner executes** (120 tests, variants, named limits, instruments) | `Test_Automation\EVAC Testing\catalogue\test_catalogue.yaml` |
+| Charger variants and interface details | `Test_Automation\EVAC Testing\docs\EVAC_Charger_Info_Sheet.xlsx` |
+| BLE command set, OCPP URL config, provisioning, calibration, FOTA | `Test_Automation\Bluetooth` |
+| CAN load control (AnyConvert 22 kW regen load via IXXAT) | `Test_Automation\Load_Sim` |
+| RMS (MQTT) and RMS FOTA | `Test_Automation\RMS` |
+| Existing Rootline test modules (structure, registration, UI, shared utilities) | `Test_Automation\` (all other folders) and the Rootline root |
 
 **Step 0, before you write any code:** explore the folders above and give me a short report covering:
 1. How a test module is registered in the Rootline dashboard: backend framework, routes, menu entry, how live logs reach the UI.

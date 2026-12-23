@@ -32,7 +32,7 @@ Validation Engineering Portal for EV chargers, plus the test tools that launch f
 Windows 10 or 11, with internet access for the first run.
 
 - **Records only:** a browser and the hosted URL. Nothing to install.
-- **Running tools on a PC:** `Rootline-Setup-<version>.exe` from the release installs the agent, the tools, Node.js and, if missing, Python 3.12, for the current Windows user without admin rights. A developer checkout needs [Node.js](https://nodejs.org) 22 LTS (22.12 or newer) and [Python](https://www.python.org/downloads/) 3.12.
+- **Running tools on a PC:** `Rootline-Setup-<version>.exe` from the release installs the agent, the tools, Node.js and, if missing, Python 3.12, for the current Windows user without admin rights. A developer checkout needs [Node.js](https://nodejs.org) 22 LTS (22.12 or a later 22.x; newer major versions are not tested) and [Python](https://www.python.org/downloads/) 3.12.
 - **Browser:** Chrome or Edge. Safari is not supported: it blocks a web page from calling the agent on `127.0.0.1`.
 
 ## Install
@@ -93,7 +93,8 @@ Settings live in `%APPDATA%\Rootline\config.json`. To move a PC's records into t
 | You see | Do this |
 |---|---|
 | "The Rootline Agent is not running on this PC" | Click **Start agent** (installed agent; allow "Open Rootline Agent?" the first time), or start `agent\Rootline-Agent.bat` (or `Rootline.bat`), then click **Retry**. |
-| "Port 5173 is used by …" | Close the other Rootline window or the program named, or set `ports.portal` in `%APPDATA%\Rootline\config.json`. |
+| "Port 5173 is used by …" | Close the other Rootline window or the program named. Or move the local portal: set `ports.portal` in `%APPDATA%\Rootline\config.json`, close the "Rootline Agent" window, then start `Rootline.bat` again. The portal opens on the new port, and the agent allows it there only (`http://localhost:<port>` and `http://127.0.0.1:<port>`). The hosted portal is not affected. |
+| A web tool says its port is used, or its **Open** link shows another program | Set the tool's port in `%APPDATA%\Rootline\config.json`: `ports.dlb` (default 5000), `ports.ocpp` (5100, the OCPP CSMS screen), `ports.rms` (5200) or `ports.evac` (5300). The tool and its **Open** link both use it; `--port` (`--ui-port` for OCPP) still overrides it for one start. `ports.ocppWs` and `ports.evacCsmsHttp` are not used. The OCPP test CSMS listens for chargers on **9091**: change that only in its Settings (or `--ws-port`), and only if the chargers are changed too. |
 | The agent window says port 47800 is in use | Another agent is already running (look for its window), or another program has the port: close the program named. Keep the agent on 47800: the portal looks for it there. |
 | The hosted portal can't reach the agent, or "blocked by the browser" | Allow the local-network access prompt (site settings → Local network access), then **Retry**. Use Chrome or Edge, not Safari. |
 | "The data folder … can’t be used" | The drive or share is missing. Plug it in and click **Retry**, or ask an admin to choose another data folder in Settings. Nothing is saved until then. |

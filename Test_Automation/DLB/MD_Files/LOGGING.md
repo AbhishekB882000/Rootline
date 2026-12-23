@@ -21,7 +21,7 @@ from logger import DataLogger
 
 logger = DataLogger()
 logger.start(
-    folder   = r"D:\Automation\DLB\Logs",
+    folder   = r"{dataRoot}\DLB\<YYYY-MM>\<session>",   # the session folder
     filename = "dlb_log",
     fmt      = "TXT"     # or "CSV"
 )
@@ -96,7 +96,7 @@ def log_raw(self, timestamp, direction, raw_bytes, packet_name="", decoded=None)
 
 ## Log Folder
 
-Default: `D:\Automation\DLB\Logs\`
+Default: the session folder `{dataRoot}\DLB\<YYYY-MM>\<session>\` in the Rootline data folder (README: "Where are my files?").
 
 The folder is created automatically if it does not exist.
 

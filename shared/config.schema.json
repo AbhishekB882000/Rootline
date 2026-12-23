@@ -13,6 +13,7 @@
       "minLength": 1
     },
     "ports": {
+      "description": "Ports on 127.0.0.1. Read: agent (47800), portal (5173), dlb (5000), ocpp (5100, the OCPP CSMS screen), rms (5200), evac (5300). The OCPP test CSMS listens for chargers on 9091, set in its own Settings, not here.",
       "type": "object",
       "additionalProperties": false,
       "properties": {
@@ -20,10 +21,10 @@
         "portal": { "$ref": "#/$defs/port" },
         "dlb": { "$ref": "#/$defs/port" },
         "ocpp": { "$ref": "#/$defs/port" },
-        "ocppWs": { "$ref": "#/$defs/port" },
+        "ocppWs": { "$ref": "#/$defs/port", "description": "Not used: nothing reads it. The OCPP test CSMS listens for chargers on 9091 (its Settings or --ws-port)." },
         "rms": { "$ref": "#/$defs/port" },
         "evac": { "$ref": "#/$defs/port" },
-        "evacCsmsHttp": { "$ref": "#/$defs/port" }
+        "evacCsmsHttp": { "$ref": "#/$defs/port", "description": "Not used: nothing reads it. EVAC takes its mock CSMS ports from the test profile." }
       }
     },
     "certsDir": { "type": ["string", "null"], "minLength": 1 },

@@ -38,7 +38,7 @@ If `openpyxl` is missing, the static fallback packet definition is used automati
 ### Web Dashboard
 
 ```bash
-cd D:\Automation\DLB
+cd "<Rootline folder>\Test_Automation\DLB"
 python app.py
 ```
 
@@ -92,7 +92,7 @@ Default serial settings match Exicom DLB hardware:
 
 ## Log Folder
 
-Default log folder: `D:\Automation\DLB\Logs\`
+Default log folder: the session folder `{dataRoot}\DLB\<YYYY-MM>\<session>\` in the Rootline data folder (README: "Where are my files?").
 
 To change: Settings → Log Settings → Log Folder → Browse.
 
@@ -102,7 +102,7 @@ The setting is persisted in `settings.json`.
 
 ## `Addressing.xlsx`
 
-Place `Addressing.xlsx` in the project root (`D:\Automation\DLB\`). The file defines packet fields per sheet — each sheet becomes a `PacketDef`.
+Place `Addressing.xlsx` in the tool folder (`Test_Automation\DLB\`). The file defines packet fields per sheet — each sheet becomes a `PacketDef`.
 
 Expected columns (no strict header row required):
 

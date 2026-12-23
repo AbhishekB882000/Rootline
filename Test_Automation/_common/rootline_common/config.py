@@ -24,6 +24,8 @@ log = logging.getLogger("rootline.config")
 
 SCHEMA_VERSION = 1
 DEFAULT_MIN_FREE_MB = 1024
+# ocppWs and evacCsmsHttp are accepted but not used: the OCPP test CSMS listens for chargers on 9091
+# (its own Settings), and EVAC takes its mock CSMS ports from the test profile.
 DEFAULT_PORTS: dict[str, int] = {
     "agent": 47800, "portal": 5173,
     "dlb": 5000, "ocpp": 5100, "ocppWs": 9000, "rms": 5200, "evac": 5300, "evacCsmsHttp": 9080,

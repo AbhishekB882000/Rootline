@@ -15,7 +15,7 @@ The portal you open from the hosted address and the one `Rootline.bat` starts on
 - **The hosted portal only:** double-click `agent\Rootline-Agent.bat`, and keep its window open while you use Rootline.
 - **Start it when you sign in:** run `agent\Rootline-Agent.bat --install-autostart`. This adds a shortcut to your Startup folder; no admin rights are needed. `--remove-autostart` undoes it.
 
-The agent needs Node.js 22.12 or newer. If a `node.exe` sits next to `Rootline-Agent.bat`, the agent uses that one.
+The agent needs Node.js 22 LTS (22.12 or a later 22.x; newer major versions are not tested). If a `node.exe` sits next to `Rootline-Agent.bat`, the agent uses that one.
 
 ## Connect a browser (pairing)
 
@@ -50,7 +50,7 @@ If `roles.json` doesn't exist, the Windows user who pairs first becomes admin.
 | File | What |
 |---|---|
 | `%APPDATA%\Rootline\agent.json` | Created on first run. Holds the bind address (`127.0.0.1` only), `hostedOrigin`, optional `allowedOrigins`, `testAutomationDir`, and the hashes of paired browsers. |
-| `%APPDATA%\Rootline\config.json` | Shared with the tools. `dataRoot`, `ports.agent` (default 47800), `minFreeSpaceMB`. |
+| `%APPDATA%\Rootline\config.json` | Shared with the tools. `dataRoot`, `ports.agent` (default 47800), `ports.portal` (default 5173: the local portal's port, the only one the agent allows for it), `minFreeSpaceMB`. The web tools read `ports.dlb`, `ports.ocpp`, `ports.rms` and `ports.evac`; `ports.ocppWs` and `ports.evacCsmsHttp` are not used (the OCPP test CSMS listens for chargers on 9091, set in its own Settings). |
 | `%APPDATA%\Rootline\roles.json` | Roles (see above). |
 | `{dataRoot}\portal\db.json` | The portal's records, with `db.json.bak1`–`bak3` and 14 daily `backup-YYYY-MM-DD.json` copies. |
 | `{dataRoot}\audit.log` | One JSON line per pairing, launch, stop, data-folder change, restore, refused page and refused role. If no data folder is set, this goes to `%LOCALAPPDATA%\Rootline\agent\audit.log` instead. |
@@ -60,7 +60,7 @@ If `roles.json` doesn't exist, the Windows user who pairs first becomes admin.
 The agent listens on `127.0.0.1:47800` only, so other PCs can't reach it.
 
 - **Host header:** a request must be addressed to `127.0.0.1` or `localhost`.
-- **Allowed pages:** the hosted portal and `http://localhost:5173`. Any other page gets 403.
+- **Allowed pages:** the hosted portal, and the local portal at `http://localhost` and `http://127.0.0.1` on `ports.portal` (5173 unless set; restart the agent after changing it). Any other page gets 403.
 - **JSON only:** every change must be sent as JSON.
 - **Port:** the agent never moves to another port. If 47800 is busy, it names the program that holds it and stops. To use another port, set `ports.agent` in `config.json` and `VITE_LOCAL_AGENT_URL` in the portal build.
 

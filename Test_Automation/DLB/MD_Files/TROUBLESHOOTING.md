@@ -56,7 +56,7 @@ The auto-open uses `webbrowser.open()` which may fail in some environments.
 
 ### "No .txt files found"
 
-The file-reader mode (`/api/watch_dir`) requires at least one `.txt` file in `D:\Automation\DLB\Logs\`. Connect via serial port instead, or copy a Docklight log file to the Logs folder.
+The file-reader mode (`/api/watch_dir`) requires at least one `.txt` file in the *Read log folder*. Connect via serial port instead, or copy a Docklight log file to that folder.
 
 ### Socket.IO connection refused
 
@@ -72,7 +72,7 @@ The file-reader mode (`/api/watch_dir`) requires at least one `.txt` file in `D:
 
 - Check the `log_folder` setting — the directory must be writable
 - Check `data_logger.error_count` — write errors are counted silently
-- Default folder `D:\Automation\DLB\Logs\` is created automatically
+- The session folder `{dataRoot}\DLB\<YYYY-MM>\<session>\` is created automatically
 
 ### Log entries missing
 
@@ -122,5 +122,5 @@ Delete `settings.json` — it will be recreated with defaults on next startup.
 Delete the `__pycache__` directory and re-run. Python regenerates it automatically.
 
 ```powershell
-Remove-Item -Recurse -Force D:\Automation\DLB\__pycache__
+Remove-Item -Recurse -Force "<Rootline folder>\Test_Automation\DLB\__pycache__"
 ```
