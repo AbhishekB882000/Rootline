@@ -3,7 +3,7 @@
 The log holds the charger's notifications; a SET frame is echoed unchanged, so the echoes are what the
 app wrote. Every SET frame EVAC builds must equal the app's, and every GET reply must decode to the
 value the app showed. Values from the engineer's notes with the log:
-GET: SSID Testing, password Testre@12, OCPP URL ws:c/192.168.137.1, path EVEX, port 80,
+GET: SSID Testing, password PW_REDACT (placeholder: the real one is not kept in git), OCPP URL ws:c/192.168.137.1, path EVEX, port 80,
      CPID D626NAIRLCDEV02, RMS broker charger-iot.spinrms.com, RMS port 8883, RMS enabled.
 SET: SSID Testing_EVAC, OCPP URL ip:192.168.2.100, path blank, port 9000, CPID Testing_EVAC_01,
      RMS broker charger-iot.spinrms.com, RMS port 8883, RMS enable."""
@@ -88,7 +88,7 @@ class SetFramesMatchTheApp(unittest.TestCase):
 
 class GetRepliesDecode(unittest.TestCase):
     def test_ascii(self) -> None:
-        for code, want in ((0x63, "Testing"), (0x61, "Testre@12"), (0x64, "ws:c/192.168.137.1"), (0x60, "EVEX"),
+        for code, want in ((0x63, "Testing"), (0x61, "PW_REDACT"), (0x64, "ws:c/192.168.137.1"), (0x60, "EVEX"),
                            (0x62, "D626NAIRLCDEV02"), (0xDD, "charger-iot.spinrms.com")):
             self.assertEqual(ble_items.chunk_text(get_reply(code)), want, hex(code))
 
