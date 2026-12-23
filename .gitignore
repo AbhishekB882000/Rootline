@@ -55,6 +55,12 @@ Test_Automation/EVAC Testing/certs/
 # ---------- Claude Code / Impeccable ----------
 # Per-user Claude Code settings (holds this PC's hooks and permissions)
 .claude/settings.local.json
+# Personal Claude skills stay on this PC: only the project's impeccable skill is tracked.
+/.claude/skills/*/
+!/.claude/skills/impeccable/
+# Personal Claude tooling kept next to the project, not part of Rootline.
+/Claude_Code_Kit/
+/Git_repos_Skills/
 # impeccable-ignore-start
 # Ephemeral output, runtime state, and per-dev overrides.
 # Shared artifacts stay tracked: config.json, live/config.json,
