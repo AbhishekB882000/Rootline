@@ -57,7 +57,7 @@ export function fakeProcs() {
 
 /**
  * Starts an agent on an ephemeral port. Returns helpers; call `done()` in a finally.
- * @param {{ dataRoot?: boolean, roles?: object, platform?: string, picker?: Function }} o
+ * @param {{ dataRoot?: boolean, roles?: object, platform?: string, picker?: Function, portalPort?: number }} o
  */
 export async function startAgent(o = {}) {
   const tmp = await mkdtemp(path.join(os.tmpdir(), 'rootline agent é & '))
@@ -73,7 +73,7 @@ export async function startAgent(o = {}) {
   await writeFile(path.join(tad, 'DLB Tool (v2) & co', 'DLB.bat'), '@echo off\r\n')
   await writeFile(path.join(install, 'evil.bat'), '@echo off\r\n')
   if (o.dataRoot !== false) await mkdir(dataRoot, { recursive: true })
-  const cfg = { schemaVersion: 1, dataRoot: o.dataRoot === false ? null : dataRoot, minFreeSpaceMB: 0, ports: { dlb: 5011 } }
+  const cfg = { schemaVersion: 1, dataRoot: o.dataRoot === false ? null : dataRoot, minFreeSpaceMB: 0, ports: { dlb: 5011, ...(o.portalPort ? { portal: o.portalPort } : {}) } }
   await writeFile(path.join(configDir, 'config.json'), JSON.stringify(cfg, null, 2))
   if (o.roles) await writeFile(path.join(configDir, 'roles.json'), JSON.stringify(o.roles))
   const agentJson = { schemaVersion: 1, bind: '127.0.0.1', hostedOrigin: HOSTED, testAutomationDir: tad, tokens: [] }

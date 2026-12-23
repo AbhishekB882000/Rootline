@@ -14,7 +14,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
-const ORIGIN = 'http://localhost:5173' // a local portal origin the agent always allows
+let ORIGIN = '' // the local portal on its configured port (ports.portal), set below: the agent allows only that
 const CODE = '246810'
 
 if (process.platform !== 'win32') {
@@ -101,6 +101,7 @@ try {
   await Promise.all([configDir, dataRoot, tool].map((d) => mkdir(d, { recursive: true })))
   const agentPort = await freePort()
   const portalPort = await freePort()
+  ORIGIN = `http://localhost:${portalPort}`
   await writeFile(path.join(configDir, 'config.json'), JSON.stringify({ schemaVersion: 1, dataRoot, minFreeSpaceMB: 0, ports: { agent: agentPort, portal: portalPort } }))
   await writeFile(path.join(configDir, 'agent.json'), JSON.stringify({ schemaVersion: 1, bind: '127.0.0.1', hostedOrigin: null, testAutomationDir: tad, tokens: [] }))
   await writeFile(path.join(tad, 'tools.json'), JSON.stringify({
@@ -133,6 +134,11 @@ try {
   })
   step(`agent ${health.version} is up; data root set: ${health.dataRootSet}, ok: ${health.dataRootOk}, config errors: ${health.configErrors?.length ?? 0}`)
   if (!health.dataRootOk || health.configErrors?.length) throw new Error(`smoke: unexpected health ${JSON.stringify(health)}`)
+  // [AUDIT B1] The local portal is allowed on ports.portal only, not on 5173 or any other port.
+  const elsewhere = `http://localhost:${portalPort === 5173 ? 5174 : 5173}`
+  const refused = await request(agentPort, 'GET', '/v1/health', { origin: elsewhere })
+  if (refused.status !== 403 || refused.json?.error !== 'origin_not_allowed') throw new Error(`smoke: ${elsewhere} was not refused (${refused.status})`)
+  step(`the agent allows the local portal on port ${portalPort} only (${elsewhere}: 403)`)
 
   await until('the portal page', async () => {
     const r = await request(portalPort, 'GET', '/')

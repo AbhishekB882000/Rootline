@@ -9,3 +9,5 @@ export interface InProcessAgent {
 export const API_VERSION: number
 export function agentVersion(dir?: string): string
 export function startInProcess(): Promise<InProcessAgent>
+/** config.json ports.portal, or 5173. */
+export function localPortalPort(): Promise<number>

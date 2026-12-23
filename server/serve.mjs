@@ -1,14 +1,16 @@
 #!/usr/bin/env node
-// The local portal in a release (B2-001, D2): serves the built dist\ folder on http://localhost:5173.
+// The local portal in a release (B2-001, D2): serves the built dist\ folder on http://localhost:<ports.portal>
+// (5173 unless config.json says otherwise). --open: open it in the browser once it is listening.
 // Static files only. Tools, records and the data folder go through the Rootline agent (D1), so
 // there are no /api routes here. Node standard library only: the release has no node_modules.
+import { spawn } from 'node:child_process'
 import { createReadStream } from 'node:fs'
 import { stat } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { portOwner } from '../agent/agent.mjs'
-import { DEFAULT_PORTS, loadConfig } from '../agent/lib/config.mjs'
+import { loadConfig, portalPort } from '../agent/lib/config.mjs'
 import { configDir } from '../agent/lib/util.mjs'
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'dist')
@@ -82,7 +84,7 @@ async function main() {
     process.exit(1)
   }
   const cfg = await loadConfig(configDir())
-  const port = cfg.ports?.portal ?? DEFAULT_PORTS.portal
+  const port = portalPort(cfg)
   // localhost may resolve to 127.0.0.1 or ::1: listen on both loopback addresses, nothing else.
   const v4 = createPortalServer()
   const v6 = createPortalServer()
@@ -97,6 +99,13 @@ async function main() {
   }
   await listen(v6, port, '::1').catch(() => v6.close()) // no IPv6 loopback on this PC: 127.0.0.1 is enough
   console.log(`Rootline portal on http://localhost:${port} (also http://127.0.0.1:${port}). Close this window to stop it.`)
+  if (process.argv.includes('--open')) openBrowser(`http://localhost:${port}`)
+}
+
+/** The default browser, on Windows. explorer.exe gets the URL as one argument: no shell. */
+function openBrowser(url) {
+  if (process.platform !== 'win32') return
+  spawn('explorer.exe', [url], { detached: true, stdio: 'ignore' }).on('error', () => {}).unref()
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

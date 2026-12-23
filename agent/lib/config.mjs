@@ -90,7 +90,19 @@ export function agentPort(cfg) {
 
 // ---------------------------------------------------------------- agent.json
 
-export const LOCAL_ORIGINS = Object.freeze(['http://localhost:5173', 'http://127.0.0.1:5173'])
+/** The local portal's port: config.json ports.portal, else 5173. */
+export function portalPort(cfg) {
+  return cfg?.ports?.portal ?? DEFAULT_PORTS.portal
+}
+
+/** The local portal: http://localhost and http://127.0.0.1 on that one port, nothing else [AUDIT B1]. */
+export function localOrigins(port = DEFAULT_PORTS.portal) {
+  if (!isPort(port)) throw new Error(`not a port: ${port}`)
+  return [`http://localhost:${port}`, `http://127.0.0.1:${port}`]
+}
+
+/** The local origins on the default port (5173). */
+export const LOCAL_ORIGINS = Object.freeze(localOrigins())
 
 /** A loopback address: 127.0.0.0/8 or ::1. Nothing else may be bound (04 §2). */
 export function isLoopback(host) {
@@ -124,10 +136,13 @@ export function agentJsonProblem(a) {
   return null
 }
 
-/** The origins the agent answers: allowedOrigins if set, else the hosted origin plus the local portal. */
-export function allowedOrigins(a) {
+/**
+ * The origins the agent answers: allowedOrigins if set, else the hosted origin plus the local portal
+ * on `port` (config.json ports.portal).
+ */
+export function allowedOrigins(a, port = DEFAULT_PORTS.portal) {
   if (Array.isArray(a.allowedOrigins)) return [...a.allowedOrigins]
-  return [...(a.hostedOrigin ? [a.hostedOrigin] : []), ...LOCAL_ORIGINS]
+  return [...(a.hostedOrigin ? [a.hostedOrigin] : []), ...localOrigins(port)]
 }
 
 /**

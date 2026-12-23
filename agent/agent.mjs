@@ -11,7 +11,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createAudit } from './lib/audit.mjs'
 import { createAuth } from './lib/auth.mjs'
-import { DEFAULT_PORTS, agentPort, allowedOrigins, loadAgentJson, loadConfig, saveAgentJson, saveConfig } from './lib/config.mjs'
+import { DEFAULT_PORTS, agentPort, allowedOrigins, loadAgentJson, loadConfig, portalPort, saveAgentJson, saveConfig } from './lib/config.mjs'
 import { checkDataRoot, DataRootUnavailable, notSetError, pickFolderWindows, unavailableError } from './lib/dataRoot.mjs'
 import { createDb } from './lib/db.mjs'
 import { BODY_LIMIT, DB_BODY_LIMIT, createHandler, readBody } from './lib/http.mjs'
@@ -61,7 +61,7 @@ function printCode(code, expiresAt) {
  * @param {{
  *   configDir: string, agentJson: object, localDir?: string, windowsUser?: string, version?: string,
  *   pickFolder?: (title: string) => Promise<string|null>, showCode?: Function, toolsDeps?: object,
- *   openFolder?: (dir: string) => Promise<void>,
+ *   openFolder?: (dir: string) => Promise<void>, portalPort?: number,
  *   log?: (msg: string) => void }} opts
  */
 export function createAgent(opts) {
@@ -74,8 +74,16 @@ export function createAgent(opts) {
   const openFolder = opts.openFolder ?? openFolderWindows
   let port = 0
   let picking = false
+  // The local portal's port (config.json ports.portal): the agent allows http://localhost and
+  // http://127.0.0.1 on it [AUDIT B1]. Kept up to date whenever config.json is read.
+  let localPortalPort = opts.portalPort ?? DEFAULT_PORTS.portal
 
-  const cfg = () => loadConfig(configDir)
+  const cfg = async () => {
+    const c = await loadConfig(configDir)
+    localPortalPort = portalPort(c)
+    return c
+  }
+  const configRead = cfg().catch(() => {}) // an invalid config.json is reported by the routes that need it
   const installDir = () => path.dirname(path.resolve(agentJson.testAutomationDir))
   const dataRootValue = async () => (await cfg()).dataRoot ?? null
 
@@ -279,7 +287,7 @@ export function createAgent(opts) {
 
   const handler = createHandler({
     port: () => port,
-    origins: () => allowedOrigins(agentJson),
+    origins: () => allowedOrigins(agentJson, localPortalPort),
     onRefusedOrigin: (origin) => void audit('refused_origin', { origin, result: 'denied' }),
     route,
     log,
@@ -297,7 +305,8 @@ export function createAgent(opts) {
       return port
     },
     /** Resolves the bound port. A busy port rejects with err.code EADDRINUSE: no other port is tried. */
-    listen(p, host = agentJson.bind) {
+    async listen(p, host = agentJson.bind) {
+      await configRead // the portal port is known before the first request
       return new Promise((resolve, reject) => {
         const onError = (err) => reject(err)
         server.once('error', onError)
@@ -331,12 +340,22 @@ export async function agentRunning(p) {
   }
 }
 
+/** The local portal's port from config.json (ports.portal; 5173 when not set or unreadable). For vite.config.ts. */
+export async function localPortalPort() {
+  try {
+    return portalPort(await loadConfig(defaultConfigDir()))
+  } catch {
+    return DEFAULT_PORTS.portal
+  }
+}
+
 export async function startInProcess() {
   const configDir = defaultConfigDir()
-  const p = agentPort(await loadConfig(configDir))
+  const cfg = await loadConfig(configDir)
+  const p = agentPort(cfg)
   if (await agentRunning(p)) return { state: 'reused', port: p, close: async () => {} }
   const agentJson = await loadAgentJson(configDir, { agentDir: AGENT_DIR, askFolder: (t) => pickFolderWindows(t) })
-  const agent = createAgent({ configDir, agentJson })
+  const agent = createAgent({ configDir, agentJson, portalPort: portalPort(cfg) })
   try {
     await agent.listen(p, agentJson.bind)
   } catch (err) {
@@ -382,7 +401,7 @@ export async function main(argv = process.argv.slice(2)) {
   const cfg = await loadConfig(configDir)
   const p = agentPort(cfg)
   const agentJson = await loadAgentJson(configDir, { agentDir: AGENT_DIR, askFolder: (t) => pickFolderWindows(t) })
-  const agent = createAgent({ configDir, agentJson })
+  const agent = createAgent({ configDir, agentJson, portalPort: portalPort(cfg) })
   try {
     await agent.listen(p, agentJson.bind)
   } catch (err) {
@@ -399,7 +418,7 @@ export async function main(argv = process.argv.slice(2)) {
   }
   console.log(`Rootline Agent ${agentVersion()} on http://${agentJson.bind}:${p} for ${defaultUser()}`)
   console.log(`  Tools:   ${agentJson.testAutomationDir}`)
-  console.log(`  Portals: ${allowedOrigins(agentJson).join(', ')}`)
+  console.log(`  Portals: ${allowedOrigins(agentJson, portalPort(cfg)).join(', ')}`)
   if (!agentJson.hostedOrigin && !agentJson.allowedOrigins) console.log('  The hosted portal address is not set (agent.json hostedOrigin): only the local portal can connect.')
   console.log('Keep this window open while you use Rootline. Close it to stop the agent.')
   const stop = () => agent.close().then(() => process.exit(0))

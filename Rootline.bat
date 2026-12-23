@@ -39,11 +39,11 @@ echo See the "Rootline Agent" window for the reason.
 
 if not exist "%~dp0dist\index.html" goto developer
 
-rem Release: the built portal, served as static files on http://localhost:5173 (no dev server).
+rem Release: the built portal, served as static files on http://localhost:5173, or on ports.portal
+rem from config.json (no dev server). serve.mjs opens the browser once it listens, on that port.
 echo Starting Rootline. The dashboard opens in your browser.
 echo Close this window to stop the portal (the agent keeps running in its own window).
-start "" "http://localhost:5173"
-"%NODE%" "%~dp0server\serve.mjs"
+"%NODE%" "%~dp0server\serve.mjs" --open
 pause
 exit /b
 
