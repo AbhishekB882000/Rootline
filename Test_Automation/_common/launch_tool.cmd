@@ -40,7 +40,19 @@ if errorlevel 1 (
   if errorlevel 1 goto :setup_failed
 )
 
-rem 3. Import check. A half-finished install is installed once more before giving up.
+rem 3. rootline_common, from this Rootline folder. The editable install records a path: after the
+rem    Rootline or Test_Automation folder was moved or renamed it points at the old place (or at
+rem    nothing), so it is installed again from here [AUDIT B5].
+call :check_common
+if errorlevel 1 (
+  call :install_common
+  if errorlevel 1 goto :setup_failed
+  set "STEP=import check: rootline_common from %COMMON%"
+  call :check_common
+  if errorlevel 1 goto :setup_failed
+)
+
+rem 4. Import check. A half-finished install is installed once more before giving up.
 if not "%IMPORTS%"=="" (
   "%VPY%" -c "import %IMPORTS%" >nul 2>nul
   if errorlevel 1 (
@@ -54,7 +66,7 @@ if not "%IMPORTS%"=="" (
   if errorlevel 1 goto :setup_failed
 )
 
-rem 4. The tool.
+rem 5. The tool.
 "%VPY%" %ENTRY% %ARGS%
 set "RC=%errorlevel%"
 if "%RC%"=="0" exit /b 0
@@ -88,14 +100,23 @@ echo Installing the %TOOL% dependencies (requirements.lock)...
 set "STEP=install requirements.lock"
 "%VPY%" -m pip install --disable-pip-version-check --require-hashes --no-deps -r requirements.lock || "%VPY%" -m pip install --disable-pip-version-check --require-hashes --no-deps -r requirements.lock || exit /b 1
 rem Editable installs can't be hash-checked, so they are separate calls.
-set "STEP=install rootline_common"
-"%VPY%" -m pip install --disable-pip-version-check --no-deps -e "%COMMON%" || exit /b 1
+call :install_common || exit /b 1
 if exist "pyproject.toml" (
   set "STEP=install this tool's package (pyproject.toml)"
   "%VPY%" -m pip install --disable-pip-version-check --no-deps -e . || exit /b 1
 )
 type nul > ".venv\.installed"
 exit /b 0
+
+:install_common
+set "STEP=install rootline_common"
+"%VPY%" -m pip install --disable-pip-version-check --no-deps -e "%COMMON%" || exit /b 1
+exit /b 0
+
+:check_common
+rem Exit 0 only when rootline_common imports and comes from this folder's _common.
+"%VPY%" -c "import os, sys, rootline_common as m; here = os.path.realpath(os.path.dirname(os.path.dirname(m.__file__))); sys.exit(0 if os.path.normcase(here) == os.path.normcase(os.path.realpath(sys.argv[1])) else 1)" "%COMMON%" >nul 2>nul
+exit /b %errorlevel%
 
 :setup_failed
 echo.
