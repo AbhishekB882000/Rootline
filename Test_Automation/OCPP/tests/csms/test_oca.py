@@ -152,11 +152,18 @@ async def test_a_charger_that_follows_the_documents_passes(tmp_path):
     # than that, and a random case fails.
     limit = asyncio.Semaphore(min(12, os.cpu_count() or 4))
 
+    async def run_case(case_id):
+        folder = tmp_path / case_id
+        async with Bench(folder, features=features_for(case_id)) as bench:
+            return case_id, (await bench.run(case_id))[case_id]
+
     async def one(case_id):
+        # Each case in its own thread and event loop. In one shared loop, anything
+        # that held up one bench stopped every other bench's charger too: starting
+        # a CSMS, waiting for its lock while it writes session files, or the first
+        # send on a new connection, which Windows can hold for over a second.
         async with limit:
-            folder = tmp_path / case_id
-            async with Bench(folder, features=features_for(case_id)) as bench:
-                return case_id, (await bench.run(case_id))[case_id]
+            return await asyncio.to_thread(asyncio.run, run_case(case_id))
 
     results = await asyncio.gather(*map(one, RUNNABLE))
     problems = [

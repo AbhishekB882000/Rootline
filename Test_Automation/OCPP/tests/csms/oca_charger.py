@@ -32,6 +32,11 @@ READ_ONLY = {
     "MaxChargingProfilesInstalled": "10",
     "ReserveConnectorZeroSupported": "true",
 }
+# How often the charger looks at its queue, meters and waits. Longer than one step of
+# the asyncio clock on Windows (time.monotonic, 15.6 ms): the loop runs a timer due
+# within one step at once, so a 10 ms sleep returned at once, every charger spun its
+# loop, and with many benches the times the tests check came late by seconds.
+POLL = 0.02
 MEASURANDS = "Energy.Active.Import.Register,Current.Import,Voltage"
 CHANGEABLE = {
     "AuthorizeRemoteTxRequests": "true",
@@ -189,16 +194,20 @@ class Charger:
             await self.tell(number)
 
     async def heartbeat(self, ws):
+        # The interval runs from one Heartbeat to the next, not from the answer.
+        sent = time.monotonic()
         while self.ws is ws:
             beat = int(self.config["HeartbeatInterval"])
-            await asyncio.sleep(beat * (3 if "slow_heartbeat" in self.wrong else 1))
+            beat *= 3 if "slow_heartbeat" in self.wrong else 1
+            await asyncio.sleep(max(0, sent + beat - time.monotonic()))
             if self.ws is ws:
+                sent = time.monotonic()
                 await self.ask("Heartbeat", {})
 
     async def send_queue(self):
         """Session messages are kept while offline, and sent in order."""
         while True:
-            await asyncio.sleep(0.01)
+            await asyncio.sleep(POLL)
             if not (self.queue and self.registered):
                 continue
             action, payload, then = self.queue[0]
@@ -274,8 +283,9 @@ class Charger:
         if 1 in self.plugged:
             await self.start()
             return
-        await self.set_status(1, "Preparing")
+        # ConnectionTimeOut runs from Preparing on, not from the CSMS's answer to it.
         self.spawn(self.give_up(self.authorized))
+        await self.set_status(1, "Preparing")
 
     async def give_up(self, authorized):
         await asyncio.sleep(int(self.config["ConnectionTimeOut"]))
@@ -333,7 +343,9 @@ class Charger:
 
     # Meter values
 
-    def samples(self, key, context, every=None):
+    def samples(self, key, context, at=None):
+        """``at``: the time the sample is for (its interval or clock boundary), so
+        that a busy test loop doesn't move it. None: now."""
         values = {
             "Energy.Active.Import.Register": (str(self.energy), "Wh"),
             "Current.Import": ("16.0", "A"),
@@ -342,9 +354,7 @@ class Charger:
         names = self.config[key].split(",")
         if "missing_measurand" in self.wrong:
             names = names[:1]
-        moment = time.time()
-        if every:
-            moment = round(moment / every) * every
+        moment = time.time() if at is None else at
         stamp = datetime.fromtimestamp(moment, timezone.utc)
         return {
             "timestamp": stamp.strftime("%Y-%m-%dT%H:%M:%S.")
@@ -378,28 +388,31 @@ class Charger:
     async def meter(self):
         due = None
         while True:
-            await asyncio.sleep(0.01)
+            await asyncio.sleep(POLL)
             every = int(self.config["MeterValueSampleInterval"])
             if self.tx is None or every <= 0:
                 due = None
             elif due is None or due[1] != every:
                 due = (time.monotonic() + every, every)
             elif time.monotonic() >= due[0]:
+                at = time.time() - (time.monotonic() - due[0])
                 due = (due[0] + every, every)
-                reading = self.samples("MeterValuesSampledData", "Sample.Periodic")
+                reading = self.samples("MeterValuesSampledData", "Sample.Periodic", at)
                 self.meter_values(reading)
 
     async def clock_meter(self):
         last = None
         while True:
-            await asyncio.sleep(0.01)
+            await asyncio.sleep(POLL)
             every = int(self.config["ClockAlignedDataInterval"])
             if self.tx is None or every <= 0:
                 last = None
                 continue
             turn = int(time.time() // every)
             if last is not None and turn != last:
-                reading = self.samples("MeterValuesAlignedData", "Sample.Clock", every)
+                reading = self.samples(
+                    "MeterValuesAlignedData", "Sample.Clock", turn * every
+                )
                 self.meter_values(reading)
             last = turn
 
@@ -493,7 +506,7 @@ class Charger:
     async def reset(self, kind):
         await self.stop_session(f"{kind}Reset")
         while self.queue:
-            await asyncio.sleep(0.01)
+            await asyncio.sleep(POLL)
         if "forgets_availability" in self.wrong:
             self.out_of_service.clear()
         await self.restart()
@@ -693,7 +706,7 @@ class Charger:
     async def installed(self, action, **extra):
         await self.restart()
         while not self.registered:
-            await asyncio.sleep(0.01)
+            await asyncio.sleep(POLL)
         await self.report(action, "Installed", **extra)
 
     def do_SignedUpdateFirmware(self, p):
@@ -792,12 +805,12 @@ class Charger:
         if backup:
             await self.stop_session("PowerLoss")
             while self.queue:
-                await asyncio.sleep(0.01)
+                await asyncio.sleep(POLL)
         self.powered.clear()
         if self.ws:
             await self.ws.close()
         while self.ws:
-            await asyncio.sleep(0.01)
+            await asyncio.sleep(POLL)
         if self.tx:
             await self.stop_session("PowerLoss")
         await self.restart()
