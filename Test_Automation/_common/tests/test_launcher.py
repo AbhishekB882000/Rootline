@@ -6,6 +6,7 @@ runs it, with the folder it must come from as its argument.
 """
 from __future__ import annotations
 
+import os
 import re
 import subprocess
 import sys
@@ -26,14 +27,16 @@ def _check_code() -> str:
     return m.group(1)
 
 
-def _run_check(folder: Path, *flags: str, cwd: Path) -> int:
+def _run_check(folder: str | Path, *flags: str, cwd: Path) -> int:
     return subprocess.run([sys.executable, *flags, "-c", _check_code(), str(folder)], cwd=cwd,
                           capture_output=True, timeout=60).returncode
 
 
 def test_check_passes_for_this_common_folder(tmp_path):
     # The test interpreter has rootline_common installed from this checkout (CI: pip install -e).
-    assert _run_check(Path(str(COMMON) + "\\."), cwd=tmp_path) == 0     # the launcher passes "%~dp0."
+    # The launcher passes "%~dp0.": the folder, a separator and ".". A string, as Path() would drop
+    # the "."; os.sep, so that it is the same folder on Linux too.
+    assert _run_check(str(COMMON) + os.sep + ".", cwd=tmp_path) == 0
 
 
 def test_check_fails_when_installed_from_another_folder(tmp_path):
